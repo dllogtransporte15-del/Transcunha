@@ -778,6 +778,32 @@ Qualquer dúvida, estamos à disposição! 🚛💨`;
             </div>
           )}
 
+          {/* COMISSÃO POR VEÍCULO CARREGADO (R$ / VEÍCULO) */}
+          {user.profile !== UserProfile.Cliente && user.profile !== UserProfile.Motorista && (
+            <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 rounded-xl border border-indigo-200/80 dark:border-indigo-800/80 space-y-2">
+              <label className="block text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                Valor de Comissão por Veículo (R$):
+              </label>
+              <p className="text-[11px] text-indigo-800 dark:text-indigo-300">
+                Valor unitário em reais pago por veículo carregado no período (usado no cálculo de Comissão por Veículo no 1º Resultado Financeiro).
+              </p>
+              <div className="flex items-center gap-2 pt-1">
+                <span className="text-xs font-bold font-mono text-gray-500">R$</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  name="vehicleCommissionValue"
+                  value={user.vehicleCommissionValue ?? ''}
+                  onChange={(e) => setUser(prev => ({ ...prev, vehicleCommissionValue: e.target.value === '' ? undefined : parseFloat(e.target.value) }))}
+                  placeholder="Ex: 3.00"
+                  className="p-1.5 text-xs w-36 border rounded dark:bg-gray-700 dark:border-gray-600 font-mono font-bold"
+                />
+                <span className="text-xs text-gray-600 dark:text-gray-300 font-semibold">/ veículo carregado</span>
+              </div>
+            </div>
+          )}
+
           {/* ATIVAR COMISSÃO COMERCIAL (GERENTE COMERCIAL / AGENCIADOR LÍDER) */}
           {(user.profile === UserProfile.Comercial || 
             user.profile === UserProfile.GerenteComercial || 

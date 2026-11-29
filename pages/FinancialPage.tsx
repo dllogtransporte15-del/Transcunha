@@ -639,6 +639,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             clients={effectiveClients}
             users={effectiveUsers}
             branches={effectiveBranches}
+            stays={effectiveStays}
+            currentUser={_currentUser}
           />
         )}
 

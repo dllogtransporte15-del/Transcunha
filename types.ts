@@ -163,6 +163,7 @@ export interface User {
   commercialAgencySharePercent?: number;
   availableForDriverRequests?: boolean;
   shipperCommissionRatePerTon?: number;
+  vehicleCommissionValue?: number;
   agencyCommissionPercentage?: number;
   operatorCommissionPercentage?: number;
   agencyRole?: 'lider' | 'embarque';

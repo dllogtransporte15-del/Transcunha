@@ -27,6 +27,30 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_11_29_v2_118_31',
+    version: 'v2.118.31',
+    date: '29/11/2026',
+    title: '1º Resultado Financeiro: Novos Cards, Edição de Títulos e Comissão por Veículo',
+    summary: 'Reestruturação completa da tela 1º Resultado Financeiro com edição de rótulos via lápis para administradores, cards de Crédito PIS/COFINS e Prejuízos, ICMS detalhado por UF, vínculo exato das deduções e cálculo automático de comissão por veículo carregado.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Edição de Títulos dos Cards (Ícone de Lápis) e Cards Extras',
+        description: 'Administradores podem renomear qualquer card ou seção diretamente na tela do 1º Resultado, além de contar com 3 cards extras configuráveis para despesas futuras.'
+      },
+      {
+        category: 'feature',
+        title: 'Crédito PIS/COFINS, Prejuízos e ICMS por Estado (GO, PR, SP, MG)',
+        description: 'Adicionados os cards de Crédito PIS/COFINS e Prejuízos (Custos Extras/Margem Negativa) na seção superior, e detalhamento de ICMS por UF emissora do CT-e.'
+      },
+      {
+        category: 'improvement',
+        title: 'Comissão por Veículo Carregado e Vínculo das Deduções',
+        description: 'Adicionado o campo "Valor de Comissão por Veículo (R$)" no cadastro de usuários, com cálculo automático na Memória de Cálculo e soma ao Total de Comissões, além do ajuste de todos os vínculos de INSS Patronal, Consultas GR, CIOT, Custo Fixo, IN 22 (PF) e Custo Financeiro.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_11_26_v2_118_30',
     version: 'v2.118.30',
     date: '26/11/2026',
