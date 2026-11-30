@@ -438,6 +438,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const docUf = (
         (s.documents as any)?.cte_issuer_uf ||
         (s.documents as any)?.issuer_uf ||
+        (s.documents as any)?.cte_data?.emitente?.uf ||
         (s as any)?.cteIssuerUf ||
         ''
       ).toString().toUpperCase().trim();
@@ -445,13 +446,21 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
       const branchObj = (s.branchId ? branchMap.get(s.branchId) : undefined) || (cargo?.branchId ? branchMap.get(cargo.branchId) : undefined);
       const branchState = (branchObj?.state || '').toUpperCase().trim();
-      if (branchState === 'GO' || branchState === 'PR' || branchState === 'SP' || branchState === 'MG') return branchState;
+      if (branchState === 'GO' || branchState === 'PR' || branchState === 'SP') return branchState;
 
       const branchName = (branchObj?.name || '').toUpperCase();
       if (branchName.includes('GO')) return 'GO';
       if (branchName.includes('PR') || branchName.includes('CAMBARA') || branchName.includes('PARANA')) return 'PR';
       if (branchName.includes('SP')) return 'SP';
 
+      // UF de origem da carga / embarque (início da prestação define o ICMS estadual)
+      const originStr = ((cargo?.origin || (s as any)?.origin || '') as string).toUpperCase().trim();
+      const originUfMatch = originStr.match(/(?:,|-|\/|\s)(GO|PR|SP|MG)\s*$/);
+      if (originUfMatch) {
+        return originUfMatch[1] as 'GO' | 'PR' | 'SP' | 'MG';
+      }
+
+      if (branchState === 'MG') return 'MG';
       if (branchKey === 'ag_go') return 'GO';
       if (branchKey === 'ag_pr') return 'PR';
       if (branchKey === 'ag_sp') return 'SP';
@@ -664,6 +673,43 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     const rawMargemBrutaPercent = somaFaturamento > 0 ? (margemBrutaValor / somaFaturamento) * 100 : 0;
     const margemBrutaPercent = Math.max(-100, Math.min(100, rawMargemBrutaPercent));
 
+    // Acumulado Geral (todos os meses, independente do filtro de período) para Crédito PIS/COFINS e Prejuízos
+    let creditoPisCofinsAcumulado = 0;
+    let prejuizosAcumulado = 0;
+    let prejuizosAcumuladoCount = 0;
+
+    for (const s of shipments) {
+      if (s.status === ShipmentStatus.Cancelado) continue;
+      const cargo = cargoMap.get(s.cargoId);
+      const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
+      const cteVal = getShipmentCte(s);
+      const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
+
+      if (hasCte) {
+        const autoOrRealCredit = s.realProfitData?.generatedCredit ?? (s.documents as any)?.generated_credit;
+        const creditVal = (autoOrRealCredit !== undefined && Number(autoOrRealCredit) > 0)
+          ? Number(autoOrRealCredit)
+          : Number(exp.generatedCredit || 0);
+        creditoPisCofinsAcumulado += creditVal;
+      }
+
+      const sStays = (stays || []).filter(stay => isStayForShipment(stay, s));
+      const demurrageRev = sStays.reduce((sum, st) => sum + (st.approvedValue || 0), 0);
+      const demurragePaid = sStays.reduce((sum, st) => sum + (st.driverPaidValue || 0), 0);
+      const netProfitWithStay = Number((exp.netProfit + (demurrageRev - demurragePaid)).toFixed(2));
+      const isNegativeNetProfit = hasCte && netProfitWithStay < -0.01;
+      const lossFromNet = isNegativeNetProfit ? Math.abs(netProfitWithStay) : 0;
+      const explicitAddCost = Number(
+        s.additionalCostValue ?? s.additionalCost?.value ?? (s.documents as any)?.additional_cost?.value ?? 0
+      );
+      if (explicitAddCost > 0 || isNegativeNetProfit) {
+        prejuizosAcumulado += (explicitAddCost > 0 && isNegativeNetProfit)
+          ? Math.max(explicitAddCost, lossFromNet)
+          : (isNegativeNetProfit ? lossFromNet : explicitAddCost);
+        prejuizosAcumuladoCount += 1;
+      }
+    }
+
     // Resultados de Adiantamento e Saldo
     const totalAdiantamentoESaldo = totalPgAdiantamento + totalPgSaldo;
     const percPgAdiantamento = somaFaturamento > 0 ? (totalPgAdiantamento / somaFaturamento) * 100 : 0;
@@ -697,9 +743,12 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         nfValorPlus18: nfValorPlus18
       },
       creditoPisCofins: creditoPisCofinsTotal,
+      creditoPisCofinsAcumulado,
       prejuizos: {
         total: prejuizosTotal,
-        count: prejuizosCount
+        count: prejuizosCount,
+        acumulado: prejuizosAcumulado,
+        acumuladoCount: prejuizosAcumuladoCount
       },
       impostosCustos: {
         icms: icmsTotal,
@@ -747,7 +796,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         adicionalMaisSaldo: totalAdiantamentoESaldo,
       }
     };
-  }, [filteredShipments, taxFilteredShipments, cargoMap, branches, users, stays]);
+  }, [filteredShipments, taxFilteredShipments, shipments, cargoMap, branches, users, stays]);
 
   const handleApplyFilter = () => {
     setIsFiltering(true);
@@ -1021,43 +1070,61 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
           </div>
         </div>
 
-        {/* Card 4 & 5: Crédito PIS/COFINS + Prejuízos */}
+        {/* Card 4 & 5: Crédito PIS/COFINS + Prejuízos (Divididos: Período vs Acumulado Meses) */}
         <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
           {/* Crédito PIS/COFINS */}
-          <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/50 p-3 shadow-sm flex items-center justify-between gap-2">
+          <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/50 p-3 shadow-sm flex flex-col justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
                 <Sparkles className="w-3.5 h-3.5" />
               </div>
-              <div className="min-w-0">
-                <h2 className="text-xs font-black text-slate-900 dark:text-white leading-tight truncate">
-                  {renderEditableLabel('card_credito_piscofins', 'Crédito PIS/COFINS')}
-                </h2>
-                <span className="text-[10px] text-slate-400 block">Total acumulado</span>
-              </div>
+              <h2 className="text-xs font-black text-slate-900 dark:text-white leading-tight truncate">
+                {renderEditableLabel('card_credito_piscofins', 'Crédito PIS/COFINS')}
+              </h2>
             </div>
-            <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1.5 rounded-xl text-xs font-black text-emerald-700 dark:text-emerald-300 shrink-0">
-              {formatCurrency(calculated.creditoPisCofins)}
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 rounded-xl px-2 py-1.5 text-center">
+                <span className="text-[9px] font-bold text-emerald-700/80 dark:text-emerald-400 block uppercase">Período</span>
+                <span className="text-xs font-black text-emerald-700 dark:text-emerald-300">
+                  {formatCurrency(calculated.creditoPisCofins)}
+                </span>
+              </div>
+              <div className="bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 rounded-xl px-2 py-1.5 text-center" title="Total acumulado de todos os meses (apenas visualização)">
+                <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 block uppercase">Acum. Meses</span>
+                <span className="text-xs font-black text-slate-800 dark:text-slate-100">
+                  {formatCurrency(calculated.creditoPisCofinsAcumulado)}
+                </span>
+              </div>
             </div>
           </div>
 
           {/* Prejuízos (Custos Extras / Prejuízos) */}
-          <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-rose-200/80 dark:border-rose-800/50 p-3 shadow-sm flex items-center justify-between gap-2">
+          <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-rose-200/80 dark:border-rose-800/50 p-3 shadow-sm flex flex-col justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+              <div className="w-6 h-6 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
                 <TrendingDown className="w-3.5 h-3.5" />
               </div>
-              <div className="min-w-0">
-                <h2 className="text-xs font-black text-slate-900 dark:text-white leading-tight truncate">
-                  {renderEditableLabel('card_prejuizos', 'Prejuízos')}
-                </h2>
-                <span className="text-[10px] text-slate-400 block">
-                  {calculated.prejuizos.count} {calculated.prejuizos.count === 1 ? 'ocorrência' : 'ocorrências'}
+              <h2 className="text-xs font-black text-slate-900 dark:text-white leading-tight truncate">
+                {renderEditableLabel('card_prejuizos', 'Prejuízos')}
+              </h2>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-800/60 rounded-xl px-2 py-1.5 text-center">
+                <span className="text-[9px] font-bold text-rose-700/80 dark:text-rose-400 block uppercase">
+                  Período ({calculated.prejuizos.count})
+                </span>
+                <span className="text-xs font-black text-rose-700 dark:text-rose-300">
+                  {formatCurrency(calculated.prejuizos.total)}
                 </span>
               </div>
-            </div>
-            <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-2.5 py-1.5 rounded-xl text-xs font-black text-rose-700 dark:text-rose-300 shrink-0">
-              {formatCurrency(calculated.prejuizos.total)}
+              <div className="bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 rounded-xl px-2 py-1.5 text-center" title="Total acumulado de prejuízos de todos os meses (apenas visualização)">
+                <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 block uppercase">
+                  Acum. Meses ({calculated.prejuizos.acumuladoCount})
+                </span>
+                <span className="text-xs font-black text-slate-800 dark:text-slate-100">
+                  {formatCurrency(calculated.prejuizos.acumulado)}
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -1100,24 +1167,54 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
           </div>
         </div>
 
-        {/* 11 Caixas de Custos/Impostos + 3 Cards Extras */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2 mt-2">
-          {/* 1. ICMS por Estado (UF) */}
-          <div className="flex flex-col text-center col-span-2 sm:col-span-1">
+        {/* Caixas de Custos/Impostos (ICMS separado por filial + Tributos/Deduções + 3 Cards Extras) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-2 mt-2">
+          {/* 1a. ICMS MG (Matriz) */}
+          <div className="flex flex-col text-center">
             <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
               <ShieldCheck className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-              {renderEditableLabel('tax_icms', 'ICMS')}
+              {renderEditableLabel('tax_icms_mg', 'ICMS MG')}
             </div>
-            <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[42px] flex flex-col items-center justify-center text-xs font-bold text-slate-800 dark:text-white">
-              <span>{formatCurrency(calculated.impostosCustos.icms)}</span>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[9px] font-semibold text-slate-500 dark:text-slate-400 mt-1 w-full px-1">
-                <span>GO: {formatCurrency(calculated.impostosCustos.icmsGo)}</span>
-                <span>PR: {formatCurrency(calculated.impostosCustos.icmsPr)}</span>
-                <span>SP: {formatCurrency(calculated.impostosCustos.icmsSp)}</span>
-                <span>MG: {formatCurrency(calculated.impostosCustos.icmsMg)}</span>
-              </div>
+            <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-slate-800 dark:text-white">
+              {formatCurrency(calculated.impostosCustos.icmsMg)}
             </div>
-            <span className="text-[10px] text-slate-400 mt-1 font-medium">Por UF (CT-e)</span>
+            <span className="text-[10px] text-slate-400 mt-1 font-medium">Matriz (MG)</span>
+          </div>
+
+          {/* 1b. ICMS GO */}
+          <div className="flex flex-col text-center">
+            <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              {renderEditableLabel('tax_icms_go', 'ICMS GO')}
+            </div>
+            <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-slate-800 dark:text-white">
+              {formatCurrency(calculated.impostosCustos.icmsGo)}
+            </div>
+            <span className="text-[10px] text-slate-400 mt-1 font-medium">Filial GO</span>
+          </div>
+
+          {/* 1c. ICMS PR */}
+          <div className="flex flex-col text-center">
+            <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
+              <ShieldCheck className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+              {renderEditableLabel('tax_icms_pr', 'ICMS PR')}
+            </div>
+            <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-slate-800 dark:text-white">
+              {formatCurrency(calculated.impostosCustos.icmsPr)}
+            </div>
+            <span className="text-[10px] text-slate-400 mt-1 font-medium">Filial PR</span>
+          </div>
+
+          {/* 1d. ICMS SP */}
+          <div className="flex flex-col text-center">
+            <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
+              <ShieldCheck className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+              {renderEditableLabel('tax_icms_sp', 'ICMS SP')}
+            </div>
+            <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-slate-800 dark:text-white">
+              {formatCurrency(calculated.impostosCustos.icmsSp)}
+            </div>
+            <span className="text-[10px] text-slate-400 mt-1 font-medium">Filial SP</span>
           </div>
 
           {/* 2. PIS/COFINS */}

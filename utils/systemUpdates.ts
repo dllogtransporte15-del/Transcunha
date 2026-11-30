@@ -27,6 +27,48 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_11_29_v2_118_34',
+    version: 'v2.118.34',
+    date: '29/11/2026',
+    title: '1º Resultado: Correção da Apuração de ICMS por UF de Origem (GO, PR, SP, MG)',
+    summary: 'Corrigida a identificação da UF para os quadros de ICMS por filial (ICMS GO, ICMS PR, ICMS SP e ICMS MG), passando a considerar também a UF de origem da carga/embarque e os dados do emitente do CT-e.',
+    items: [
+      {
+        category: 'fix',
+        title: 'ICMS por UF considerando Origem da Carga',
+        description: 'Embarques com origem em GO (ou PR/SP/MG) cujo CT-e não possuía filial explícita vinculada agora têm seu ICMS corretamente somado no quadro da respectiva UF.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_11_29_v2_118_33',
+    version: 'v2.118.33',
+    date: '29/11/2026',
+    title: '1º Resultado: Quadro Individual de ICMS para Cada Filial',
+    summary: 'O campo de ICMS na seção Impostos / Custos / Descontos agora possui quadros individuais separados para cada filial (ICMS MG, ICMS GO, ICMS PR e ICMS SP).',
+    items: [
+      {
+        category: 'improvement',
+        title: 'ICMS Individualizado por Filial',
+        description: 'Substituído o quadro único de ICMS por 4 quadros independentes (ICMS MG, ICMS GO, ICMS PR e ICMS SP), cada um com seu título editável via lápis.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_11_29_v2_118_32',
+    version: 'v2.118.32',
+    date: '29/11/2026',
+    title: '1º Resultado: Visão Dividida de Acumulado (Crédito PIS/COFINS e Prejuízos)',
+    summary: 'Os cards de Crédito PIS/COFINS e Prejuízos na tela 1º Resultado Financeiro agora exibem simultaneamente o valor do período filtrado e o total acumulado de todos os meses.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Divisão Período vs. Acumulado dos Meses',
+        description: 'Tanto o card de Crédito PIS/COFINS quanto o card de Prejuízos foram divididos em duas colunas: uma para o período filtrado e outra apenas para visualização do total acumulado geral dos meses.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_11_29_v2_118_31',
     version: 'v2.118.31',
     date: '29/11/2026',
