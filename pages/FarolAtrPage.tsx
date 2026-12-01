@@ -1,29 +1,80 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { LogOut } from 'lucide-react';
 import { isDeveloperUser } from '../auth';
 import { fetchLatestFarolAtrBaseWithStatus, saveLatestFarolAtrBase } from '../services/farolAtrService';
-import type { User } from '../types';
+import { buildTranscunhaFarolAtrPayload } from '../utils/farolAtrAdapter';
+import type { StayRecord } from '../utils/toolStorage';
+import type {
+  Branch,
+  Cargo,
+  Client,
+  Driver,
+  Owner,
+  Product,
+  Shipment,
+  User,
+  Vehicle,
+} from '../types';
 
-// Cache-busting para evitar versões antigas em cache do navegador/Service Worker.
-const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=1.0.0';
+// Cache-busting para evitar HTML antigo preso em cache/Service Worker
+const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=transcunha-2';
 
 interface FarolAtrPageProps {
   currentUser?: User | null;
+  shipments?: Shipment[];
+  cargos?: Cargo[];
+  clients?: Client[];
+  products?: Product[];
+  drivers?: Driver[];
+  vehicles?: Vehicle[];
+  owners?: Owner[];
+  users?: User[];
+  branches?: Branch[];
+  stays?: StayRecord[];
   onLogout?: () => void;
   showLogoutButton?: boolean;
 }
 
 const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
   currentUser,
+  shipments = [],
+  cargos = [],
+  clients = [],
+  products = [],
+  drivers = [],
+  vehicles = [],
+  owners = [],
+  users = [],
+  branches = [],
+  stays = [],
   onLogout,
   showLogoutButton = false,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const isDev = isDeveloperUser(currentUser);
+  const iframeLoadedRef = useRef(false);
+  const hasManualOverrideRef = useRef(false);
+  const hasAccess = isDeveloperUser(currentUser);
+
+  const transcunhaPayload = useMemo(
+    () =>
+      buildTranscunhaFarolAtrPayload({
+        shipments,
+        cargos,
+        clients,
+        products,
+        drivers,
+        vehicles,
+        owners,
+        users,
+        branches,
+        stays,
+      }),
+    [shipments, cargos, clients, products, drivers, vehicles, owners, users, branches, stays]
+  );
 
   const pushUserContextToIframe = useCallback(() => {
     const targetWindow = iframeRef.current?.contentWindow;
-    if (!targetWindow || !currentUser || !isDev) return;
+    if (!targetWindow || !currentUser || !hasAccess) return;
 
     targetWindow.postMessage(
       {
@@ -39,23 +90,41 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
       },
       window.location.origin
     );
-  }, [currentUser, isDev]);
+  }, [currentUser, hasAccess]);
 
   const pushLatestBaseToIframe = useCallback(async () => {
-    if (!isDev) return;
+    if (!hasAccess) return;
     pushUserContextToIframe();
 
-    const { data: remoteBase, error } = await fetchLatestFarolAtrBaseWithStatus();
     const targetWindow = iframeRef.current?.contentWindow;
     if (!targetWindow) return;
 
-    if (remoteBase) {
+    // Prioriza os dados reais ao vivo do sistema Transcunha (embarques, faturamento, cargas, clientes, etc.)
+    if (transcunhaPayload.rows.length > 0 && !hasManualOverrideRef.current) {
       targetWindow.postMessage(
+        {
+          type: 'FAROL_ATR_LOAD_REMOTE_BASE',
+          payload: {
+            ...transcunhaPayload,
+            force: true,
+          },
+        },
+        window.location.origin
+      );
+      return;
+    }
+
+    // Fallback: busca base ATUA sincronizada no Supabase se não houver embarques carregados
+    const { data: remoteBase, error } = await fetchLatestFarolAtrBaseWithStatus();
+    if (!iframeRef.current?.contentWindow) return;
+
+    if (remoteBase) {
+      iframeRef.current.contentWindow.postMessage(
         { type: 'FAROL_ATR_LOAD_REMOTE_BASE', payload: remoteBase },
         window.location.origin
       );
     } else {
-      targetWindow.postMessage(
+      iframeRef.current.contentWindow.postMessage(
         {
           type: 'FAROL_ATR_SYNC_STATUS',
           phase: 'load',
@@ -66,21 +135,30 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
         window.location.origin
       );
     }
-  }, [isDev, pushUserContextToIframe]);
+  }, [hasAccess, pushUserContextToIframe, transcunhaPayload]);
 
   useEffect(() => {
     pushUserContextToIframe();
   }, [pushUserContextToIframe]);
 
+  // Atualiza automaticamente o Farol ATR quando os dados do sistema Transcunha forem carregados/alterados
   useEffect(() => {
-    if (!isDev) return;
+    if (iframeLoadedRef.current && hasAccess && transcunhaPayload.rows.length > 0 && !hasManualOverrideRef.current) {
+      pushLatestBaseToIframe();
+    }
+  }, [hasAccess, transcunhaPayload, pushLatestBaseToIframe]);
+
+  useEffect(() => {
+    if (!hasAccess) return;
 
     const handleMessage = async (event: MessageEvent) => {
       if (event.origin !== window.location.origin || !event.data) return;
 
       if (event.data.type === 'FAROL_ATR_REQUEST_REMOTE_BASE') {
+        iframeLoadedRef.current = true;
         await pushLatestBaseToIframe();
       } else if (event.data.type === 'FAROL_ATR_BASE_UPLOADED' && event.data.payload?.rows?.length) {
+        hasManualOverrideRef.current = true;
         const res = await saveLatestFarolAtrBase(event.data.payload, currentUser);
         iframeRef.current?.contentWindow?.postMessage(
           {
@@ -96,19 +174,22 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [currentUser, isDev, pushLatestBaseToIframe]);
+  }, [currentUser, hasAccess, pushLatestBaseToIframe]);
 
-  if (!isDev) {
+  if (!hasAccess) {
     return null;
   }
 
   return (
-    <div className="relative flex flex-col flex-1 w-full h-full min-h-[calc(100vh-5rem)] bg-[#0c120f]">
+    <div className="relative flex flex-col flex-1 w-full h-full bg-[#0c120f]">
       <iframe
         ref={iframeRef}
         src={FAROL_IFRAME_SRC}
         title="Farol ATR"
-        onLoad={pushLatestBaseToIframe}
+        onLoad={() => {
+          iframeLoadedRef.current = true;
+          pushLatestBaseToIframe();
+        }}
         className="w-full h-full flex-1 border-0 bg-[#0c120f]"
         allow="fullscreen; clipboard-read; clipboard-write"
       />
