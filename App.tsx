@@ -37,6 +37,7 @@ const LoadHistoryPage = React.lazy(() => import('./pages/LoadHistoryPage'));
 const LayoverCalculatorPage = React.lazy(() => import('./pages/LayoverCalculatorPage'));
 const FreightQuotePage = React.lazy(() => import('./pages/FreightQuotePage'));
 const AtuaReconciliationPage = React.lazy(() => import('./pages/AtuaReconciliationPage'));
+const FarolAtrPage = React.lazy(() => import('./pages/FarolAtrPage'));
 const ToolsHistoryPage = React.lazy(() => import('./pages/ToolsHistoryPage'));
 const FreightOffersHistoryPage = React.lazy(() => import('./pages/FreightOffersHistoryPage'));
 const BranchesPage = React.lazy(() => import('./pages/BranchesPage'));
@@ -5104,6 +5105,7 @@ const App: React.FC = () => {
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/freight-quote" element={<FreightQuotePage currentUser={currentUser} cargos={cargos} />} />
           <Route path="/atua-reconciliation" element={!can('read', currentUser, 'atua-reconciliation', profilePermissions) ? <Navigate to="/" replace /> : <AtuaReconciliationPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} drivers={drivers} vehicles={vehicles} users={visibleUsers} branches={branches} stays={stays} companyLogo={companyLogo} />} />
+          <Route path="/farol-atr" element={!isDeveloperUser(currentUser) ? <Navigate to="/" replace /> : <FarolAtrPage currentUser={currentUser} />} />
           <Route path="/tools-history" element={<ToolsHistoryPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/branches" element={<BranchesPage branches={branches} onSaveBranch={handleSaveBranch} onDeleteBranch={handleDeleteBranch} currentUser={currentUser} profilePermissions={profilePermissions} />} />
           <Route path="/risk-management" element={!can('read', currentUser, 'risk-management', profilePermissions) ? <Navigate to="/" replace /> : <RiskManagementPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={visibleUsers} currentUser={currentUser} companyLogo={companyLogo} riskQueryOptions={riskQueryOptions} onSaveRiskQueryOption={handleSaveRiskQueryOption} onDeleteRiskQueryOption={handleDeleteRiskQueryOption} onRestoreRiskQueryDefaults={handleRestoreRiskQueryDefaults} profilePermissions={profilePermissions} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onDeleteAttachment={handleDeleteShipmentAttachment} onModalStateChange={setIsAnyModalOpen} onSwapCargo={handleSwapCargo} />} />
@@ -5299,10 +5301,17 @@ const App: React.FC = () => {
           }
         }}
       />
-      <main className="relative z-10 flex-1 overflow-y-auto overscroll-contain" style={{ zoom: 0.72 }}>
-        <div className="w-full px-4 sm:px-6 lg:px-8 pt-6 pb-36 sm:pb-12" style={{ paddingBottom: 'max(9rem, env(safe-area-inset-bottom, 0px) + 7rem)' }}>
-            {renderPage()}
-        </div>
+      <main
+        className={currentPage === 'farol-atr' ? 'relative z-10 flex-1 flex flex-col overflow-hidden' : 'relative z-10 flex-1 overflow-y-auto overscroll-contain'}
+        style={{ zoom: currentPage === 'farol-atr' ? 1 : 0.72 }}
+      >
+        {currentPage === 'farol-atr' ? (
+          renderPage()
+        ) : (
+          <div className="w-full px-4 sm:px-6 lg:px-8 pt-6 pb-36 sm:pb-12" style={{ paddingBottom: 'max(9rem, env(safe-area-inset-bottom, 0px) + 7rem)' }}>
+              {renderPage()}
+          </div>
+        )}
       </main>
        <SelectEmbarcadorModal
          isOpen={isSelectEmbarcadorModalOpen}

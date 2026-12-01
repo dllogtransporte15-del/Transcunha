@@ -23,7 +23,7 @@ import { ToolIcon } from './icons/ToolIcon';
 import { CalculatorIcon } from './icons/CalculatorIcon';
 import { InfoIcon } from './icons/InfoIcon';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Menu as MenuIcon, X as XIcon, Activity, ShieldCheck, Sun, Moon, Sparkles, MessageSquare, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, PieChart, Layers, TrendingUp, Building2, Landmark, Send, FileText, MapPin, Presentation, Globe, Headphones, Scale, Plus, GraduationCap, ExternalLink, Mail } from 'lucide-react';
+import { Menu as MenuIcon, X as XIcon, Activity, ShieldCheck, Sun, Moon, Sparkles, MessageSquare, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, PieChart, Layers, TrendingUp, Building2, Landmark, Send, FileText, MapPin, Presentation, Globe, Headphones, Scale, Plus, GraduationCap, ExternalLink, Mail, Radar } from 'lucide-react';
 import DriverLocationTracker from './DriverLocationTracker';
 import { corporateEmailService } from '../services/corporateEmailService';
 
@@ -125,6 +125,7 @@ const navItems: NavItem[] = [
       { id: 'layover-calculator', label: 'Cálculo de Estadias', icon: CalculatorIcon },
       { id: 'freight-quote', label: 'Cotação de Frete', icon: MapIcon },
       { id: 'atua-reconciliation', label: 'Auditoria Atua TMS', icon: Scale },
+      { id: 'farol-atr', label: 'Farol ATR', icon: Radar },
       { id: 'messenger', label: 'Mensageiro WhatsApp', icon: Send },
       { id: 'tools-history', label: 'Histórico', icon: HistoryIcon },
       { id: 'freight-offers-history', label: 'Histórico de Ofertas', icon: HistoryIcon },
@@ -226,6 +227,9 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
           }
         } 
         else {
+          if (item.id === 'farol-atr' && !isDeveloperUser(user)) {
+            return acc;
+          }
           const pageToCheck = (item.id.startsWith('financial') ? 'financial' : item.id) as Page;
           if (can('read', user, pageToCheck, profilePermissions)) {
             acc.push(item);

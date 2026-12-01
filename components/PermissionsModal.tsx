@@ -38,6 +38,7 @@ const PAGE_NAMES: Record<Page, string> = {
   'layover-calculator': 'Cálculo de Estadias',
   'freight-quote': 'Cotação de Frete',
   'atua-reconciliation': 'Auditoria Atua TMS',
+  'farol-atr': 'Farol ATR',
   'ai-assistant': 'Assistente de IA',
   'tools-history': 'Histórico de Ferramentas',
   'freight-offers-history': 'Histórico de Ofertas',

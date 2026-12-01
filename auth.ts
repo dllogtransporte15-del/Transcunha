@@ -35,7 +35,7 @@ export function getUserJobFunction(user?: Pick<User, 'name' | 'jobFunction'> | n
   return (user.jobFunction && user.jobFunction.trim()) || getDefaultJobFunctionByName(user.name) || '';
 }
 
-const allPages: Page[] = ['dashboard', 'clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'loads', 'locations', 'products', 'shipments', 'financial', 'reports', 'operational-loads', 'operational-map', 'users-register', 'corporate-email', 'commissions', 'appearance', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'atua-reconciliation', 'ai-assistant', 'tools-history', 'branches', 'system-monitor', 'freight-offers-history', 'risk-management', 'risk-query-types', 'whatsapp', 'messenger'];
+const allPages: Page[] = ['dashboard', 'clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'loads', 'locations', 'products', 'shipments', 'financial', 'reports', 'operational-loads', 'operational-map', 'users-register', 'corporate-email', 'commissions', 'appearance', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'atua-reconciliation', 'farol-atr', 'ai-assistant', 'tools-history', 'branches', 'system-monitor', 'freight-offers-history', 'risk-management', 'risk-query-types', 'whatsapp', 'messenger'];
 
 const createPermissions = (pages: Page[], readOnly = false): { [key in Page]?: CrudPermissions } => {
   const permissions: { [key in Page]?: CrudPermissions } = {};
@@ -65,12 +65,13 @@ const createPermissionsWithoutDelete = (pages: Page[]): { [key in Page]?: CrudPe
   return permissions;
 };
 
-const supervisorAndDiretorPages = allPages.filter(p => p !== 'appearance');
-const gerenciadoraDeRiscoPages = allPages.filter(p => p !== 'financial' && p !== 'reports');
+const nonDeveloperPages = allPages.filter(p => p !== 'farol-atr');
+const supervisorAndDiretorPages = nonDeveloperPages.filter(p => p !== 'appearance');
+const gerenciadoraDeRiscoPages = nonDeveloperPages.filter(p => p !== 'financial' && p !== 'reports');
 
 export const INITIAL_PERMISSIONS: ProfilePermissions = {
   [UserProfile.Desenvolvedor]: createPermissions(allPages),
-  [UserProfile.Admin]: createPermissions(allPages),
+  [UserProfile.Admin]: createPermissions(nonDeveloperPages),
   [UserProfile.Comercial]: createPermissions(['dashboard', 'clients', 'owners', 'drivers', 'vehicles', 'loads', 'locations', 'shipments', 'reports', 'operational-loads', 'financial', 'operational-map', 'commissions', 'shipment-history', 'load-history', 'layover-calculator', 'freight-quote', 'atua-reconciliation', 'freight-offers-history', 'risk-management', 'risk-query-types', 'messenger', 'corporate-email']),
   [UserProfile.Fiscal]: createPermissions(['dashboard', 'shipments', 'reports', 'atua-reconciliation', 'shipment-history', 'load-history', 'risk-management', 'risk-query-types', 'corporate-email'], true),
   [UserProfile.Financeiro]: createPermissions(['dashboard', 'shipments', 'reports', 'financial', 'commissions', 'atua-reconciliation', 'shipment-history', 'load-history', 'risk-management', 'risk-query-types', 'messenger', 'corporate-email'], true),
@@ -81,7 +82,7 @@ export const INITIAL_PERMISSIONS: ProfilePermissions = {
   [UserProfile.Diretor]: createPermissions(supervisorAndDiretorPages, true),
   [UserProfile.Motorista]: createPermissions(['operational-loads', 'shipment-history'], true),
   [UserProfile.GerenciadoraDeRisco]: createPermissionsWithoutDelete(gerenciadoraDeRiscoPages),
-  [UserProfile.Demonstracao]: createPermissions(allPages.filter(p => p !== 'corporate-email'), true),
+  [UserProfile.Demonstracao]: createPermissions(nonDeveloperPages.filter(p => p !== 'corporate-email'), true),
 };
 
 if (INITIAL_PERMISSIONS[UserProfile.Fiscal] && INITIAL_PERMISSIONS[UserProfile.Fiscal]!['shipments']) {
@@ -186,6 +187,11 @@ export const can = (
   permissions: ProfilePermissions
 ): boolean => {
   if (!user) return false;
+
+  // Farol ATR: acesso exclusivo ao perfil Desenvolvedor
+  if (page === 'farol-atr') {
+    return isDeveloperUser(user);
+  }
   
   // Demonstracao / Demo user can ONLY read (except restricted corporate-email), never create, update or delete
   if (isDemoUser(user)) {
