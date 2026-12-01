@@ -27,6 +27,20 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_01_v2_118_35',
+    version: 'v2.118.35',
+    date: '01/12/2026',
+    title: 'Aguardando Descarga: Confirmação Obrigatória de Encerramento do MDF-e no TMS',
+    summary: 'Ao clicar em "Salvar e Avançar" na etapa Aguardando Descarga, o sistema agora solicita confirmação explícita ao operador de que o MDF-e foi encerrado no TMS antes de avançar o status.',
+    items: [
+      {
+        category: 'security',
+        title: 'Alerta de Confirmação de Encerramento do MDF-e no TMS',
+        description: 'Após anexar o comprovante de descarga e informar o peso em "Aguardando Descarga", o botão "Salvar e Avançar" exibe um modal de confirmação exigindo que o operador confirme o encerramento do MDF-e no TMS antes de concluir a transição.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_11_29_v2_118_34',
     version: 'v2.118.34',
     date: '29/11/2026',

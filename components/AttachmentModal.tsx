@@ -529,6 +529,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const [riskQueryType, setRiskQueryType] = useState<string>('');
   const [isRdoModalOpen, setIsRdoModalOpen] = useState(false);
   const [isSigaModalOpen, setIsSigaModalOpen] = useState(false);
+  const [showMdfeClosureConfirmModal, setShowMdfeClosureConfirmModal] = useState(false);
 
   const [grStatus, setGrStatus] = useState<'aprovado' | 'reprovado' | 'reprovado_restrito'>('aprovado');
   const [codigoAtua, setCodigoAtua] = useState<string>('');
@@ -2437,8 +2438,12 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
     showToast(`✓ Adiantamento PG corrigido para R$ ${cartaFreteExtractedAdvance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} conforme Carta Frete! Salvar e Avançar liberado.`, 'success');
   };
 
-  const handleSave = async () => {
+  const handleSave = async (confirmMdfeClosed = false) => {
     if (isDemo) {
+      if (shipment.status === ShipmentStatus.AguardandoDescarga && !confirmMdfeClosed) {
+        setShowMdfeClosureConfirmModal(true);
+        return;
+      }
       setError('');
       setIsSaving(true);
       try {
@@ -2702,6 +2707,11 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
     const resolvedCteCompanyFreight = (isAguardandoFiscal && companyFreightDecision === 'use_cte' && companyFreightDivergenceInfo) 
       ? companyFreightDivergenceInfo.cteServiceTotal 
       : (cteExtractedServiceTotal && cteExtractedServiceTotal > 0 ? cteExtractedServiceTotal : undefined);
+
+    if (shipment.status === ShipmentStatus.AguardandoDescarga && !confirmMdfeClosed) {
+      setShowMdfeClosureConfirmModal(true);
+      return;
+    }
 
     setError('');
     setIsSaving(true);
@@ -5774,7 +5784,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 <button onClick={onClose} className="px-6 py-2 text-gray-500 hover:text-gray-700 font-bold transition-colors">Cancelar</button>
                 <div className="relative group">
                   <button
-                    onClick={handleSave}
+                    onClick={() => void handleSave(false)}
                     disabled={
                       isSaving || (!isDemo && (
                         (shipment.status === ShipmentStatus.AguardandoAdiantamento && (!canSave || isMissingAdiantamentoReceipt)) || 
@@ -5896,6 +5906,51 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
             }}
             onUpdateShipmentData={onUpdateShipmentData}
           />
+        )}
+
+        {/* Modal de Confirmação de Encerramento do MDF-e no TMS (Aguardando Descarga) */}
+        {showMdfeClosureConfirmModal && (
+          <div className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+            <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-amber-300 dark:border-amber-700/70 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-300 shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-gray-900 dark:text-white">
+                    Confirmação de Encerramento do MDF-e
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Embarque #{shipment.id} • Aguardando Descarga
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-sm text-gray-800 dark:text-gray-200 leading-relaxed">
+                Antes de concluir a entrega e avançar para o próximo status, você confirma que já realizou o <strong>encerramento do MDF-e no TMS</strong>?
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMdfeClosureConfirmModal(false)}
+                  className="px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-600 text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+                >
+                  Voltar / Verificar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMdfeClosureConfirmModal(false);
+                    void handleSave(true);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all active:scale-95 cursor-pointer"
+                >
+                  Sim, encerrei o MDF-e no TMS
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Modal RDO Nacional integrado ao Embarque */}
