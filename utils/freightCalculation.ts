@@ -37,6 +37,93 @@ export const ADVANCE_ELIGIBLE_STATUSES: ShipmentStatus[] = [
 ];
 
 /**
+ * Identifica se a forma de pagamento do embarque é via PIX (ex: "PIX - E-FRETE", "PIX").
+ * Pagamentos por Depósito em Conta, SMS Carta Frete, Pagamento Livre, etc. retornam false.
+ */
+export function isShipmentPixPayment(s: Pick<Shipment, 'paymentMethod'>): boolean {
+  const raw = String(s.paymentMethod || '').trim().toUpperCase();
+  if (!raw) return true; // Padrão do sistema quando não preenchido é 'PIX - E-FRETE'
+  return raw.includes('PIX');
+}
+
+/**
+ * Retorna os valores reais de Adiantamento e Saldo pagos via PIX para um embarque:
+ * - Se a forma de pagamento não for PIX, retorna 0 em ambos os campos.
+ * - Desconsidera Vale-Pedágio (Tag) e, para Pessoa Física (PF / TAC), garante a exclusão
+ *   das retenções fiscais (INSS, SEST/SENAT e IRRF) para não somar descontos como valor pago via PIX.
+ */
+export function getShipmentPixAdvanceAndBalance(
+  s: Shipment,
+  cargo?: Cargo
+): { isPix: boolean; advancePix: number; balancePix: number } {
+  if (!isShipmentPixPayment(s)) {
+    return { isPix: false, advancePix: 0, balancePix: 0 };
+  }
+
+  const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
+  const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+  const driverVal = Number(s.driverFreightValue || 0) > 0
+    ? Number(s.driverFreightValue)
+    : (rate * ton);
+  const rawToll = Number(s.tollValue);
+  const safeToll = (!isNaN(rawToll) && rawToll >= 0 && rawToll <= 25000) ? rawToll : 0;
+  const advPct = s.advancePercentage !== undefined && s.advancePercentage !== null
+    ? Number(s.advancePercentage)
+    : 70;
+
+  const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
+  const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+
+  const calc = calculateAdvanceAndBalance({
+    driverFreightValue: driverVal,
+    driverFreightRate: rate,
+    tonnage: ton,
+    tollValue: safeToll,
+    advancePercentage: advPct,
+    driverFreightType: isPf ? 'PF' : 'PJ',
+  });
+
+  // 1. Adiantamento PIX (líquido de pedágio e, no PF 100%, líquido de INSS + SEST/SENAT + IRRF)
+  const rawSavedAdv = s.advanceValue !== undefined && s.advanceValue !== null
+    ? Number(s.advanceValue)
+    : ((s.realProfitData as any)?.advanceValue !== undefined && (s.realProfitData as any)?.advanceValue !== null
+        ? Number((s.realProfitData as any).advanceValue)
+        : null);
+
+  let advancePix = rawSavedAdv !== null && !isNaN(rawSavedAdv)
+    ? rawSavedAdv
+    : calc.advanceInAccountValue;
+
+  if (isPf && advPct >= 100 && advancePix > calc.advanceInAccountValue + 0.05) {
+    advancePix = calc.advanceInAccountValue;
+  }
+  advancePix = Math.max(0, Number(advancePix.toFixed(2)));
+
+  // 2. Saldo PIX (líquido de pedágio, quebras e, no PF, líquido de INSS + SEST/SENAT + IRRF)
+  const discountVal = Math.max(0, Number(s.discountValue || 0));
+  const rawSavedBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null
+    ? Number(s.netBalanceValue)
+    : (s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null
+        ? Number(s.balanceToReceiveValue)
+        : null);
+
+  let balancePix: number;
+  if (advPct >= 100) {
+    balancePix = 0;
+  } else if (rawSavedBal !== null && !isNaN(rawSavedBal)) {
+    balancePix = rawSavedBal;
+    if (isPf && balancePix > calc.balanceToReceiveValue + 0.05) {
+      balancePix = Math.max(0, Number((calc.balanceToReceiveValue - discountVal).toFixed(2)));
+    }
+  } else {
+    balancePix = Math.max(0, Number((calc.balanceToReceiveValue - discountVal).toFixed(2)));
+  }
+  balancePix = Math.max(0, Number(balancePix.toFixed(2)));
+
+  return { isPix: true, advancePix, balancePix };
+}
+
+/**
  * 3. Retenções Previdenciárias e Fiscais (Regra TAC Autônomo - Pessoa Física):
  * - Base de Cálculo Fiscal = 20% sobre (Frete do Motorista - Vale-Pedágio)
  *   (Conforme Lei nº 10.209/2001 e legislação da Carta Frete, o vale-pedágio obrigatório não integra base de tributos)

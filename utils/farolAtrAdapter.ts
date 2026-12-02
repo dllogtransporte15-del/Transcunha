@@ -20,6 +20,7 @@ import {
 import type { FarolAtrBasePayload } from '../services/farolAtrService';
 import type { StayRecord } from './toolStorage';
 import { getShipmentCte, getShipmentCteEmissionDate, isStayForShipment } from '../utils';
+import { getBillingBranchByKey } from './billingBranch';
 
 const DAY_MS = 86_400_000;
 
@@ -217,7 +218,10 @@ export function buildTranscunhaFarolAtrPayload(input: TranscunhaFarolAtrInput): 
     const vehicle = vehicleByPlate.get(cleanPlate);
     const owner = (vehicle?.ownerId ? ownerMap.get(vehicle.ownerId) : undefined)
       || (driver?.ownerId ? ownerMap.get(driver.ownerId) : undefined);
-    const embarcador = userMap.get(s.embarcadorId) || userMap.get(s.createdById);
+    const operatorUser =
+      (s.embarcadorId ? userMap.get(s.embarcadorId) : undefined) ||
+      (s.createdById ? userMap.get(s.createdById) : undefined) ||
+      (Array.isArray(s.history) && s.history[0]?.userId ? userMap.get(s.history[0].userId) : undefined);
     const branch = branchMap.get(s.branchId || cargo?.branchId || '');
 
     // Peso (prioriza peso carregado/descarregado real quando disponível, senão shipmentTonnage)
@@ -271,7 +275,11 @@ export function buildTranscunhaFarolAtrPayload(input: TranscunhaFarolAtrInput): 
     const cat = mapCategory(vehicle?.classification || driver?.classification);
     const clientName = (client?.name || 'SEM CLIENTE').trim().toUpperCase();
     const prodName = (product?.name || 'GRÃOS / GERAL').trim().toUpperCase();
-    const embarcadorName = (embarcador?.name || 'TRANSCUNHA').trim().toUpperCase();
+    const embarcadorName = (
+      operatorUser?.name ||
+      (s.embarcadorId && !s.embarcadorId.startsWith('USR-') ? s.embarcadorId : '') ||
+      'OPERADOR NÃO IDENTIFICADO'
+    ).trim().toUpperCase();
     const cteNum = getShipmentCte(s) || s.complementarCteNumber || '';
 
     rows.push({
@@ -309,7 +317,7 @@ export function buildTranscunhaFarolAtrPayload(input: TranscunhaFarolAtrInput): 
       prop: cat,
       srv: 'TRANSPORTE RODOVIARIO',
       tcg: String(cargo?.type || 'SPOT').toUpperCase(),
-      fil: String(branch?.name || 'MATRIZ').trim().toUpperCase(),
+      fil: String(getBillingBranchByKey(cargo?.billingBranchKey)?.unitName || branch?.name || 'MATRIZ').trim().toUpperCase(),
       mot: String(s.driverName || driver?.name || '').trim().toUpperCase(),
       sin: s.isIcmsExempt ? 'ISENTO' : 'TRIBUTADO',
     });

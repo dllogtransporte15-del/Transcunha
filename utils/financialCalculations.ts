@@ -2,6 +2,7 @@ import type { Shipment, Cargo, FinancialTransaction, Client, User } from '../typ
 import { ShipmentStatus, UserProfile } from '../types';
 import type { StayRecord } from './toolStorage';
 import { isStayForShipment } from '../utils';
+import { getShipmentPixAdvanceAndBalance } from './freightCalculation';
 
 export interface FirstLevelFinancialResult {
   totalGrossRevenue: number;     // Faturamento Bruto (Frete Empresa)
@@ -280,8 +281,7 @@ export function buildShipmentControlSheet(
       const driverFreightTotal = s.driverFreightValue || 0;
       const rawToll = Number(s.tollValue);
       const tollValue = (!isNaN(rawToll) && rawToll >= 0 && rawToll <= 25000) ? rawToll : 0;
-      const advanceValue = s.advanceValue || 0;
-      const balanceValue = s.balanceToReceiveValue || Math.max(0, driverFreightTotal - advanceValue);
+      const { advancePix: advanceValue, balancePix: balanceValue } = getShipmentPixAdvanceAndBalance(s, cargo);
       const grossMargin = companyFreightTotal - driverFreightTotal - tollValue;
       const grossMarginPercent = companyFreightTotal > 0 ? (grossMargin / companyFreightTotal) * 100 : 0;
 

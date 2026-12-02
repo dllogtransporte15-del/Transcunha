@@ -1531,9 +1531,9 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
         const isWeightDivergent = !isComplementary && (Math.abs(rawDeltaWeight) > weightTolerance);
         const deltaWeight = isComplementary ? 0 : rawDeltaWeight;
 
-        // 5. Auditoria do Pedágio
-        const deltaToll = Number((match.toll - atuaRec.toll).toFixed(2));
-        const isTollDivergent = Math.abs(deltaToll) > tolerance;
+        // 5. Auditoria do Pedágio (Comparação desativada conforme regra operacional)
+        const deltaToll = 0;
+        const isTollDivergent = false;
 
         // 6. Auditoria do ICMS
         const deltaIcms = Number((match.icms - atuaRec.icmsIssqn).toFixed(2));
@@ -1571,10 +1571,6 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
         if (isWeightDivergent) {
           reasons.push(`Peso carregado diverge em ${Math.abs(deltaWeight).toFixed(2)} t (Trans: ${match.weight.toFixed(2)} t vs Atua: ${atuaRec.weight.toFixed(2)} t)`);
-        }
-
-        if (isTollDivergent) {
-          reasons.push(`Pedágio diverge em R$ ${Math.abs(deltaToll).toFixed(2)} (Trans: R$ ${match.toll.toFixed(2)} vs Atua: R$ ${atuaRec.toll.toFixed(2)})`);
         }
 
         if (isIcmsDivergent) {
@@ -1683,7 +1679,7 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
           isCompanyRateDivergent: false,
           isDriverFreightDivergent: true,
           isDriverRateDivergent: false,
-          isTollDivergent: atuaRec.toll > 0,
+          isTollDivergent: false,
           isIcmsDivergent: atuaRec.icmsIssqn > 0,
           transUf: '',
           atuaUf: atuaUf || '',
@@ -1754,7 +1750,7 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
           isCompanyRateDivergent: false,
           isDriverFreightDivergent: true,
           isDriverRateDivergent: false,
-          isTollDivergent: t.toll > 0,
+          isTollDivergent: false,
           isIcmsDivergent: t.icms > 0,
           transUf: t.branchUf || '',
           atuaUf: '',
@@ -2934,7 +2930,6 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                 <option value="FREIGHT_COMPANY">Divergência Frete Empresa ({kpis.divergentCompanyFreight})</option>
                 <option value="FREIGHT_DRIVER">Divergência Frete Motorista ({kpis.divergentDriverFreight})</option>
                 <option value="WEIGHT">Divergência Peso Toneladas ({kpis.divergentWeight})</option>
-                <option value="TOLL">Divergência Pedágio ({kpis.divergentToll})</option>
                 <option value="ICMS">Divergência ICMS ({kpis.divergentIcms})</option>
               </select>
             </div>
@@ -2944,6 +2939,19 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
       {/* TABELA DE AUDITORIA COMPARATIVA */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden w-full">
+        <div className="px-4 py-2 bg-slate-50/80 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="font-bold text-slate-600 dark:text-slate-300">Identificação dos Valores na Comparação:</span>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-300">
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-blue-100 dark:bg-blue-950/80 border border-blue-200 dark:border-blue-800">TR</span>
+              Sistema Transcunha
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 dark:bg-amber-950/80 border border-amber-200 dark:border-amber-800">AT</span>
+              Sistema Atua TMS
+            </span>
+          </div>
+        </div>
         <div className="overflow-x-auto w-full">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 font-bold border-b dark:border-slate-700 uppercase tracking-wider text-[10px]">
@@ -2955,7 +2963,6 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                 <th className="py-2.5 px-2 text-right font-bold">Peso Carregado (t)</th>
                 <th className="py-2.5 px-2 text-right">Frete Empr. (Tot & R$/t)</th>
                 <th className="py-2.5 px-2 text-right">Frete Mot. (Tot & R$/t)</th>
-                <th className="py-2.5 px-2 text-right">Pedágio</th>
                 <th className="py-2.5 px-2 text-right">ICMS</th>
                 <th className="py-2.5 px-3 text-center">Ações</th>
               </tr>
@@ -3102,14 +3109,19 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
                         {/* 5. Peso Carregado em Toneladas */}
                         <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">
-                          <div>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              {item.transcunha ? `${item.transcunha.weight.toFixed(2)} t` : '---'}
-                            </span>
-                            <span className="text-slate-400 mx-1">/</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              {item.atua ? `${item.atua.weight.toFixed(2)} t` : '---'}
-                            </span>
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-end gap-1" title="Sistema Transcunha">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">TR</span>
+                              <span className="font-bold text-blue-700 dark:text-blue-300">
+                                {item.transcunha ? `${item.transcunha.weight.toFixed(2)} t` : '---'}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-end gap-1" title="Sistema Atua TMS">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">AT</span>
+                              <span className="font-bold text-amber-700 dark:text-amber-300">
+                                {item.atua ? `${item.atua.weight.toFixed(2)} t` : '---'}
+                              </span>
+                            </div>
                           </div>
                           {item.isWeightDivergent ? (
                             <p className="text-[9px] font-bold text-rose-600">
@@ -3124,30 +3136,33 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
                         {/* 6. Frete Empresa (Total e R$/ton) */}
                         <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">
-                          {/* Totais */}
-                          <div>
-                            <span className="text-[9px] text-slate-400 mr-1">Tot:</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              R$ {(item.transcunha?.companyFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
-                            <span className="text-slate-400 mx-0.5">/</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              R$ {(item.atua?.companyFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
-                          </div>
-                          {/* Tarifas */}
-                          <div className="text-[10px] text-slate-500">
-                            {item.isComplementary ? (
-                              <span className="text-[8.5px] font-semibold text-purple-600 dark:text-purple-400">
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-end gap-1" title="Sistema Transcunha">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">TR</span>
+                              <span className="font-bold text-blue-700 dark:text-blue-300">
+                                R$ {(item.transcunha?.companyFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                              {!item.isComplementary && item.transcunha?.companyRatePerTon ? (
+                                <span className="text-[9px] text-blue-500/80 dark:text-blue-400/80">
+                                  ({item.transcunha.companyRatePerTon.toFixed(2)}/t)
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="flex items-center justify-end gap-1" title="Sistema Atua TMS">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">AT</span>
+                              <span className="font-bold text-amber-700 dark:text-amber-300">
+                                R$ {(item.atua?.companyFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                              {!item.isComplementary && item.atua?.companyRatePerTon ? (
+                                <span className="text-[9px] text-amber-600/80 dark:text-amber-400/80">
+                                  ({item.atua.companyRatePerTon.toFixed(2)}/t)
+                                </span>
+                              ) : null}
+                            </div>
+                            {item.isComplementary && (
+                              <span className="text-[8.5px] font-semibold text-purple-600 dark:text-purple-400 block">
                                 Complementar (Valor Fixo)
                               </span>
-                            ) : (
-                              <>
-                                <span className="text-[9px] text-slate-400 mr-1">R$/t:</span>
-                                <span>{item.transcunha?.companyRatePerTon ? `R$ ${item.transcunha.companyRatePerTon.toFixed(2)}` : '---'}</span>
-                                <span className="text-slate-400 mx-0.5">/</span>
-                                <span>{item.atua?.companyRatePerTon ? `R$ ${item.atua.companyRatePerTon.toFixed(2)}` : '---'}</span>
-                              </>
                             )}
                           </div>
                           {(item.isCompanyFreightDivergent || item.isCompanyRateDivergent) ? (
@@ -3168,30 +3183,33 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
                         {/* 7. Frete Motorista (Total e R$/ton) */}
                         <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">
-                          {/* Totais */}
-                          <div>
-                            <span className="text-[9px] text-slate-400 mr-1">Tot:</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              R$ {(item.transcunha?.driverFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
-                            <span className="text-slate-400 mx-0.5">/</span>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              R$ {(item.atua?.driverFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
-                          </div>
-                          {/* Tarifas */}
-                          <div className="text-[10px] text-slate-500">
-                            {item.isComplementary ? (
-                              <span className="text-[8.5px] font-semibold text-purple-600 dark:text-purple-400">
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-end gap-1" title="Sistema Transcunha">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">TR</span>
+                              <span className="font-bold text-blue-700 dark:text-blue-300">
+                                R$ {(item.transcunha?.driverFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                              {!item.isComplementary && item.transcunha?.driverRatePerTon ? (
+                                <span className="text-[9px] text-blue-500/80 dark:text-blue-400/80">
+                                  ({item.transcunha.driverRatePerTon.toFixed(2)}/t)
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="flex items-center justify-end gap-1" title="Sistema Atua TMS">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">AT</span>
+                              <span className="font-bold text-amber-700 dark:text-amber-300">
+                                R$ {(item.atua?.driverFreight ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                              {!item.isComplementary && item.atua?.driverRatePerTon ? (
+                                <span className="text-[9px] text-amber-600/80 dark:text-amber-400/80">
+                                  ({item.atua.driverRatePerTon.toFixed(2)}/t)
+                                </span>
+                              ) : null}
+                            </div>
+                            {item.isComplementary && (
+                              <span className="text-[8.5px] font-semibold text-purple-600 dark:text-purple-400 block">
                                 Complementar (Valor Fixo)
                               </span>
-                            ) : (
-                              <>
-                                <span className="text-[9px] text-slate-400 mr-1">R$/t:</span>
-                                <span>{item.transcunha?.driverRatePerTon ? `R$ ${item.transcunha.driverRatePerTon.toFixed(2)}` : '---'}</span>
-                                <span className="text-slate-400 mx-0.5">/</span>
-                                <span>{item.atua?.driverRatePerTon ? `R$ ${item.atua.driverRatePerTon.toFixed(2)}` : '---'}</span>
-                              </>
                             )}
                           </div>
                           {(item.isDriverFreightDivergent || item.isDriverRateDivergent) ? (
@@ -3210,34 +3228,21 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                           ) : null}
                         </td>
 
-                        {/* 8. Pedágio */}
+                        {/* 8. ICMS */}
                         <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">
-                          <div>
-                            <span className="text-slate-800 dark:text-slate-200">
-                              R$ {(item.transcunha?.toll ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
-                            <span className="text-slate-400 mx-0.5">/</span>
-                            <span className="text-slate-800 dark:text-slate-200">
-                              R$ {(item.atua?.toll ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
-                          </div>
-                          {item.isTollDivergent && (
-                            <p className="text-[9px] font-bold text-rose-600">
-                              Δ R$ {item.delta.toll.toFixed(2)}
-                            </p>
-                          )}
-                        </td>
-
-                        {/* 9. ICMS */}
-                        <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">
-                          <div>
-                            <span className="text-slate-800 dark:text-slate-200">
-                              R$ {(item.transcunha?.icms ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
-                            <span className="text-slate-400 mx-0.5">/</span>
-                            <span className="text-slate-800 dark:text-slate-200">
-                              R$ {(item.atua?.icms ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                            </span>
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-end gap-1" title="Sistema Transcunha">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">TR</span>
+                              <span className="font-bold text-blue-700 dark:text-blue-300">
+                                R$ {(item.transcunha?.icms ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-end gap-1" title="Sistema Atua TMS">
+                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">AT</span>
+                              <span className="font-bold text-amber-700 dark:text-amber-300">
+                                R$ {(item.atua?.icms ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                            </div>
                           </div>
                           {item.isIcmsDivergent && (
                             <p className="text-[9px] font-bold text-rose-600">
@@ -3413,20 +3418,22 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
                                 {/* 2. Frete Empresa */}
                                 <div className={`p-2.5 rounded-xl border ${(item.isCompanyFreightDivergent || item.isCompanyRateDivergent) ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
-                                  <p className="text-[9px] uppercase font-bold text-slate-400">2. Frete Empresa</p>
-                                  <p className="text-[10px] font-mono mt-1">
-                                    <span className="text-slate-500">Trans:</span> R$ {item.transcunha?.companyFreight.toFixed(2) || '0.00'}
+                                  <p className="text-[9px] uppercase font-bold text-slate-400 mb-1">2. Frete Empresa</p>
+                                  <div className="px-1.5 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/50 text-[10px] font-mono">
+                                    <span className="font-sans font-black text-[9px] text-blue-700 dark:text-blue-300 uppercase block">Transcunha</span>
+                                    <span className="font-bold text-blue-900 dark:text-blue-100">R$ {item.transcunha?.companyFreight.toFixed(2) || '0.00'}</span>
                                     {!item.isComplementary && (
-                                      <><br /><span className="text-[9px] text-slate-400 font-sans">({item.transcunha?.companyRatePerTon.toFixed(2) || '0.00'}/t)</span></>
+                                      <span className="text-[9px] text-blue-600/80 dark:text-blue-400/80 font-sans block">({item.transcunha?.companyRatePerTon.toFixed(2) || '0.00'}/t)</span>
                                     )}
-                                  </p>
-                                  <p className="text-[10px] font-mono mt-0.5">
-                                    <span className="text-slate-500">Atua:</span> R$ {item.atua?.companyFreight.toFixed(2) || '0.00'}
+                                  </div>
+                                  <div className="px-1.5 py-1 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-[10px] font-mono mt-1">
+                                    <span className="font-sans font-black text-[9px] text-amber-700 dark:text-amber-300 uppercase block">Atua TMS</span>
+                                    <span className="font-bold text-amber-900 dark:text-amber-100">R$ {item.atua?.companyFreight.toFixed(2) || '0.00'}</span>
                                     {!item.isComplementary && (
-                                      <><br /><span className="text-[9px] text-slate-400 font-sans">({item.atua?.companyRatePerTon.toFixed(2) || '0.00'}/t)</span></>
+                                      <span className="text-[9px] text-amber-600/80 dark:text-amber-400/80 font-sans block">({item.atua?.companyRatePerTon.toFixed(2) || '0.00'}/t)</span>
                                     )}
-                                  </p>
-                                  <p className={`text-[10px] font-bold mt-1 ${(item.isCompanyFreightDivergent || item.isCompanyRateDivergent) ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                  </div>
+                                  <p className={`text-[10px] font-bold mt-1.5 ${(item.isCompanyFreightDivergent || item.isCompanyRateDivergent) ? 'text-rose-600' : 'text-emerald-600'}`}>
                                     {(item.isCompanyFreightDivergent || item.isCompanyRateDivergent) 
                                       ? `Δ R$ ${item.delta.companyFreight.toFixed(2)}` 
                                       : item.isCompanyFreightReconciledByToll 
@@ -3439,20 +3446,22 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
                                 {/* 3. Frete Motorista */}
                                 <div className={`p-2.5 rounded-xl border ${(item.isDriverFreightDivergent || item.isDriverRateDivergent) ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
-                                  <p className="text-[9px] uppercase font-bold text-slate-400">3. Frete Motorista</p>
-                                  <p className="text-[10px] font-mono mt-1">
-                                    <span className="text-slate-500">Trans:</span> R$ {item.transcunha?.driverFreight.toFixed(2) || '0.00'}
+                                  <p className="text-[9px] uppercase font-bold text-slate-400 mb-1">3. Frete Motorista</p>
+                                  <div className="px-1.5 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/50 text-[10px] font-mono">
+                                    <span className="font-sans font-black text-[9px] text-blue-700 dark:text-blue-300 uppercase block">Transcunha</span>
+                                    <span className="font-bold text-blue-900 dark:text-blue-100">R$ {item.transcunha?.driverFreight.toFixed(2) || '0.00'}</span>
                                     {!item.isComplementary && (
-                                      <><br /><span className="text-[9px] text-slate-400 font-sans">({item.transcunha?.driverRatePerTon.toFixed(2) || '0.00'}/t)</span></>
+                                      <span className="text-[9px] text-blue-600/80 dark:text-blue-400/80 font-sans block">({item.transcunha?.driverRatePerTon.toFixed(2) || '0.00'}/t)</span>
                                     )}
-                                  </p>
-                                  <p className="text-[10px] font-mono mt-0.5">
-                                    <span className="text-slate-500">Atua:</span> R$ {item.atua?.driverFreight.toFixed(2) || '0.00'}
+                                  </div>
+                                  <div className="px-1.5 py-1 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-[10px] font-mono mt-1">
+                                    <span className="font-sans font-black text-[9px] text-amber-700 dark:text-amber-300 uppercase block">Atua TMS</span>
+                                    <span className="font-bold text-amber-900 dark:text-amber-100">R$ {item.atua?.driverFreight.toFixed(2) || '0.00'}</span>
                                     {!item.isComplementary && (
-                                      <><br /><span className="text-[9px] text-slate-400 font-sans">({item.atua?.driverRatePerTon.toFixed(2) || '0.00'}/t)</span></>
+                                      <span className="text-[9px] text-amber-600/80 dark:text-amber-400/80 font-sans block">({item.atua?.driverRatePerTon.toFixed(2) || '0.00'}/t)</span>
                                     )}
-                                  </p>
-                                  <p className={`text-[10px] font-bold mt-1 ${(item.isDriverFreightDivergent || item.isDriverRateDivergent) ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                  </div>
+                                  <p className={`text-[10px] font-bold mt-1.5 ${(item.isDriverFreightDivergent || item.isDriverRateDivergent) ? 'text-rose-600' : 'text-emerald-600'}`}>
                                     {(item.isDriverFreightDivergent || item.isDriverRateDivergent) 
                                       ? `Δ R$ ${item.delta.driverFreight.toFixed(2)}` 
                                       : item.isDriverFreightReconciledByToll 
@@ -3465,14 +3474,16 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
                                 {/* 4. Peso Toneladas */}
                                 <div className={`p-2.5 rounded-xl border ${item.isWeightDivergent ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
-                                  <p className="text-[9px] uppercase font-bold text-slate-400">4. Peso (t)</p>
-                                  <p className="text-[11px] font-mono mt-1">
-                                    <span className="text-slate-500">Trans:</span> {item.transcunha?.weight.toFixed(2) || '0.00'} t
-                                  </p>
-                                  <p className="text-[11px] font-mono">
-                                    <span className="text-slate-500">Atua:</span> {item.atua?.weight.toFixed(2) || '0.00'} t
-                                  </p>
-                                  <p className={`text-[10px] font-bold mt-1 ${item.isWeightDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                  <p className="text-[9px] uppercase font-bold text-slate-400 mb-1">4. Peso (t)</p>
+                                  <div className="px-1.5 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/50 text-[10px] font-mono">
+                                    <span className="font-sans font-black text-[9px] text-blue-700 dark:text-blue-300 uppercase block">Transcunha</span>
+                                    <span className="font-bold text-blue-900 dark:text-blue-100">{item.transcunha?.weight.toFixed(2) || '0.00'} t</span>
+                                  </div>
+                                  <div className="px-1.5 py-1 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-[10px] font-mono mt-1">
+                                    <span className="font-sans font-black text-[9px] text-amber-700 dark:text-amber-300 uppercase block">Atua TMS</span>
+                                    <span className="font-bold text-amber-900 dark:text-amber-100">{item.atua?.weight.toFixed(2) || '0.00'} t</span>
+                                  </div>
+                                  <p className={`text-[10px] font-bold mt-1.5 ${item.isWeightDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
                                     {item.isWeightDivergent 
                                       ? `Δ ${item.delta.weight.toFixed(2)} t` 
                                       : item.isComplementary
@@ -3481,30 +3492,18 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                   </p>
                                 </div>
 
-                                {/* 5. Pedágio */}
-                                <div className={`p-2.5 rounded-xl border ${item.isTollDivergent ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
-                                  <p className="text-[9px] uppercase font-bold text-slate-400">5. Pedágio</p>
-                                  <p className="text-[11px] font-mono mt-1">
-                                    <span className="text-slate-500">Trans:</span> R$ {item.transcunha?.toll.toFixed(2) || '0.00'}
-                                  </p>
-                                  <p className="text-[11px] font-mono">
-                                    <span className="text-slate-500">Atua:</span> R$ {item.atua?.toll.toFixed(2) || '0.00'}
-                                  </p>
-                                  <p className={`text-[10px] font-bold mt-1 ${item.isTollDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
-                                    {item.isTollDivergent ? `Δ R$ ${item.delta.toll.toFixed(2)}` : '✓ Confere'}
-                                  </p>
-                                </div>
-
-                                {/* 6. ICMS */}
+                                {/* 5. ICMS */}
                                 <div className={`p-2.5 rounded-xl border ${item.isIcmsDivergent ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
-                                  <p className="text-[9px] uppercase font-bold text-slate-400">6. ICMS</p>
-                                  <p className="text-[11px] font-mono mt-1">
-                                    <span className="text-slate-500">Trans:</span> R$ {item.transcunha?.icms.toFixed(2) || '0.00'}
-                                  </p>
-                                  <p className="text-[11px] font-mono">
-                                    <span className="text-slate-500">Atua:</span> R$ {item.atua?.icms.toFixed(2) || '0.00'}
-                                  </p>
-                                  <p className={`text-[10px] font-bold mt-1 ${item.isIcmsDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                  <p className="text-[9px] uppercase font-bold text-slate-400 mb-1">5. ICMS</p>
+                                  <div className="px-1.5 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/50 text-[10px] font-mono">
+                                    <span className="font-sans font-black text-[9px] text-blue-700 dark:text-blue-300 uppercase block">Transcunha</span>
+                                    <span className="font-bold text-blue-900 dark:text-blue-100">R$ {item.transcunha?.icms.toFixed(2) || '0.00'}</span>
+                                  </div>
+                                  <div className="px-1.5 py-1 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-[10px] font-mono mt-1">
+                                    <span className="font-sans font-black text-[9px] text-amber-700 dark:text-amber-300 uppercase block">Atua TMS</span>
+                                    <span className="font-bold text-amber-900 dark:text-amber-100">R$ {item.atua?.icms.toFixed(2) || '0.00'}</span>
+                                  </div>
+                                  <p className={`text-[10px] font-bold mt-1.5 ${item.isIcmsDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
                                     {item.isIcmsDivergent ? `Δ R$ ${item.delta.icms.toFixed(2)}` : '✓ Confere'}
                                   </p>
                                 </div>
@@ -3525,7 +3524,7 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                 ) : (
                                   <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
                                     <Check className="w-3.5 h-3.5" />
-                                    Conformidade absoluta: Placa, CT-e, Frete Empresa, Frete Motorista, Peso, Pedágio e ICMS coincidem dentro das tolerâncias.
+                                    Conformidade absoluta: Placa, CT-e, Frete Empresa, Frete Motorista, Peso e ICMS coincidem dentro das tolerâncias.
                                   </p>
                                 )}
                               </div>

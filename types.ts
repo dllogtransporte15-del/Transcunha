@@ -422,6 +422,7 @@ export interface Cargo {
   originCoords?: { lat: number; lng: number };
   destinationCoords?: { lat: number; lng: number };
   branchId?: string;
+  billingBranchKey?: 'matriz' | 'sp' | 'go' | 'pr';
   requiresTracker?: boolean;
   schedulingSystemUrl?: string;
   schedulingUser?: string;

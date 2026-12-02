@@ -17,10 +17,11 @@ import type {
 } from '../types';
 
 // Cache-busting para evitar HTML antigo preso em cache/Service Worker
-const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=transcunha-2';
+const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=transcunha-4';
 
 interface FarolAtrPageProps {
   currentUser?: User | null;
+  companyLogo?: string | null;
   shipments?: Shipment[];
   cargos?: Cargo[];
   clients?: Client[];
@@ -37,6 +38,7 @@ interface FarolAtrPageProps {
 
 const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
   currentUser,
+  companyLogo = null,
   shipments = [],
   cargos = [],
   clients = [],
@@ -84,13 +86,14 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
           name: currentUser.name,
           email: currentUser.email,
           profile: currentUser.profile,
+          companyLogo: companyLogo || null,
           isEmbarcadorOnly: false,
           canManageUsers: false,
         },
       },
       window.location.origin
     );
-  }, [currentUser, hasAccess]);
+  }, [currentUser, companyLogo, hasAccess]);
 
   const pushLatestBaseToIframe = useCallback(async () => {
     if (!hasAccess) return;
@@ -181,7 +184,7 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
   }
 
   return (
-    <div className="relative flex flex-col flex-1 w-full h-full bg-[#0c120f]">
+    <div className="relative flex flex-col flex-1 w-full h-full bg-[#070c18]">
       <iframe
         ref={iframeRef}
         src={FAROL_IFRAME_SRC}
@@ -190,7 +193,7 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
           iframeLoadedRef.current = true;
           pushLatestBaseToIframe();
         }}
-        className="w-full h-full flex-1 border-0 bg-[#0c120f]"
+        className="w-full h-full flex-1 border-0 bg-[#070c18]"
         allow="fullscreen; clipboard-read; clipboard-write"
       />
       {showLogoutButton && onLogout && (
@@ -198,9 +201,9 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
           type="button"
           onClick={onLogout}
           title="Sair do Farol ATR"
-          className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-50 inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-full text-[11px] sm:text-xs font-bold bg-[#163f18]/90 hover:bg-[#163f18] text-white border border-[#f7941d]/60 shadow-lg opacity-80 hover:opacity-100 transition-all cursor-pointer backdrop-blur-sm"
+          className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-50 inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 rounded-full text-[11px] sm:text-xs font-bold bg-[#0b1328]/90 hover:bg-[#0B66E4] text-white border border-sky-400/60 shadow-lg opacity-80 hover:opacity-100 transition-all cursor-pointer backdrop-blur-sm"
         >
-          <LogOut className="w-3.5 h-3.5 text-[#f7941d]" />
+          <LogOut className="w-3.5 h-3.5 text-sky-400" />
           <span>Sair</span>
         </button>
       )}

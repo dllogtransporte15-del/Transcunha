@@ -144,6 +144,22 @@ export const COMPANY_SP_INFO = {
 };
 
 /**
+ * Informações cadastrais e endereço da Filial Paraná (PR)
+ */
+export const COMPANY_PR_INFO = {
+  name: 'TRANSCUNHA TRANSPORTES E LOGISTICA PR',
+  cnpj: '36.203.306/0003-54',
+  ie: '',
+  address: '',
+  cityState: 'PARANA/PR',
+  cep: '',
+  phone: '(35)99103-0469',
+  cnpjLine: 'CNPJ: 36.203.306/0003-54',
+  addressLine: 'FILIAL PARANA/PR - (35)99103-0469',
+  branchLabel: 'FILIAL PR',
+};
+
+/**
  * Informações cadastrais e endereço padrão da Matriz
  */
 export const COMPANY_MATRIZ_INFO = COMPANY_MINAS_INFO;
@@ -415,6 +431,18 @@ export const getEffectiveCompanyInfo = (cargo?: Cargo | null, shipment?: Shipmen
   }
   if (isSpOrigin(cargo, shipment)) {
     return { ...COMPANY_SP_INFO, uf: 'SP' as const };
+  }
+  if (isMinasOrigin(cargo, shipment)) {
+    return { ...COMPANY_MINAS_INFO, uf: 'MG' as const };
+  }
+  if (cargo?.billingBranchKey === 'go') {
+    return { ...COMPANY_GOIAS_INFO, uf: 'GO' as const };
+  }
+  if (cargo?.billingBranchKey === 'sp') {
+    return { ...COMPANY_SP_INFO, uf: 'SP' as const };
+  }
+  if (cargo?.billingBranchKey === 'pr') {
+    return { ...COMPANY_PR_INFO, uf: 'PR' as const };
   }
   // Padrão ou origem MG: Filial/Matriz Minas Gerais (Pratápolis/MG)
   return { ...COMPANY_MINAS_INFO, uf: 'MG' as const };

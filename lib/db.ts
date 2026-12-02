@@ -357,6 +357,15 @@ export const toCargo = (row: any): Cargo => ({
   salespersonName: row.salesperson_name,
   salespersonCommissionPerTon: Number(row.salesperson_commission_per_ton),
   branchId: row.branch_id,
+  billingBranchKey: (() => {
+    if (row.billing_branch_key) return row.billing_branch_key;
+    const rawHistory = safeParseJson(row.history, []);
+    const metaLog = Array.isArray(rawHistory) ? rawHistory.find((h: any) => h.id === 'meta_billing_branch_key') : null;
+    if (metaLog?.description) {
+      return metaLog.description as Cargo['billingBranchKey'];
+    }
+    return undefined;
+  })(),
   allowedProfiles: (() => {
     if (row.allowed_profiles) return safeParseJson(row.allowed_profiles, undefined);
     const rawHistory = safeParseJson(row.history, []);
@@ -548,6 +557,17 @@ const fromCargo = (c: Cargo | Omit<Cargo, 'id'>) => {
         userId: 'system',
         timestamp: new Date().toISOString(),
         description: c.clientBranchId
+      });
+    }
+  }
+  if (c.billingBranchKey !== undefined) {
+    history = history.filter(h => h.id !== 'meta_billing_branch_key');
+    if (c.billingBranchKey) {
+      history.push({
+        id: 'meta_billing_branch_key',
+        userId: 'system',
+        timestamp: new Date().toISOString(),
+        description: c.billingBranchKey
       });
     }
   }

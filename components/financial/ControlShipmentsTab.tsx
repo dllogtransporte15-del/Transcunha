@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import { Shipment, Cargo, Client, ClientBranchCnpj, ShipmentStatus, User, Product, Owner, Vehicle, Branch } from '../../types';
 import { getShipmentCte, getShipmentCteEmissionDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente } from '../../utils';
 import { calculateRoadDistanceKm } from '../../utils/distance';
-import { calculateTacTaxDeductions } from '../../utils/freightCalculation';
+import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import type { StayRecord } from '../../utils/toolStorage';
 import { fetchProducts, fetchOwners, fetchVehicles } from '../../lib/db';
@@ -192,7 +192,9 @@ export function extractCargoOriginUf(
  * - Carga com UF MG -> "Matriz" (36.203.306/0001-92 - MATRIZ)
  * - Carga com UF GO -> "Filial GO" (36.203.306/0004-35 - FILIAL GO)
  * - Carga com UF SP -> "Filial SP" (36.203.306/0002-73 - FILIAL SP)
- * - Carga das demais UFs -> "Matriz" (36.203.306/0001-92 - MATRIZ)
+ * - Carga com UF PR -> "Filial PR" (36.203.306/0003-54 - FILIAL PR)
+ * - Carga das demais UFs -> utiliza a Filial de Faturamento (billingBranchKey) informada no cadastro da carga,
+ *   com fallback para "Matriz" apenas em cargas legadas sem filial faturadora definida.
  */
 export function resolveTranscunhaBranch(
   s: Shipment,
@@ -215,7 +217,13 @@ export function resolveTranscunhaBranch(
     return TRANSCUNHA_BRANCH_INFO.pr;
   }
 
-  // Demais UFs (MT, MS, BA, etc. ou indefinidas) pertencem à Matriz conforme regra
+  // Para UFs sem filial cadastrada, respeita obrigatoriamente o CNPJ da filial faturadora escolhida na carga
+  const explicitKey = cargo?.billingBranchKey;
+  if (explicitKey && TRANSCUNHA_BRANCH_INFO[explicitKey]) {
+    return TRANSCUNHA_BRANCH_INFO[explicitKey];
+  }
+
+  // Fallback para cargas legadas sem filial faturadora definida
   return TRANSCUNHA_BRANCH_INFO.matriz;
 }
 
@@ -989,11 +997,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
       const pesoChegada = normalizeWeightTonnage(s.unloadedTonnage || 0);
       const quebra = (peso > pesoChegada && pesoChegada > 0) ? Number((peso - pesoChegada).toFixed(3)) : 0;
-      const calculatedSaldo = (s.netBalanceValue !== undefined && s.netBalanceValue !== null)
-        ? s.netBalanceValue
-        : ((s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null)
-            ? s.balanceToReceiveValue
-            : Math.max(0, freteMotorista - (s.tollValue || 0) - (s.advanceValue || 0) - (s.discountValue || 0)));
+      const { advancePix, balancePix } = getShipmentPixAdvanceAndBalance(s, cargo);
+      const calculatedSaldo = balancePix;
 
       const dateStr = s.scheduledDate ? formatDatePtBr(s.scheduledDate) : formatDatePtBr(s.createdAt);
       const opExp = calculateShipmentExpenses(s, cargo, undefined, stays);
@@ -1411,7 +1416,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         status: String(s.status).toUpperCase(),
 
         percentualAdiantamento: s.advancePercentage || 70,
-        valorAdiantamento: s.advanceValue || 0,
+        valorAdiantamento: advancePix,
         horaDataLiberacaoAdiantamento: getAdvanceLiberationDateTime(s),
         ticketDescarga: (getShipmentDischargeTicketUrl(s) || pesoChegada > 0) ? 'SIM' : 'NÃO',
         pesoChegada,

@@ -11,6 +11,7 @@ import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isShipment100Per
 import { INITIAL_PERMISSIONS, can, isDemoUser, isDeveloperUser, isAdminUser, filterVisibleUsers } from './auth';
 import { useToast } from './hooks/useToast';
 import { getExpedidoresRecebedores, saveExpedidorRecebedor, deleteExpedidorRecebedor, syncLocationsFromCargos } from './utils/locationStorage';
+import { operatorAccessService, OPERATOR_PRESENCE_CHANNEL, isOperatorTrackable } from './services/operatorAccessService';
 
 // Lazy-loaded Page Imports (Code Splitting for Optimal Performance)
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
@@ -505,6 +506,55 @@ const App: React.FC = () => {
     }
   }, [currentUser]);
 
+  // Rastreamento de Presença em Tempo Real para Operadores Internos (Online / Tela Atual)
+  useEffect(() => {
+    if (!isOperatorTrackable(currentUser)) return;
+    const onlineSince = new Date().toISOString();
+    const deviceType = operatorAccessService.getDeviceType();
+    const channel = supabase.channel(OPERATOR_PRESENCE_CHANNEL, {
+      config: { presence: { key: currentUser!.id } },
+    });
+
+    const trackPayload = () => {
+      void channel.track({
+        userId: currentUser!.id,
+        name: currentUser!.name,
+        email: currentUser!.email,
+        profile: currentUser!.profile,
+        branchId: currentUser!.branchId || currentUser!.filialId,
+        currentPage: location.pathname,
+        onlineSince,
+        lastActiveAt: new Date().toISOString(),
+        deviceType,
+      });
+    };
+
+    const syncPresence = () => {
+      operatorAccessService.updatePresenceFromChannelState(channel.presenceState());
+    };
+
+    channel
+      .on('presence', { event: 'sync' }, syncPresence)
+      .on('presence', { event: 'join' }, syncPresence)
+      .on('presence', { event: 'leave' }, syncPresence);
+    channel.subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        trackPayload();
+      }
+    });
+
+    const heartbeat = window.setInterval(() => {
+      trackPayload();
+      void operatorAccessService.updateLastSeen(currentUser!.id);
+    }, 3 * 60 * 1000);
+
+    return () => {
+      window.clearInterval(heartbeat);
+      void channel.untrack();
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUser?.id, location.pathname]);
+
   // Controle de PWA (Instalação)
   useEffect(() => {
     const isPwaEnabled = profilePermissions?.system_settings?.pwa_enabled !== false;
@@ -785,6 +835,7 @@ const App: React.FC = () => {
               }
             }
             setCurrentUser(userProfile);
+            void operatorAccessService.recordAccessEvent(userProfile, 'session_restore');
             console.log('[Auth] Sessão restaurada com sucesso:', userProfile.name);
           } else {
             console.warn('[Auth] Usuário inativo no banco.');
@@ -891,6 +942,7 @@ const App: React.FC = () => {
     localStorage.removeItem('trancunha_user_email');
     localStorage.removeItem('trancunha_currentUser');
     setCurrentUser(user);
+    void operatorAccessService.recordAccessEvent(user, 'login');
     if (user.profile === UserProfile.Motorista) {
       setCurrentPage('operational-loads');
     } else {
@@ -899,6 +951,9 @@ const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    if (currentUser) {
+      void operatorAccessService.recordAccessEvent(currentUser, 'logout');
+    }
     sessionStorage.removeItem('trancunha_user_email');
     sessionStorage.removeItem('trancunha_currentUser');
     localStorage.removeItem('trancunha_user_email');
@@ -5099,13 +5154,13 @@ const App: React.FC = () => {
           <Route path="/users-register" element={<UsersPage users={visibleUsers} setUsers={setUsers} onSaveUser={handleSaveUser} currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} clients={clients} onDeleteUser={handleDeleteUser} branches={branches} cargos={cargos} shipments={shipments} owners={owners} drivers={drivers} vehicles={vehicles} products={products} freightOffers={freightOffers} stays={stays} tickets={tickets} riskQueryOptions={riskQueryOptions} companyLogo={companyLogo} />} />
           <Route path="/corporate-email" element={!can('read', currentUser, 'corporate-email', profilePermissions) ? <Navigate to="/" replace /> : <CorporateEmailPage currentUser={currentUser} users={visibleUsers} companyLogo={companyLogo} clients={clients} branches={branches} />} />
           <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onThemeModeChange={handleThemeModeChange} />} />
-          <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} />} />
+          <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} users={visibleUsers} branches={branches} />} />
           <Route path="/shipment-history" element={<ShipmentHistoryPage shipments={visibleShipments} cargos={cargos} drivers={drivers} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} vehicles={vehicles} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onUpdateAttachment={handleUpdateShipmentAttachment} stays={stays} riskQueryOptions={riskQueryOptions} onCreateShipment={handleCreateShipment} />} />
           <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} clients={clients} products={products} users={visibleUsers} currentUser={currentUser} shipments={shipments} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/freight-quote" element={<FreightQuotePage currentUser={currentUser} cargos={cargos} />} />
           <Route path="/atua-reconciliation" element={!can('read', currentUser, 'atua-reconciliation', profilePermissions) ? <Navigate to="/" replace /> : <AtuaReconciliationPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} drivers={drivers} vehicles={vehicles} users={visibleUsers} branches={branches} stays={stays} companyLogo={companyLogo} />} />
-          <Route path="/farol-atr" element={!isDeveloperUser(currentUser) ? <Navigate to="/" replace /> : <FarolAtrPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={visibleUsers} branches={branches} stays={stays} />} />
+          <Route path="/farol-atr" element={!isDeveloperUser(currentUser) ? <Navigate to="/" replace /> : <FarolAtrPage currentUser={currentUser} companyLogo={companyLogo} shipments={shipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={users} branches={branches} stays={stays} />} />
           <Route path="/tools-history" element={<ToolsHistoryPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/branches" element={<BranchesPage branches={branches} onSaveBranch={handleSaveBranch} onDeleteBranch={handleDeleteBranch} currentUser={currentUser} profilePermissions={profilePermissions} />} />
           <Route path="/risk-management" element={!can('read', currentUser, 'risk-management', profilePermissions) ? <Navigate to="/" replace /> : <RiskManagementPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={visibleUsers} currentUser={currentUser} companyLogo={companyLogo} riskQueryOptions={riskQueryOptions} onSaveRiskQueryOption={handleSaveRiskQueryOption} onDeleteRiskQueryOption={handleDeleteRiskQueryOption} onRestoreRiskQueryDefaults={handleRestoreRiskQueryDefaults} profilePermissions={profilePermissions} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onDeleteAttachment={handleDeleteShipmentAttachment} onModalStateChange={setIsAnyModalOpen} onSwapCargo={handleSwapCargo} />} />

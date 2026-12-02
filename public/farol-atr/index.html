@@ -2680,12 +2680,135 @@ body.agro .f1-tot-cp{background:#fff7ed;border-color:#fdba74;color:#9a3412}
 .u-tag{font-size:10px;font-weight:800;padding:2px 7px;border-radius:99px;white-space:nowrap}
 .u-tag.adm{background:#1b381e;color:#8bc34a;border:1px solid #2e6b27}
 .u-tag.emb{background:#3b260b;color:#f7941d;border:1px solid #9a5b13}
+
+/* ===== TEMA TRANSCUNHA LOGÍSTICA (AZUL ELÉTRICO + NAVY) ===== */
+:root,
+:root[data-theme="dark"]{
+  --bg:#070c18;
+  --panel:#0f172a;
+  --soft:#162238;
+  --ink:#f1f5f9;
+  --mute:#94a3b8;
+  --line:#1e293b;
+  --band:#0b1328;
+  --band-ink:#ffffff;
+  --band-mute:#93c5fd;
+  --accent:#0B66E4;
+  --accent-soft:#132544;
+  --edit:#38bdf8;
+  --edit-soft:#0c223c;
+  --ok:#22c55e;
+  --ok-soft:#0d2b1f;
+  --warn:#38bdf8;
+  --warn-soft:#0c263b;
+  --bad:#f87171;
+  --bad-soft:#3a171c;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#070c18;--panel:#0f172a;--soft:#162238;--ink:#f1f5f9;--mute:#94a3b8;--line:#1e293b;
+    --band:#0b1328;--band-ink:#ffffff;--band-mute:#93c5fd;
+    --accent:#0B66E4;--accent-soft:#132544;
+    --edit:#38bdf8;--edit-soft:#0c223c;
+    --ok:#22c55e;--ok-soft:#0d2b1f;--warn:#38bdf8;--warn-soft:#0c263b;--bad:#f87171;--bad-soft:#3a171c;
+  }
+}
+body{background:var(--bg)!important;color:var(--ink)!important}
+.top{background:linear-gradient(180deg,#0b1328 0%,#102042 100%)!important;border-bottom:3px solid #0B66E4!important;box-shadow:0 4px 20px rgba(2,6,23,.45)}
+.tab[aria-selected="true"]{background:var(--bg)!important;color:#38bdf8!important;border-top:2px solid #38bdf8!important}
+.tab:hover{color:#ffffff}
+.btn{background:linear-gradient(135deg,#0B66E4,#0284C7)!important;color:#ffffff!important;border-radius:6px}
+.btn:hover{filter:brightness(1.1)}
+.btn.ghost{background:rgba(15,23,42,.6)!important;color:#e2e8f0!important;border:1px solid rgba(56,189,248,.4)!important}
+.thbtn{background:rgba(15,23,42,.75)!important;color:#e2e8f0!important;border:1px solid rgba(56,189,248,.35)!important;border-radius:6px}
+.drop{border-color:rgba(147,197,253,.45)!important;color:#bfdbfe!important;background:rgba(11,19,40,.45)}
+.drop.on{border-color:#38bdf8!important;color:#38bdf8!important}
+.u-badge{background:rgba(11,102,228,.22)!important;border:1px solid rgba(56,189,248,.4)!important;color:#e0f2fe!important}
+.top-logo{height:36px!important;width:auto!important;background:rgba(255,255,255,.94);border-radius:7px;padding:2px 7px;box-shadow:0 2px 10px rgba(11,102,228,.35)}
+.top-logo.tc-custom{background:transparent;padding:0;box-shadow:none}
+.f1-logo,.eb-logo{background:#0b1328!important;border:1px solid rgba(56,189,248,.35)!important;border-radius:10px!important;padding:4px 8px!important;box-shadow:0 4px 14px rgba(11,102,228,.28)!important}
+.f1-logo img,.eb-logo img{background:rgba(255,255,255,.94);border-radius:6px;padding:2px 6px;object-fit:contain}
+.f1-logo img.tc-custom,.eb-logo img.tc-custom{background:transparent;padding:0}
+
+/* PGAV (Painel Principal) — Transcunha Dark Navy & Electric Blue */
+.pgav{--k-bg:#070c18;--k-card:#0f172a;--k-line:#1e293b;--k-ink:#f1f5f9;--k-mute:#94a3b8;--k-g:#22c55e;--k-y:#38bdf8;--k-r:#f87171}
+.pg{background:#0b1328!important;color:#f1f5f9!important;border:1px solid #1e293b!important}
+.pg-hd{border-bottom:2px solid #0B66E4!important}
+.pg-brand{color:#f8fafc!important}
+.pg-brand img{height:30px!important;background:rgba(255,255,255,.94);border-radius:6px;padding:2px 6px;object-fit:contain}
+.pg-brand img.tc-custom{background:transparent;padding:0}
+.pg-tt h2{color:#38bdf8!important}
+.pg-tt small{color:#94a3b8!important}
+.pg-h{background:linear-gradient(180deg,#0B66E4,#0047AB)!important;color:#f8fafc!important;border:1px solid rgba(56,189,248,.22)}
+.pg-t thead th:nth-child(6) .pg-h,
+.pg-t thead th:nth-child(11) .pg-h,
+.pg-t thead th:last-child .pg-h{background:linear-gradient(180deg,#0284C7,#0369A1)!important;border-color:rgba(125,211,252,.35)}
+.pg-l{background:linear-gradient(135deg,#0B66E4,#0284C7)!important;color:#ffffff!important;border:1px solid rgba(125,211,252,.25)}
+.pg-av .pg-ph{box-shadow:0 0 0 2px rgba(255,255,255,.85)!important}
+.pg-c{background:#0f172a!important;border:1px solid #1e293b!important}
+.pg-c i{background:#334155!important}
+.pg-tot .pg-c{background:#13223d!important;border-color:#0B66E4!important}
+.pg-side{background:#0f172a!important;color:#f1f5f9!important;border:1px solid #1e293b!important;border-top:2px solid #0B66E4!important}
+.pg-t tbody tr[data-pgav-k]:hover .pg-c{border-color:rgba(56,189,248,.75)!important}
+.pg-t tbody tr[data-pgav-k]:hover .pg-l{box-shadow:0 0 0 2px #38bdf8!important}
+.pg-t tbody tr.pg-row-active .pg-l{box-shadow:0 0 0 2.5px #38bdf8,0 4px 12px rgba(11,102,228,.45)!important}
+.pg-t tbody tr.pg-row-active .pg-c{border-color:#38bdf8!important}
+
+/* Demais abas (Embarcador, Período, Ano, Analista, Clientes, Placas, Resultado, DRE, Lotes, Metas, Calculadora, % MCF) */
+.av.blank{background:linear-gradient(135deg,#0047AB,#0284C7)!important;color:#ffffff!important}
+.eb-av{box-shadow:0 0 0 3px #0B66E4!important}
+.eb-sel,.eq-ansel select,#tvGuide select{background:#0B66E4!important;color:#ffffff!important;border:1px solid #38bdf8!important}
+.cc-seg button[aria-pressed="true"],
+.cc-months button[aria-pressed="true"],
+.eq-btn.gold,
+.eq-qk button[aria-pressed=true],
+.eq-gb button[aria-pressed=true]{background:#0B66E4!important;color:#ffffff!important;border-color:#38bdf8!important}
+.f1-pb em,.f1-v em,.f1-pm em{background:linear-gradient(90deg,#0047AB,#0B66E4,#38bdf8)!important}
+.f1-col .f1-row:nth-child(1) .f1-pos,
+.f1-row:nth-child(2) .f1-pos,
+.f1-days,.f1-days2,.cc-chip.y,.f1-rc>b{background:#0B66E4!important;color:#ffffff!important}
+.f1-row:nth-child(2) .f1-val,
+.f1-row:nth-child(2) .f1-val.hl,
+.f1-row:nth-child(1) .f1-v b,
+.f1-row:nth-child(1) .f1-cur,
+.f1-ed-h span b,
+.eb-meta,.eb-months .cur small,.eb-months .cur b,.eb-months .avg b,
+.eq-cnt,.eq-cntc b{color:#38bdf8!important}
+.eq-wk-c i.up,.rs-b i{background:linear-gradient(180deg,#38bdf8,#0B66E4)!important}
+.rs-lg i.f{background:#0B66E4!important}
+.uf-b i{background:linear-gradient(90deg,#0047AB,#38bdf8)!important}
+.msg.ok{background:#0d2b1f!important;color:#4ade80!important;border:1px solid rgba(34,197,94,.3)}
+.msg.info{background:#0c263b!important;color:#7dd3fc!important;border:1px solid rgba(56,189,248,.3)}
+.msg.err{background:#3a171c!important;color:#fca5a5!important;border:1px solid rgba(248,113,113,.3)}
+
+/* Tema Claro (botão TEMA BRANCO -> body.agro) — Transcunha Light */
+body.agro{
+  --bg:#f8fafc;--panel:#ffffff;--soft:#eff6ff;--ink:#0f172a;--mute:#64748b;--line:#cbd5e1;
+  --accent:#0B66E4;--accent-soft:#dbeafe;--edit:#0284C7;--edit-soft:#f0f9ff;
+  color-scheme:light;
+}
+body.agro .tab[aria-selected="true"]{background:#f8fafc!important;color:#0B66E4!important;border-top:2px solid #0B66E4!important}
+body.agro .pg{background:#f8fafc!important;color:#0f172a!important;border-color:#cbd5e1!important}
+body.agro .pg-hd{border-bottom:2px solid #0B66E4!important}
+body.agro .pg-brand{color:#0f172a!important}
+body.agro .pg-tt h2{color:#0B66E4!important}
+body.agro .pg-tt small{color:#475569!important}
+body.agro .pg-c{background:#ffffff!important;border-color:#cbd5e1!important}
+body.agro .pg-c b{color:#0f172a!important}
+body.agro .pg-c i{background:#cbd5e1!important}
+body.agro .pg-tot .pg-c{background:#eff6ff!important;border-color:#0B66E4!important}
+body.agro .pg-side{background:#ffffff!important;color:#0f172a!important;border-color:#cbd5e1!important;border-top:2px solid #0B66E4!important}
+body.agro .eb-sel,body.agro .f1-days,body.agro .f1-days2{background:#0B66E4!important;color:#ffffff!important}
+body.agro .eb-meta,body.agro .eb-months .cur small,body.agro .eb-months .cur b,body.agro .eb-months .avg b,body.agro .f1-ed-h span b{color:#0B66E4!important}
+body.agro .f1-logo,body.agro .eb-logo{box-shadow:0 0 0 2px #0B66E4,0 4px 12px rgba(11,102,228,.2)!important}
+body.agro .eb-av{box-shadow:0 0 0 2px #0B66E4!important}
 </style>
 
 <header class="top">
   <div class="in">
     <div class="brand">
-      <h1><img class="top-logo" src="fotos/logo.png" alt="Agromercantil"><span class="lamp"><i></i><i></i><i></i></span>FAROL ATR</h1>
+      <h1><img class="top-logo" src="fotos/logo.png" alt="Transcunha"><span class="lamp"><i></i><i></i><i></i></span>FAROL ATR</h1>
       <div class="upd">
         <div class="stamp" id="stamp">CARREGANDO BASE…</div>
         <span class="drop" id="drop">SOLTE O ATUA.XLS AQUI</span>
@@ -3079,7 +3202,7 @@ function viewProd(){
      ${!isT&&cityOf(an)?`<span class="eb-city">📍 ${cityOf(an)}</span>`:""}<span class="eb-sl">📅 PERÍODO ▶</span>
      <select id="eb_per" class="eb-sel sm">${["Mês atual","ANO",...MESC].map(o=>`<option ${o===EM.per?"selected":""}>${o==="Mês atual"?`Mês atual (${MESC[mA-1]})`:o}</option>`).join("")}</select>
      <span class="eb-mcf">📈 % MCF ${pct(mAll)} <span class="${mAll>=meta?"c-g":"c-o"}">${mAll>=meta?"☑":"⚠️"} ${mAll>=meta?"+":""}${nf((mAll-meta)*100,1)} p.p. (meta ${pct(meta)})</span> • PF ${pct(mcf(pf))} • PJ ${pct(mcf(pj))}</span>
-     <span class="eb-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
+     <span class="eb-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
    </div>
    <div class="eb-r2">
      <span>🗺️ UF Origem: ${ufs.map(([u,t])=>`${esc(u)}: ${t>=1000?nf(t/1000,1)+"K":nf(t,0)} t (${pct(dv(t,tTot))})`).join("  •  ")||"—"}  |  Total: ${nf(tTot/1000,1)}K t</span>
@@ -3282,7 +3405,7 @@ function f1Board(rows0,prev,M1,st,proj){
       <span class="ed-c ed-s">${need(fG,nG,pdG,v=>kM(v)+"/dia")}</span><span class="ed-c">${need(fC,nC,pdC,v=>nf(v,1)+" cam./dia")}</span></li>`}).join("");
   return `<section class="f1" id="f1">
    <div class="f1-top">
-    <div class="f1-gp"><span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span><div><small>CAMPEONATO ATR · ${dparts(M1)[0]} · FATURAMENTO E CAMINHÕES</small><h3>${YR?"TEMPORADA "+YR:DAY?"GP DE HOJE":"GP DE "+MESL[dparts(M1)[1]-1]} <span class="f1-co">AGROMERCANTIL TRANSPORTES</span></h3><div class="f1-upd"><span>📆 ${YR?"ANO INTEIRO "+YR:DAY?"HOJE · "+dfmt(DAY):MESL[dparts(M1)[1]-1]+" / "+dparts(M1)[0]}</span><span>🔄 ATUALIZADO EM ${STAMP?dfmt(STAMP.d)+" ÀS "+String(Math.floor(STAMP.t/60)).padStart(2,"0")+":"+String(STAMP.t%60).padStart(2,"0"):"—"}</span></div></div>
+    <div class="f1-gp"><span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span><div><small>CAMPEONATO ATR · ${dparts(M1)[0]} · FATURAMENTO E CAMINHÕES</small><h3>${YR?"TEMPORADA "+YR:DAY?"GP DE HOJE":"GP DE "+MESL[dparts(M1)[1]-1]} <span class="f1-co">TRANSCUNHA LOGÍSTICA</span></h3><div class="f1-upd"><span>📆 ${YR?"ANO INTEIRO "+YR:DAY?"HOJE · "+dfmt(DAY):MESL[dparts(M1)[1]-1]+" / "+dparts(M1)[0]}</span><span>🔄 ATUALIZADO EM ${STAMP?dfmt(STAMP.d)+" ÀS "+String(Math.floor(STAMP.t/60)).padStart(2,"0")+":"+String(STAMP.t%60).padStart(2,"0"):"—"}</span></div></div>
     ${(()=>{// PROJEÇÃO DO PERÍODO (time todo): realizado × (dias do período ÷ dias corridos), mesma regra da projeção de cada embarcador
       const kk=proj?1:st.D/Math.max(1,Math.min(st.d,st.D)),pG=proj?totG:totG*kk,pC=proj?totC:Math.round(totC*kk),n=Math.max(1,rows0.length),mG=C.f1*n,mCt=C.tA*n,rG=proj?totG/(st.k||1):totG,rC=proj?Math.round(totC/(st.k||1)):totC;
       const cl=p=>p>=1?"g":p>=.9?"y":"r",card=(ico,t,v,real,meta,p)=>`<div class="f1-pjc"><small>${ico} ${t}</small><div class="f1-pjv"><b>${v}</b><em class="f1-pjp ${cl(p)}">${pct(p,0)}<small>DA META</small></em></div><span><em>REAL. <i>${real}</i></em><em>META <i>${meta}</i></em></span></div>`;
@@ -3415,7 +3538,7 @@ function calcStats(M1){
   const E=nextM(M1),[y]=dparts(M1),old=plateSet(Math.max(dnum(y,1,1),edate(M1,-CFG.lookback)),M1);
   let L=0;for(const r of DATA)if(r.de>=M1&&r.de<E&&r.de>L)L=r.de;if(!L)L=M1;
   const d=L-M1+1,D=E-M1,k=D/d,mkey=diso(M1).slice(0,7),ctrl=(K.ctrl&&K.ctrl[mkey])||{};
-  const names=[...new Set(DATA.filter(r=>r.u&&r.de>=M1&&r.de<E).map(r=>r.u))].sort();
+  const names=[...new Set(DATA.filter(r=>r.u&&((r.de>=M1&&r.de<E)||(r.db>=M1&&r.db<E))).map(r=>r.u))].sort();
   const A=names.map(a=>{
     const re=DATA.filter(r=>r.u===a&&r.de>=M1&&r.de<E),rb=DATA.filter(r=>r.u===a&&r.db>=M1&&r.db<E);
     const s=f=>sum(re,r=>r[f]||0),cam=ords(rb),pn=uniq(rb.filter(r=>r.pl&&!old.has(pL(r.pl))).map(r=>pL(r.pl)));
@@ -3440,7 +3563,7 @@ function calcYear(Y,months){
     NUM.forEach(f=>y[f]+=x[f]||0);ARR.forEach(f=>x[f].forEach((v,i)=>y[f][i]+=v))}}
   let L=0;for(const r of DATA)if(r.de>=J&&r.de<N&&r.de>L)L=r.de;if(!L)L=J;
   const lm=som(L),ativos=new Set(DATA.filter(r=>r.u&&r.de>=lm&&r.de<N).map(r=>r.u));
-  const A=[...acc.values()].filter(y=>ativos.has(y.a)).map(y=>{const re=DATA.filter(r=>r.u===y.a&&r.de>=J&&r.de<N),pf=re.filter(isPF),pj=re.filter(r=>!isPF(r)&&r.enq);
+  const A=[...acc.values()].map(y=>{const re=DATA.filter(r=>r.u===y.a&&r.de>=J&&r.de<N),pf=re.filter(isPF),pj=re.filter(r=>!isPF(r)&&r.enq);
     return Object.assign(y,{crit:"Acumulado ano",mc:[mcf(re),mcf(pf),mcf(pj)],camP:y.cam,pnP:y.pn,tP:y.t,GP:y.G,OP:y.O,raw:y.v,vP:y.v,critP:"Acumulado ano",PP:y.P,QP:y.Q})});
   const C0=CFG.com,n=12,C={...C0,tA:C0.tA*n,tB:C0.tB*n,f1:C0.f1*n,f2:C0.f2*n};
   return{A,d:L-J+1,D:N-J,L,k:1,mkey:String(Y),Y,E:N,C};
@@ -3645,9 +3768,9 @@ function pnBoard(A,M1,st,K){
   const upd=STAMP?dfmt(STAMP.d)+" ÀS "+String(Math.floor(STAMP.t/60)).padStart(2,"0")+":"+String(STAMP.t%60).padStart(2,"0"):"—";
   return `<section class="f1 pn" id="pnRoot">
    <div class="pn-top">
-    <span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
+    <span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
     ${avatar(a,"pn-av")}
-    <div class="pn-who"><small>MEU PAINEL · AGROMERCANTIL TRANSPORTES</small><h3>${esc(fnm(a))}</h3>
+    <div class="pn-who"><small>MEU PAINEL · TRANSCUNHA LOGÍSTICA</small><h3>${esc(fnm(a))}</h3>
      <div class="f1-upd">${cityOf(a)?`<span>📍 ${cityOf(a)}</span>`:""}<span>📆 ${YR?"ANO INTEIRO "+YR:DAY?"HOJE · "+dfmt(DAY):MESL[dparts(M1)[1]-1]+" / "+dparts(M1)[0]}</span><span>⏱ DIA ${dd} DE ${st.D} · FALTAM ${rest}</span><span>🔄 ATUALIZADO EM ${upd}</span></div></div>
     <div class="pn-rk"><div><small>RANKING FATURAMENTO</small><b>${rkG}º</b><em>DE ${N}</em></div><div><small>RANKING CAMINHÕES</small><b>${rkC}º</b><em>DE ${N}</em></div></div>
     <label class="pn-sel"><small>EMBARCADOR</small><select id="pn_an">${names.map(n=>`<option value="${esc(n)}" ${n===a?"selected":""}>${esc(fnm(n))}</option>`).join("")}</select></label>
@@ -4155,8 +4278,8 @@ function viewEmq(){EQ_S=null;
   const noSrv=DATA.length&&(DATA[0].srv===undefined||DATA[0].km===undefined);
   return `<section class="eq" id="eqRoot">
    <header class="eq-hd">
-    <span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
-    <div class="eq-tt"><small>TORRE DE CONTROLE · AGROMERCANTIL TRANSPORTES</small><h2>EMBARQUES</h2><span class="eq-sub">ÚLTIMA ORDEM ${dfmt(maxD)} · ATUALIZADO ${STAMP?dfmt(STAMP.d)+" "+eqHr(STAMP.t):"—"}</span></div>
+    <span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
+    <div class="eq-tt"><small>TORRE DE CONTROLE · TRANSCUNHA LOGÍSTICA</small><h2>EMBARQUES</h2><span class="eq-sub">ÚLTIMA ORDEM ${dfmt(maxD)} · ATUALIZADO ${STAMP?dfmt(STAMP.d)+" "+eqHr(STAMP.t):"—"}</span></div>
     <button type="button" class="eq-btn gold" id="eq_csv">⬇ BAIXAR CSV (EXCEL)</button><button type="button" class="eq-btn tvbtn">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button>
    </header>
    ${noSrv?`<div class="eq-warn">⚠ A BASE SALVA NESTE NAVEGADOR É ANTERIOR ÀS COLUNAS NOVAS (KM RODADO, PLACA CARRETA, TIPO DE SERVIÇO). CLIQUE EM ATUALIZAR BASE E CARREGUE O ATUA.XLS DE NOVO PARA PREENCHÊ-LAS.</div>`:""}
@@ -4289,8 +4412,8 @@ function viewRes(){
   const[qy]=dparts(todayN());
   const TD=todayN(),qk=[["ONTEM",TD-1,TD-1],["HOJE",TD,TD],...(()=>{const[wy,wm,wd]=dparts(TD),dow=(new Date(wy,wm-1,wd).getDay()+0)%7,mon=TD-dow;return [["SEMANA ATUAL",mon,TD],["SEMANA PASSADA",mon-7,mon-1]]})(),["MÊS",som(TD),TD],["MÊS ANTERIOR",som(som(TD)-1),som(TD)-1],...[1,2,3,4].map(q=>[q+"º TRI",dnum(qy,q*3-2,1),Math.min(TD,dnum(qy,q*3+1,1)-1)]),...[1,2].map(h=>[h+"º SEM",dnum(qy,h*6-5,1),Math.min(TD,dnum(qy,h*6+1,1)-1)]),["ANO",dnum(qy,1,1),TD]];
   return `<section class="eq rs" id="rsRoot">
-   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
-    <div class="eq-tt"><small>TORRE DE CONTROLE · AGROMERCANTIL TRANSPORTES</small><h2>RESULTADO</h2><span class="eq-sub">FATURAMENTO × LUCRO LÍQUIDO DA BASE ATUA · ÚLTIMA ORDEM ${dfmt(maxD)} · ATUALIZADO ${STAMP?dfmt(STAMP.d)+" "+eqHr(STAMP.t):"—"}</span></div>
+   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
+    <div class="eq-tt"><small>TORRE DE CONTROLE · TRANSCUNHA LOGÍSTICA</small><h2>RESULTADO</h2><span class="eq-sub">FATURAMENTO × LUCRO LÍQUIDO DA BASE ATUA · ÚLTIMA ORDEM ${dfmt(maxD)} · ATUALIZADO ${STAMP?dfmt(STAMP.d)+" "+eqHr(STAMP.t):"—"}</span></div>
     <button type="button" class="eq-btn tvbtn">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button></header>
    <div class="eq-fl">
     <div class="eq-fg"><small>📅 DATA DA ORDEM</small><div class="eq-dates"><input type="date" id="rs_ini" value="${S.ini}"><span>ATÉ</span><input type="date" id="rs_fim" value="${S.fim}"></div>
@@ -4404,7 +4527,7 @@ const EIXO_OF={};Object.entries(EIXO).forEach(([k,v])=>EIXO_OF[v]=+k);
 function viewPG(){
   const D=todayN();if(!DATA.length)return `<div class="msg info">SEM DADOS.</div>`;
   const M1=som(D),E=nextM(M1),Dm=E-M1,PM=som(M1-1),C=CFG.com,mt=CFG.atr.metaMCF||.11,Y=D-1;const[wy,wm,wd]=dparts(D),W0=D-((new Date(wy,wm-1,wd).getDay()+0)%7),PW0=W0-7,PW1=W0-1,nW=D-W0+1,WS=Math.max(W0,M1);
-  const st=calcStats(M1),stP=calcStats(PM);comRows();const names=[...new Set([...st.A.map(x=>x.a),...stP.A.filter(x=>x.cam>0).map(x=>x.a)])];
+  const st=calcStats(M1),stP=calcStats(PM);comRows();const allOps=[...new Set(DATA.filter(r=>r.u).map(r=>r.u))];const names=[...new Set([...st.A.map(x=>x.a),...stP.A.filter(x=>x.cam>0).map(x=>x.a),...allOps])];
   // ticket empresa do mês -> meta de caminhões mínima
   // ticket médio empresa = frete empresa ÷ caminhões, ambos pela data de embarque.
   // Enquanto o mês não tem nenhum caminhão carregado, usa o ticket do mês passado.
@@ -4493,8 +4616,8 @@ function viewPG(){
     return `<div class="pg-wk"><div class="pg-wk-h">📊 CAMINHÕES POR DIA DA SEMANA<small>${nf(T)} CAM.</small></div><div class="pg-wk-b">${n.map((v,i)=>`<div class="pg-wk-c ${i>4?"fds":""}"><span class="pg-wk-p">${nf(v)} <em>${pct(dv(v,T),1)}</em></span><div class="pg-wk-a"><i style="height:${Math.max(2,v/mx*100)}%"></i></div><small>${L[i]}</small></div>`).join("")}</div></div>`};
   const H=["Caminhões D-1","Caminhões Hoje","Caminhões Semana Atual","Caminhões Mês","🔮 Projeção Caminhões Mês","Faturamento D-1","Faturamento Hoje","Faturamento Semana Atual","Faturamento Mês","🔮 Projeção Faturamento Mês","Placas Novas (Mês)","% MCF Mês"];
   return `<section class="pg" id="pgRoot">
-   <header class="pg-hd"><span class="pg-brand"><img src="fotos/logo.png" alt="">AGROMERCANTIL</span>
-    <div class="pg-tt"><h2>Gestão de Produtividade Agromercantil Transportes</h2><small>Última atualização: ${STAMP?dfmt(STAMP.d)+" "+String(Math.floor(STAMP.t/60)).padStart(2,"0")+":"+String(STAMP.t%60).padStart(2,"0"):"—"} · Hoje = ${dfmt(D)} · D-1 = ${dfmt(Y)} · Mês = ${MESL[dparts(M1)[1]-1]} (${dd}/${Dm} dias) · Semana atual = ${dfmt(W0).slice(0,5)} a ${dfmt(D).slice(0,5)} · Ticket médio empresa ${brl(tk,0)} (${tkSrc}) → ${cUp(mCam*names.length)} caminhões no mês</small></div>
+   <header class="pg-hd"><span class="pg-brand"><img src="fotos/logo.png" alt="Transcunha">TRANSCUNHA</span>
+    <div class="pg-tt"><h2>Gestão de Produtividade Transcunha Logística</h2><small>Última atualização: ${STAMP?dfmt(STAMP.d)+" "+String(Math.floor(STAMP.t/60)).padStart(2,"0")+":"+String(STAMP.t%60).padStart(2,"0"):"—"} · Hoje = ${dfmt(D)} · D-1 = ${dfmt(Y)} · Mês = ${MESL[dparts(M1)[1]-1]} (${dd}/${Dm} dias) · Semana atual = ${dfmt(W0).slice(0,5)} a ${dfmt(D).slice(0,5)} · Ticket médio empresa ${brl(tk,0)} (${tkSrc}) → ${cUp(mCam*names.length)} caminhões no mês</small></div>
     <button class="pg-btn tvbtn" type="button">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button></header>
    <div class="pg-body"><div class="pg-left"><div class="pg-hbar" id="pgHbar" aria-label="Rolagem horizontal do PGAV"><button type="button" class="pg-hb" id="pgHPrev" aria-label="Rolar para esquerda">◀</button><input type="range" class="pg-hr" id="pgHRange" min="0" max="100" value="0" aria-label="Posição horizontal da tabela"><button type="button" class="pg-hb" id="pgHNext" aria-label="Rolar para direita">▶</button></div><div class="pg-tw"><table class="pg-t"><thead><tr><th></th>${H.map(h=>`<th><div class="pg-h">${h}</div></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div></div>
    <aside class="pg-side" id="pgSide" aria-label="Meta por dia">${window.__pgSide(PG_SIDE_K)}</aside></div>
@@ -4559,8 +4682,8 @@ function viewOC(){
   const TD=todayN(),[qy]=dparts(TD),[wy,wm,wd]=dparts(TD),mon=TD-((new Date(wy,wm-1,wd).getDay()+6)%7);
   const qk=[["HOJE",TD,TD],["ONTEM",TD-1,TD-1],["SEMANA ATUAL",mon,TD],["SEMANA PASSADA",mon-7,mon-1],["MÊS",som(TD),TD],["MÊS ANTERIOR",som(som(TD)-1),som(TD)-1],["ÚLT. 90 DIAS",TD-89,TD],["ANO",dnum(qy,1,1),TD]];
   return `<section class="eq oc" id="ocRoot">
-   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
-    <div class="eq-tt"><small>TORRE DE CONTROLE · AGROMERCANTIL TRANSPORTES</small><h2>ORDEM DE CARREGAMENTO</h2><span class="eq-sub">RAIO-X DE CADA OC EMITIDA · QUANDO SAI, QUANTO LEVA PRA EMBARCAR, QUANTO RENDE E ONDE ESTÁ O RISCO · ÚLTIMA OC ${dfmt(maxD)} · BASE ${STAMP?dfmt(STAMP.d)+" "+eqHr(STAMP.t):"—"}</span></div>
+   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
+    <div class="eq-tt"><small>TORRE DE CONTROLE · TRANSCUNHA LOGÍSTICA</small><h2>ORDEM DE CARREGAMENTO</h2><span class="eq-sub">RAIO-X DE CADA OC EMITIDA · QUANDO SAI, QUANTO LEVA PRA EMBARCAR, QUANTO RENDE E ONDE ESTÁ O RISCO · ÚLTIMA OC ${dfmt(maxD)} · BASE ${STAMP?dfmt(STAMP.d)+" "+eqHr(STAMP.t):"—"}</span></div>
     <button type="button" class="eq-btn gold" id="oc_csv">⬇ BAIXAR OCs (CSV)</button><button type="button" class="eq-btn tvbtn">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button></header>
    <div class="eq-fl oc-fl">
     <div class="eq-fg"><small>📅 DATA DE EMISSÃO DA OC</small><div class="eq-dates"><input type="date" id="oc_ini" value="${S.ini}"><span>ATÉ</span><input type="date" id="oc_fim" value="${S.fim}"></div>
@@ -4814,8 +4937,8 @@ function ltLink(){const S=ltState(),maxD=DATA.reduce((m,r)=>r.de>m?r.de:m,0)||ho
 
 function viewLT(){const S=ltState();
   return `<section class="eq lt" id="ltRoot">
-   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
-    <div class="eq-tt"><small>TORRE DE CONTROLE · AGROMERCANTIL TRANSPORTES</small><h2>LOTES</h2><span class="eq-sub">INTERNO · EXTERNO · PR EXTERNO · PR INTERNO — PLANILHA EMBARQUES DIÁRIOS LIGADA AOS EMBARQUES REALIZADOS DA BASE ATUA</span></div>
+   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
+    <div class="eq-tt"><small>TORRE DE CONTROLE · TRANSCUNHA LOGÍSTICA</small><h2>LOTES</h2><span class="eq-sub">INTERNO · EXTERNO · PR EXTERNO · PR INTERNO — PLANILHA EMBARQUES DIÁRIOS LIGADA AOS EMBARQUES REALIZADOS DA BASE ATUA</span></div>
     <button type="button" class="eq-btn gold" id="lt_live">🔄 ATUALIZAR DO SHAREPOINT</button><label class="eq-btn lt-up">📂 ENVIAR PLANILHA<input type="file" id="lt_file" accept=".xlsx,.xlsm,.xls" hidden></label><button type="button" class="eq-btn tvbtn">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button></header>
    <div id="ltBan" class="lt-ban"></div>
    <div class="eq-fl lt-fl">
@@ -4925,8 +5048,8 @@ function viewMT(){const S=mtState(),months=[...new Set(DATA.filter(r=>r.de&&r.u)
   if(!months.length)return `<section class="eq mt"><div class="oc-empty">SUBA A BASE ATUA.XLS PARA VER AS METAS.</div></section>`;
   if(!months.includes(fromIso(S.m||"")))S.m=diso(months[0]);
   return `<section class="eq mt" id="mtRoot">
-   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
-    <div class="eq-tt"><small>TORRE DE CONTROLE · AGROMERCANTIL TRANSPORTES</small><h2>METAS DO MÊS</h2><span class="eq-sub">QUANTO CADA EMBARCADOR DEVERIA TER ATÉ AGORA, QUANTO TEM E QUANTO FALTA ATÉ O FIM DO MÊS · CALCULADO AUTOMATICAMENTE</span></div>
+   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
+    <div class="eq-tt"><small>TORRE DE CONTROLE · TRANSCUNHA LOGÍSTICA</small><h2>METAS DO MÊS</h2><span class="eq-sub">QUANTO CADA EMBARCADOR DEVERIA TER ATÉ AGORA, QUANTO TEM E QUANTO FALTA ATÉ O FIM DO MÊS · CALCULADO AUTOMATICAMENTE</span></div>
     <div class="mt-ms">${months.slice(0,6).map(m=>`<button type="button" data-mtm="${diso(m)}" aria-pressed="${diso(m)===S.m}">${MESC[dparts(m)[1]-1]} ${String(dparts(m)[0]).slice(2)}</button>`).join("")}</div>
     <button type="button" class="eq-btn tvbtn">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button></header>
    <div id="mtRes"></div></section>`}
@@ -4982,8 +5105,8 @@ function bindMT(){const S=mtState();document.querySelectorAll("[data-mtm]").forE
 function cfState(){const S=CFG.cf||(CFG.cf={});const D0={emp:"350,00",icms:"12",motpj:S.mot!=null?S.mot:"290,00",motpf:"",ton:"",mpj:"8",mpf:"12"};for(const k in D0)if(S[k]==null)S[k]=D0[k];return S}
 function viewCF(){const S=cfState(),f=(id,lab,pre,suf,ph)=>`<div class="cf-fld"><label for="cf_${id}">${lab}</label><div class="cf-inp">${pre?`<span>${pre}</span>`:""}<input id="cf_${id}" inputmode="decimal" value="${esc(S[id])}" placeholder="${ph||""}" class="${pre?"":"np"}">${suf?`<span>${suf}</span>`:""}</div></div>`;
   return `<section class="eq cf" id="cfRoot">
-   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
-    <div class="eq-tt"><small>TORRE DE CONTROLE · AGROMERCANTIL TRANSPORTES</small><h2>CALCULADORA DE FRETE</h2><span class="eq-sub">QUANTO PAGAR AO MOTORISTA PJ E PF PARA MANTER A MARGEM, DESCONTANDO O ICMS · E QUANTO DÁ DE LUCRO O VALOR QUE VOCÊ QUER PAGAR</span></div>
+   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
+    <div class="eq-tt"><small>TORRE DE CONTROLE · TRANSCUNHA LOGÍSTICA</small><h2>CALCULADORA DE FRETE</h2><span class="eq-sub">QUANTO PAGAR AO MOTORISTA PJ E PF PARA MANTER A MARGEM, DESCONTANDO O ICMS · E QUANTO DÁ DE LUCRO O VALOR QUE VOCÊ QUER PAGAR</span></div>
     <button type="button" class="eq-btn tvbtn">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button></header>
    <div class="cf-g">
     <div class="eq-rxc cf-in"><div class="eq-rxh"><small>📝 DADOS DO FRETE</small><button type="button" class="cf-clr" id="cf_clr">LIMPAR</button></div>
@@ -5107,8 +5230,8 @@ function viewMF(){const{S,maxD}=mfState(),a0=fromIso(S.ini),b0=fromIso(S.fim),in
   const qk=[["HOJE",TD,TD],["ONTEM",TD-1,TD-1],["SEMANA ATUAL",mon,TD],["MÊS",som(TD),TD],["MÊS ANTERIOR",som(som(TD)-1),som(TD)-1],["ÚLT. 90 DIAS",TD-89,TD],["ANO",dnum(qy,1,1),TD]];
   const seg=(id,v,opts)=>`<div class="eq-qk" id="${id}">${opts.map(([k,l])=>`<button type="button" data-v="${k}" aria-pressed="${v===k}">${l}</button>`).join("")}</div>`;
   return `<section class="eq mf" id="mfRoot">
-   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="AGROMERCANTIL"></span>
-    <div class="eq-tt"><small>TORRE DE CONTROLE · AGROMERCANTIL TRANSPORTES</small><h2>% MCF · MARGEM DE CONTRIBUIÇÃO DO FRETE</h2><span class="eq-sub">MCF = Σ(FRETE EMPRESA × % MARGEM) ÷ Σ FRETE EMPRESA · META ${pct(CFG.atr.metaMCF||.11,0)} (TODOS) · PJ ${pct(CFG.com.mPJ||.08,0)} · PF ${pct(CFG.com.mPF||.12,0)} · ÚLTIMO CT-E ${dfmt(maxD)}</span></div>
+   <header class="eq-hd"><span class="f1-logo"><img src="fotos/logo.png" alt="TRANSCUNHA"></span>
+    <div class="eq-tt"><small>TORRE DE CONTROLE · TRANSCUNHA LOGÍSTICA</small><h2>% MCF · MARGEM DE CONTRIBUIÇÃO DO FRETE</h2><span class="eq-sub">MCF = Σ(FRETE EMPRESA × % MARGEM) ÷ Σ FRETE EMPRESA · META ${pct(CFG.atr.metaMCF||.11,0)} (TODOS) · PJ ${pct(CFG.com.mPJ||.08,0)} · PF ${pct(CFG.com.mPF||.12,0)} · ÚLTIMO CT-E ${dfmt(maxD)}</span></div>
     <button type="button" class="eq-btn tvbtn">${TV?"SAIR DO MODO TV":"📺 MODO TV"}</button></header>
    <div class="eq-fl mf-fl">
     <div class="eq-fg"><small>📅 DATA DE EMISSÃO DO CT-E</small><div class="eq-dates"><input type="date" id="mf_ini" value="${S.ini}"><span>ATÉ</span><input type="date" id="mf_fim" value="${S.fim}"></div>
@@ -5679,7 +5802,7 @@ function bindDRE(){{/* ordem das colunas do DRE MÊS A MÊS: MÊS, LUCRO, VOLUME
       <div class="dd-kl">📆 ANO · ${MESC[R[0].i].toUpperCase()} A ${MESC[last.i].toUpperCase()} ${dparts(last.mm)[0]}</div><div class="dd-ks">${k("RESULTADO ACUMULADO",brl(tLL,0),`${n} meses · ${pos} com lucro · ${n-pos} com prejuízo`,cc(tLL))}${k("MÉDIA POR MÊS",brl(aL,0),`${pct(aL/aN,1)} do ROB`,cc(aL))}${k("MELHOR MÊS",MESC[best.i],brl(best.LL,0),cc(best.LL))}${k("PIOR MÊS",MESC[worst.i],brl(worst.LL,0),"bad")}${k("% RB MÉDIO",pct(pRB,2),`p/ zerar: ${pct(pRBbe,2)}`,pRB>=pRBbe?"ok":"bad")}${k("BREAK EVEN",brl(robBE,0),`média atual ${brl(aN,0)}`,aN>=robBE?"ok":"bad")}</div>${(()=>{const X=fatC.m,nd=(X.dop||0)+(X.xo||0),j=X.O/X.N-X.U,be=j>0?nd/j:null,zr=nd/X.N+X.U,[yy,mm]=dparts(X.mm),a=X.mm,b=nextM(X.mm),DF={};for(const r of DATA)if(r.de>=a&&r.de<b){DF[r.de]=(DF[r.de]||0)+r.fe}const ds=Object.entries(DF).filter(([,v])=>v>0).sort((p,q)=>q[1]-p[1]),nd2=ds.length,bd=ds[0],wd=ds.filter(([d])=>ocDow(+d)<5).slice(-1)[0]||ds[ds.length-1],fd=d=>`${dfmt(+d).slice(0,5)} ${OC_DOW[ocDow(+d)]}`;return `<div class="dd-kl">📌 MÊS ATUAL · ${MESC[X.i].toUpperCase()} ${yy}</div><div class="dd-ks">${k("RESULTADO ACUMULADO",brl(X.LL,0),`${MESC[X.i]} · ${X.LL>=0?"lucro":"prejuízo"} · ${nf(nd2)} dias com embarque`,cc(X.LL))}${k("MÉDIA POR DIA",nd2?brl(X.LL/nd2,0):"—",`${pct(X.LL/X.N,1)} do ROB`,cc(X.LL))}${k("MELHOR DIA",bd?fd(bd[0]):"—",bd?`faturamento ${brl(bd[1],0)}`:"sem embarques na base","ok")}${k("PIOR DIA",wd?fd(wd[0]):"—",wd?`faturamento ${brl(wd[1],0)} · seg a sex`:"","bad")}${k("% RB DO MÊS",pct(X.O/X.N,2),`p/ zerar: ${pct(zr,2)}`,X.O/X.N>=zr?"ok":"bad")}${k("BREAK EVEN",be?brl(be,0):"—",`ROB atual ${brl(X.N,0)}`,be&&X.N>=be?"ok":"bad")}</div>`})()}
       <div class="dd-sec dd-secm">💰 FATURAMENTO DO MÊS · ${MESC[fatC.m.i].toUpperCase()} ${dparts(fatC.m.mm)[0]}<span class="dd-mi">${window.DRE_MCFI||""}</span></div>${fatC.h}<div class="dd-sec dd-sech">📉 RESULTADO MÊS A MÊS (LUCRO / PREJUÍZO)<span>COM RATEIO · TOTAL <b class="${tLL>=0?"ok":"bad"}">${brl(tLL,0)}</b> · MÉDIA <b class="${aL>=0?"ok":"bad"}">${brl(aL,0)}</b></span><span>SEM RATEIO · TOTAL <b class="${tSR>=0?"ok":"bad"}">${brl(tSR,0)}</b> · MÉDIA <b class="${aSR>=0?"ok":"bad"}">${brl(aSR,0)}</b></span></div>${chart}<div class="dd-sec">📅 MÊS A MÊS</div><div class="dd-tw">${tb}</div>
       <div class="dd-sec">🧾 DRE COMPLETO · EM MILHARES (K)</div><div class="dd-tw">${casc}</div><div class="dd-sec">🏢 AGROMERCANTIL × TERCEIROS · VOLUME DA BASE ATUA · % MCF DO DRE</div><div class="dd-tw">${agt}</div><div class="dd-sec">⚖️ POR TONELADA E POR EMBARQUE</div><div class="dd-tw">${pt}</div><div class="dd-sec">💡 INSIGHTS · COMO MELHORAR</div><div class="dd-in">${ins.map(([i,h,tx])=>`<div class="dd-i"><span>${i}</span><div><b>${h}</b><p>${tx}</p></div></div>`).join("")}</div></div></div>`;
-    document.body.appendChild(ov);let CS={};try{CS=JSON.parse(localStorage.getItem("dd-col")||"{}")}catch(e){}ov.querySelectorAll(".dd-sec").forEach((s,i)=>{const id="s"+i,box=[];let n=s.nextElementSibling;while(n&&!n.classList.contains("dd-sec")){box.push(n);n=n.nextElementSibling}s.insertAdjacentHTML("afterbegin",`<span class="dd-ar">▼</span>`);const ap=c=>{box.forEach(b=>b.style.display=c?"none":"");s.classList.toggle("off",c);s.querySelector(".dd-ar").textContent=c?"▶":"▼"};ap(!!CS[id]);s.onclick=()=>{CS[id]=!CS[id];ap(CS[id]);try{localStorage.setItem("dd-col",JSON.stringify(CS))}catch(e){}}})};const dx=$("dre_xls");if(dx)dx.onchange=async()=>{const f=dx.files[0];if(!f)return;try{if(typeof XLSX==="undefined")throw new Error("O LEITOR DE PLANILHAS NÃO CARREGOU.");const wb=XLSX.read(await f.arrayBuffer(),{type:"array"}),A=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:null});const MS=["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];let hr=-1,cols=[];for(let i=0;i<Math.min(A.length,10)&&hr<0;i++){const c=[];(A[i]||[]).forEach((v,j)=>{const mm=String(v??"").trim().toLowerCase().match(/^([a-zç]{3})\w*[\/\-\s]*(\d{2,4})$/);if(mm&&MS.includes(mm[1])){const y=+mm[2]<100?2000+ +mm[2]:+mm[2];c.push([j,y+"-"+String(MS.indexOf(mm[1])+1).padStart(2,"0")])}});if(c.length>=3){hr=i;cols=c}}let one=null;if(hr<0){for(let i=0;i<Math.min(A.length,10)&&hr<0;i++)(A[i]||[]).forEach((v,j)=>{if(hr<0&&/compet/i.test(String(v??""))){const[yy,mm]=dparts(EQ_M1||som(todayN()));one=yy+"-"+String(mm).padStart(2,"0");hr=i;cols=[[j,one]]}})}if(hr<0)throw new Error("NÃO ACHEI A LINHA DOS MESES (Jan/26, Fev/26…) NEM A COLUNA COMPETÊNCIA.");const row=re=>A.find(r=>r&&re.test(String(r[0]??"").trim())),num=v=>v==null||v===""?null:typeof v==="number"?v:parseBR(String(v)),RW={n:row(/^010\b/),o:row(/^050\b/),dop:row(/^060\b/),xo:row(/^120\b/),k:row(/^170\s*-/),s:row(/^170\.010\b/),t:row(/^170\.020\b/),h:row(/^T600\.03\s*-/i),ll:row(/^130\b/)},RX={ded:row(/^020\b/),rol:row(/^030\b/),cus:row(/^040\b/),ebit:row(/^070\b/),fn:row(/^080\b/),emb:row(/^T600\.03\.1\b/i)},RP0=row(/^060\.020\.010\b/)||(/^060\.0/.test(String((A[8]||[])[0]??""))?A[8]:null),RPR=row(/^060\.021\b/)||(/^060\.0/.test(String((A[9]||[])[0]??""))?A[9]:null);const miss=Object.entries(RW).filter(([,r])=>!r).map(([k])=>k);let n=0;for(const[j,k]of cols){const g=r=>r?num(r[j]):null,rob=g(RW.n);if(!rob||rob<=0)continue;const m=D.m[k]=D.m[k]||{};m.n=rob;const sv=(f,v)=>{if(v!=null&&!Number.isNaN(v))m[f]=v};sv("o",g(RW.o));sv("ll",g(RW.ll));for(const f in RX)if(RX[f])sv(f,g(RX[f]));sv("h",g(RW.h));const pc=v=>v==null?null:v/100;sv("k",pc(g(RW.k)));sv("s",pc(g(RW.s)));sv("t",pc(g(RW.t)));const xo=g(RW.xo);sv("xo",xo==null?null:-xo);const dp=g(RW.dop);sv("dop",dp==null?null:Math.abs(dp));const p0=g(RP0),pr=g(RPR);if(pr!=null)m.a0=Math.abs(pr);if(p0!=null){m.p0=Math.abs(p0);m.ppx=1}n++}saveCfg();keep(render);flash(miss.length?"info":"ok",`📂 DRE.XLSX IMPORTADO: ${one?"COLUNA COMPETÊNCIA → "+MESC[+one.slice(5)-1]+"/"+one.slice(0,4)+" (MÊS ESCOLHIDO NO DRE) · ":""}${n} ${n===1?"MÊS PREENCHIDO":"MESES PREENCHIDOS"} (VOLUME, ROB, RB, % MCF, % AGR, % TER, OUTRAS E PESSOAS).${RP0&&RPR?" PESSOAL = LINHA 060.020.010 · ADMINISTRATIVA = LINHA 060.021.":" PESSOAL (060.020.010) E ADMINISTRATIVAS (060.021) NÃO VIERAM ABERTAS NA PLANILHA: PESSOAS FIXO = DESPESAS OPERACIONAIS − ADM. FIXO."}${miss.length?" NÃO ACHEI AS LINHAS: "+miss.join(", ").toUpperCase()+".":""} DIGITE LUCRO DESEJADO E AS DESPESAS S/ RATEIO DE CADA MÊS.`)}catch(e){flash("err","ERRO AO LER O DRE.XLSX: "+esc(e.message))}dx.value=""};const wa4=$("dre_wa4");if(wa4)wa4.onclick=async()=>{try{await ltLoad()}catch(e){}let X=[],icgP=true;try{X=ltLink().X}catch(e){}const ttl=s=>String(s||"").toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase()),fr=v=>v!=null&&isFinite(v)?brl(v,2)+"/t":"—",L=X.filter(l=>l.st==="ATIVO"||l.st==="DIVULGACAO").sort((a,b)=>(u=>u==="MG"?"0":u==="GO"?"1":"2"+(u||"ZZ"))(a.uf).localeCompare((u=>u==="MG"?"0":u==="GO"?"1":"2"+(u||"ZZ"))(b.uf))||ltN(a.ori).localeCompare(ltN(b.ori))||ltN(a.des).localeCompare(ltN(b.des))),UG=[];L.forEach((l,i)=>{const u=l.uf||"SEM UF";let g=UG[UG.length-1];if(!g||g.u!==u)UG.push(g={u,a:[]});g.a.push([l,i])}),tx=l=>[`🏢 *AGROMERCANTIL TRANSPORTES*`,``,`🚛 *CARGA DISPONÍVEL* 🚛`,``,`📍 *ORIGEM:* ${ttl(l.ori)}${l.uf?" - "+l.uf:""}`,...(l.col?[`📦 *COLETA:* ${String(l.col).trim().toUpperCase()}`]:[]),`🏁 *DESTINO:* ${ttl(l.des)}`,...(l.ent?[`🏭 *DESCARGA:* ${String(l.ent).trim().toUpperCase()}`]:[]),`🌾 *PRODUTO:* ${ttl(tr(l.prod))}`,...(icgP?[``,`💰 *FRETE PJ:* ${fr(l.pj)}`,`💰 *FRETE PF:* ${fr(l.pf)}`]:[])].join("\n");const old=document.querySelector(".icg-ov");if(old)old.remove();const ov=document.createElement("div");ov.className="icg-ov";ov.innerHTML=`<div class="icg-bx"><div class="icg-hd"><b>📋 INFO. CARGAS · ${L.length} ${L.length===1?"CARGA":"CARGAS"}</b><small>UM STATUS POR CARGA · LOTES ATIVOS E EM DIVULGAÇÃO</small><label class="icg-pr"><input type="checkbox" id="icg_p" checked>💰 DIVULGAR FRETE</label><button type="button" class="icg-all icg-nx"${L.length?"":" disabled"}>▶ COPIAR 1 POR VEZ · 1/${L.length}</button><span class="icg-ufs">${UG.map(g=>`<label><input type="checkbox" data-icu="${esc(g.u)}" checked>${esc(g.u)}</label>`).join("")}</span><button type="button" class="icg-all"${L.length?"":" disabled"}>📋 COPIAR TUDO</button><button type="button" class="icg-x">✕ FECHAR</button></div><div class="icg-w">${UG.map(g=>`<div class="icg-uf"><b>📍 ${esc(g.u)}</b><small>${g.a.length} ${g.a.length===1?"CARGA":"CARGAS"}</small></div><div class="icg-g">${g.a.map(([l,i])=>`<div class="icg-c"><div class="icg-ct"><b>AGROMERCANTIL</b><span class="gc-st ${l.st==="ATIVO"?"g":"s"}">${l.st==="ATIVO"?"Ativo":"Divulgação"}</span></div><pre>${esc(tx(l))}</pre><button type="button" class="dre-wa" data-icg="${i}">📋 COPIAR STATUS</button></div>`).join("")}</div>`).join("")||`<div class="icg-e">NENHUM LOTE ATIVO OU EM DIVULGAÇÃO. ABRA A ABA LOTES E ATUALIZE A PLANILHA.</div>`}</div></div>`;document.body.appendChild(ov);ov.addEventListener("change",e=>{if(e.target.id==="icg_p"){icgP=e.target.checked;ov.querySelectorAll("[data-icg]").forEach(b=>{b.closest(".icg-c").querySelector("pre").textContent=tx(L[+b.dataset.icg])})}});const cl=()=>{ov.remove();document.removeEventListener("keydown",ek)},ek=e=>{if(e.key==="Escape")cl()};document.addEventListener("keydown",ek);ov.onclick=e=>{if(e.target===ov||e.target.closest(".icg-x"))cl();const nx=e.target.closest(".icg-nx");if(nx){const k=+(nx.dataset.k||0);if(k>=L.length)return;copyTxt(tx(L[k]),nx);const c=ov.querySelector(`[data-icg="${k}"]`)?.closest(".icg-c");if(c){c.classList.add("ok");c.scrollIntoView({block:"center",behavior:"smooth"})}nx.dataset.k=k+1;setTimeout(()=>{nx.textContent=k+1>=L.length?"✅ TODAS COPIADAS":`▶ COPIAR PRÓXIMA · ${k+2}/${L.length}`},1900);return}const ab=e.target.closest(".icg-all");if(ab){const sel=new Set([...ov.querySelectorAll("[data-icu]:checked")].map(c=>c.dataset.icu)),SG=UG.filter(g=>sel.has(g.u));if(!SG.length){ab.textContent="⚠️ MARQUE UMA UF";setTimeout(()=>ab.textContent="📋 COPIAR TUDO",1500);return}copyTxt(tx(L[0]).split("\n").slice(0,4).join("\n")+"\n"+SG.map(g=>[`📍 *CARGAS ORIGENS - ${g.u}* 📍`,"",g.a.map(([l])=>tx(l).split("\n").slice(4).join("\n")).join("\n\n------------------------------\n\n")].join("\n")).join("\n\n==============================\n\n"),ab);SG.forEach(g=>g.a.forEach(([,i])=>ov.querySelector(`[data-icg="${i}"]`)?.closest(".icg-c")?.classList.add("ok")))}const b=e.target.closest("[data-icg]");if(b){copyTxt(tx(L[+b.dataset.icg]),b);b.closest(".icg-c").classList.add("ok")}}};const wa3=$("dre_wa3");if(wa3)wa3.onclick=()=>{const b=todayN(),a=som(b);embTx(a,b,`EMBARQUES DO MÊS · ${dfmt(a).slice(0,5)} A ${dfmt(b).slice(0,5)}`,wa3)};
+    document.body.appendChild(ov);let CS={};try{CS=JSON.parse(localStorage.getItem("dd-col")||"{}")}catch(e){}ov.querySelectorAll(".dd-sec").forEach((s,i)=>{const id="s"+i,box=[];let n=s.nextElementSibling;while(n&&!n.classList.contains("dd-sec")){box.push(n);n=n.nextElementSibling}s.insertAdjacentHTML("afterbegin",`<span class="dd-ar">▼</span>`);const ap=c=>{box.forEach(b=>b.style.display=c?"none":"");s.classList.toggle("off",c);s.querySelector(".dd-ar").textContent=c?"▶":"▼"};ap(!!CS[id]);s.onclick=()=>{CS[id]=!CS[id];ap(CS[id]);try{localStorage.setItem("dd-col",JSON.stringify(CS))}catch(e){}}})};const dx=$("dre_xls");if(dx)dx.onchange=async()=>{const f=dx.files[0];if(!f)return;try{if(typeof XLSX==="undefined")throw new Error("O LEITOR DE PLANILHAS NÃO CARREGOU.");const wb=XLSX.read(await f.arrayBuffer(),{type:"array"}),A=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:null});const MS=["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];let hr=-1,cols=[];for(let i=0;i<Math.min(A.length,10)&&hr<0;i++){const c=[];(A[i]||[]).forEach((v,j)=>{const mm=String(v??"").trim().toLowerCase().match(/^([a-zç]{3})\w*[\/\-\s]*(\d{2,4})$/);if(mm&&MS.includes(mm[1])){const y=+mm[2]<100?2000+ +mm[2]:+mm[2];c.push([j,y+"-"+String(MS.indexOf(mm[1])+1).padStart(2,"0")])}});if(c.length>=3){hr=i;cols=c}}let one=null;if(hr<0){for(let i=0;i<Math.min(A.length,10)&&hr<0;i++)(A[i]||[]).forEach((v,j)=>{if(hr<0&&/compet/i.test(String(v??""))){const[yy,mm]=dparts(EQ_M1||som(todayN()));one=yy+"-"+String(mm).padStart(2,"0");hr=i;cols=[[j,one]]}})}if(hr<0)throw new Error("NÃO ACHEI A LINHA DOS MESES (Jan/26, Fev/26…) NEM A COLUNA COMPETÊNCIA.");const row=re=>A.find(r=>r&&re.test(String(r[0]??"").trim())),num=v=>v==null||v===""?null:typeof v==="number"?v:parseBR(String(v)),RW={n:row(/^010\b/),o:row(/^050\b/),dop:row(/^060\b/),xo:row(/^120\b/),k:row(/^170\s*-/),s:row(/^170\.010\b/),t:row(/^170\.020\b/),h:row(/^T600\.03\s*-/i),ll:row(/^130\b/)},RX={ded:row(/^020\b/),rol:row(/^030\b/),cus:row(/^040\b/),ebit:row(/^070\b/),fn:row(/^080\b/),emb:row(/^T600\.03\.1\b/i)},RP0=row(/^060\.020\.010\b/)||(/^060\.0/.test(String((A[8]||[])[0]??""))?A[8]:null),RPR=row(/^060\.021\b/)||(/^060\.0/.test(String((A[9]||[])[0]??""))?A[9]:null);const miss=Object.entries(RW).filter(([,r])=>!r).map(([k])=>k);let n=0;for(const[j,k]of cols){const g=r=>r?num(r[j]):null,rob=g(RW.n);if(!rob||rob<=0)continue;const m=D.m[k]=D.m[k]||{};m.n=rob;const sv=(f,v)=>{if(v!=null&&!Number.isNaN(v))m[f]=v};sv("o",g(RW.o));sv("ll",g(RW.ll));for(const f in RX)if(RX[f])sv(f,g(RX[f]));sv("h",g(RW.h));const pc=v=>v==null?null:v/100;sv("k",pc(g(RW.k)));sv("s",pc(g(RW.s)));sv("t",pc(g(RW.t)));const xo=g(RW.xo);sv("xo",xo==null?null:-xo);const dp=g(RW.dop);sv("dop",dp==null?null:Math.abs(dp));const p0=g(RP0),pr=g(RPR);if(pr!=null)m.a0=Math.abs(pr);if(p0!=null){m.p0=Math.abs(p0);m.ppx=1}n++}saveCfg();keep(render);flash(miss.length?"info":"ok",`📂 DRE.XLSX IMPORTADO: ${one?"COLUNA COMPETÊNCIA → "+MESC[+one.slice(5)-1]+"/"+one.slice(0,4)+" (MÊS ESCOLHIDO NO DRE) · ":""}${n} ${n===1?"MÊS PREENCHIDO":"MESES PREENCHIDOS"} (VOLUME, ROB, RB, % MCF, % AGR, % TER, OUTRAS E PESSOAS).${RP0&&RPR?" PESSOAL = LINHA 060.020.010 · ADMINISTRATIVA = LINHA 060.021.":" PESSOAL (060.020.010) E ADMINISTRATIVAS (060.021) NÃO VIERAM ABERTAS NA PLANILHA: PESSOAS FIXO = DESPESAS OPERACIONAIS − ADM. FIXO."}${miss.length?" NÃO ACHEI AS LINHAS: "+miss.join(", ").toUpperCase()+".":""} DIGITE LUCRO DESEJADO E AS DESPESAS S/ RATEIO DE CADA MÊS.`)}catch(e){flash("err","ERRO AO LER O DRE.XLSX: "+esc(e.message))}dx.value=""};const wa4=$("dre_wa4");if(wa4)wa4.onclick=async()=>{try{await ltLoad()}catch(e){}let X=[],icgP=true;try{X=ltLink().X}catch(e){}const ttl=s=>String(s||"").toLowerCase().replace(/(^|\s)\S/g,c=>c.toUpperCase()),fr=v=>v!=null&&isFinite(v)?brl(v,2)+"/t":"—",L=X.filter(l=>l.st==="ATIVO"||l.st==="DIVULGACAO").sort((a,b)=>(u=>u==="MG"?"0":u==="GO"?"1":"2"+(u||"ZZ"))(a.uf).localeCompare((u=>u==="MG"?"0":u==="GO"?"1":"2"+(u||"ZZ"))(b.uf))||ltN(a.ori).localeCompare(ltN(b.ori))||ltN(a.des).localeCompare(ltN(b.des))),UG=[];L.forEach((l,i)=>{const u=l.uf||"SEM UF";let g=UG[UG.length-1];if(!g||g.u!==u)UG.push(g={u,a:[]});g.a.push([l,i])}),tx=l=>[`🏢 *TRANSCUNHA LOGÍSTICA*`,``,`🚛 *CARGA DISPONÍVEL* 🚛`,``,`📍 *ORIGEM:* ${ttl(l.ori)}${l.uf?" - "+l.uf:""}`,...(l.col?[`📦 *COLETA:* ${String(l.col).trim().toUpperCase()}`]:[]),`🏁 *DESTINO:* ${ttl(l.des)}`,...(l.ent?[`🏭 *DESCARGA:* ${String(l.ent).trim().toUpperCase()}`]:[]),`🌾 *PRODUTO:* ${ttl(tr(l.prod))}`,...(icgP?[``,`💰 *FRETE PJ:* ${fr(l.pj)}`,`💰 *FRETE PF:* ${fr(l.pf)}`]:[])].join("\n");const old=document.querySelector(".icg-ov");if(old)old.remove();const ov=document.createElement("div");ov.className="icg-ov";ov.innerHTML=`<div class="icg-bx"><div class="icg-hd"><b>📋 INFO. CARGAS · ${L.length} ${L.length===1?"CARGA":"CARGAS"}</b><small>UM STATUS POR CARGA · LOTES ATIVOS E EM DIVULGAÇÃO</small><label class="icg-pr"><input type="checkbox" id="icg_p" checked>💰 DIVULGAR FRETE</label><button type="button" class="icg-all icg-nx"${L.length?"":" disabled"}>▶ COPIAR 1 POR VEZ · 1/${L.length}</button><span class="icg-ufs">${UG.map(g=>`<label><input type="checkbox" data-icu="${esc(g.u)}" checked>${esc(g.u)}</label>`).join("")}</span><button type="button" class="icg-all"${L.length?"":" disabled"}>📋 COPIAR TUDO</button><button type="button" class="icg-x">✕ FECHAR</button></div><div class="icg-w">${UG.map(g=>`<div class="icg-uf"><b>📍 ${esc(g.u)}</b><small>${g.a.length} ${g.a.length===1?"CARGA":"CARGAS"}</small></div><div class="icg-g">${g.a.map(([l,i])=>`<div class="icg-c"><div class="icg-ct"><b>AGROMERCANTIL</b><span class="gc-st ${l.st==="ATIVO"?"g":"s"}">${l.st==="ATIVO"?"Ativo":"Divulgação"}</span></div><pre>${esc(tx(l))}</pre><button type="button" class="dre-wa" data-icg="${i}">📋 COPIAR STATUS</button></div>`).join("")}</div>`).join("")||`<div class="icg-e">NENHUM LOTE ATIVO OU EM DIVULGAÇÃO. ABRA A ABA LOTES E ATUALIZE A PLANILHA.</div>`}</div></div>`;document.body.appendChild(ov);ov.addEventListener("change",e=>{if(e.target.id==="icg_p"){icgP=e.target.checked;ov.querySelectorAll("[data-icg]").forEach(b=>{b.closest(".icg-c").querySelector("pre").textContent=tx(L[+b.dataset.icg])})}});const cl=()=>{ov.remove();document.removeEventListener("keydown",ek)},ek=e=>{if(e.key==="Escape")cl()};document.addEventListener("keydown",ek);ov.onclick=e=>{if(e.target===ov||e.target.closest(".icg-x"))cl();const nx=e.target.closest(".icg-nx");if(nx){const k=+(nx.dataset.k||0);if(k>=L.length)return;copyTxt(tx(L[k]),nx);const c=ov.querySelector(`[data-icg="${k}"]`)?.closest(".icg-c");if(c){c.classList.add("ok");c.scrollIntoView({block:"center",behavior:"smooth"})}nx.dataset.k=k+1;setTimeout(()=>{nx.textContent=k+1>=L.length?"✅ TODAS COPIADAS":`▶ COPIAR PRÓXIMA · ${k+2}/${L.length}`},1900);return}const ab=e.target.closest(".icg-all");if(ab){const sel=new Set([...ov.querySelectorAll("[data-icu]:checked")].map(c=>c.dataset.icu)),SG=UG.filter(g=>sel.has(g.u));if(!SG.length){ab.textContent="⚠️ MARQUE UMA UF";setTimeout(()=>ab.textContent="📋 COPIAR TUDO",1500);return}copyTxt(tx(L[0]).split("\n").slice(0,4).join("\n")+"\n"+SG.map(g=>[`📍 *CARGAS ORIGENS - ${g.u}* 📍`,"",g.a.map(([l])=>tx(l).split("\n").slice(4).join("\n")).join("\n\n------------------------------\n\n")].join("\n")).join("\n\n==============================\n\n"),ab);SG.forEach(g=>g.a.forEach(([,i])=>ov.querySelector(`[data-icg="${i}"]`)?.closest(".icg-c")?.classList.add("ok")))}const b=e.target.closest("[data-icg]");if(b){copyTxt(tx(L[+b.dataset.icg]),b);b.closest(".icg-c").classList.add("ok")}}};const wa3=$("dre_wa3");if(wa3)wa3.onclick=()=>{const b=todayN(),a=som(b);embTx(a,b,`EMBARQUES DO MÊS · ${dfmt(a).slice(0,5)} A ${dfmt(b).slice(0,5)}`,wa3)};
   // abrir/fechar como tabela dinâmica (UF → embarcadores · embarcador → UFs)
   const setG=(tr,open)=>{tr.setAttribute("aria-expanded",open);tr.querySelector(".dre-tg").textContent=open?"▾":"▸";document.querySelectorAll(`tr[data-of="${tr.dataset.grp}"]`).forEach(k=>k.hidden=!open)};
   document.querySelectorAll("tr[data-grp]").forEach(tr=>{const t=()=>setG(tr,tr.getAttribute("aria-expanded")!=="true");tr.addEventListener("click",t);tr.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();t()}})});
@@ -5695,6 +5818,14 @@ const matchEmbarcador=(rowU,userName)=>{const a=normUser(rowU),b=normUser(userNa
 const isEmbOnly=()=>Boolean(USER_CTX&&USER_CTX.isEmbarcadorOnly);
 const visibleTabs=()=>isEmbOnly()?TABS.filter(t=>t[0]!=="dre"):TABS;
 function applyUserScope(){DATA=isEmbOnly()?RAW_DATA.filter(r=>matchEmbarcador(r.u,USER_CTX.name)):RAW_DATA}
+function applyBrandLogos(){
+  const customLogo=USER_CTX&&USER_CTX.companyLogo;
+  if(!customLogo)return;
+  document.querySelectorAll('img.top-logo,.pg-brand img,.f1-logo img,.eb-logo img').forEach(img=>{
+    img.src=customLogo;
+    img.classList.add('tc-custom');
+  });
+}
 function applyUserUi(){
   const canMgr=Boolean(USER_CTX&&USER_CTX.canManageUsers),emb=isEmbOnly();
   if($("btnUsers"))$("btnUsers").hidden=!canMgr;
@@ -5702,6 +5833,7 @@ function applyUserUi(){
   if($("drop"))$("drop").hidden=emb;
   const b=$("userBadge");
   if(b){if(USER_CTX&&USER_CTX.name){b.hidden=false;b.innerHTML=esc(USER_CTX.name)+(emb?` <em>EMBARCADOR</em>`:"")}else b.hidden=true}
+  applyBrandLogos();
 }
 const curTab=()=>{const h=location.hash.slice(1),vt=visibleTabs();return vt.find(t=>t[0]===h)||vt[0]};
 function render(){
@@ -5713,7 +5845,7 @@ function render(){
   $("tvg_sel").onchange=e=>{location.hash=e.target.value};$("tvg_out").onclick=()=>setTV(false);
   if(!DATA.length){$("view").innerHTML=isEmbOnly()&&RAW_DATA.length?`<div class="msg info">NENHUM RELATÓRIO ENCONTRADO PARA O EMBARCADOR <b>${esc(USER_CTX.name)}</b> NA BASE ATUAL.</div>`:`<div class="msg info">NENHUMA BASE CARREGADA. CLIQUE EM "ATUALIZAR BASE (ATUA.XLS)" E ESCOLHA O ARQUIVO EXPORTADO DO SISTEMA.</div>`;return}
   document.body.appendChild(tg);
-  try{$("view").innerHTML=t[2]();t[3]()}catch(e){console.error(e);$("view").innerHTML=`<div class="msg err">ERRO AO MONTAR A ABA: ${esc(e.message)}</div>`}
+  try{$("view").innerHTML=t[2]();t[3]();applyBrandLogos()}catch(e){console.error(e);$("view").innerHTML=`<div class="msg err">ERRO AO MONTAR A ABA: ${esc(e.message)}</div>`}
   // menu do modo TV fica ao lado do botão "SAIR DO MODO TV"
   {const b=document.querySelector("#view .tvbtn");if(b)b.parentNode.insertBefore(tg,b)}
 }

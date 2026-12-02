@@ -16,6 +16,7 @@ import { autoFormatInput } from '../utils/formatters';
 import { findRouteHistorySuggestion, RouteHistorySuggestion } from '../utils/routeHistorySuggester';
 import { getExpedidoresRecebedores, saveExpedidorRecebedor } from '../utils/locationStorage';
 import { QuickLocationModal } from './QuickLocationModal';
+import { BILLING_BRANCH_LIST, evaluateOriginBillingBranch } from '../utils/billingBranch';
 
 interface LoadFormModalProps {
   isOpen: boolean;
@@ -359,6 +360,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                 originLocation: editableLoad.originLocation || '',
                 destinationLocation: editableLoad.destinationLocation || '',
                 branchId: editableLoad.branchId,
+                billingBranchKey: editableLoad.billingBranchKey,
                 schedulingSystemUrl: editableLoad.schedulingSystemUrl || '',
                 schedulingUser: editableLoad.schedulingUser || '',
                 schedulingPassword: editableLoad.schedulingPassword || '',
@@ -583,6 +585,19 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
     return locationsList.find(l => l.name.trim().toLowerCase() === load.originLocation?.trim().toLowerCase()) || null;
   }, [load.originLocation, locationsList]);
 
+  const billingBranchCheck = useMemo(
+    () => evaluateOriginBillingBranch(load.origin, load.originLocation, branches),
+    [load.origin, load.originLocation, branches]
+  );
+
+  // Quando a UF de origem passar a ser de um estado com filial própria (MG, SP, GO, PR),
+  // limpa a seleção manual de filial faturadora para manter o enquadramento automático.
+  useEffect(() => {
+    if (!billingBranchCheck.requiresSelection && load.billingBranchKey) {
+      setLoad(prev => (prev.billingBranchKey ? { ...prev, billingBranchKey: undefined } : prev));
+    }
+  }, [billingBranchCheck.requiresSelection, load.billingBranchKey]);
+
   const destinationLocationData = useMemo(() => {
     if (!load.destinationLocation?.trim()) return null;
     return locationsList.find(l => l.name.trim().toLowerCase() === load.destinationLocation?.trim().toLowerCase()) || null;
@@ -681,6 +696,15 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
 
     if (isSubmitting) return;
 
+    if (billingBranchCheck.requiresSelection && !load.billingBranchKey) {
+      setStep(1);
+      showToast(
+        `A cidade de origem (${billingBranchCheck.originUf}) não possui filial cadastrada. Informe obrigatoriamente a Filial responsável pelo faturamento.`,
+        'warning'
+      );
+      return;
+    }
+
     if (load.isExport === undefined) {
       showToast('Por favor, informe obrigatoriamente se a carga é de exportação ou mercado interno.', 'warning');
       return;
@@ -704,6 +728,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
 
       const finalLoadData = {
           ...load,
+          billingBranchKey: billingBranchCheck.requiresSelection ? load.billingBranchKey : undefined,
           freightCalculationType: calcType,
           companyFreightValuePerTon: totalCompanyFreight,
           companyFreightHasToll: activeLegs.some(leg => leg.companyFreightHasToll),
@@ -880,7 +905,16 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
       }));
   };
 
-  const nextStep = () => setStep(s => Math.min(s + 1, STEPS.length));
+  const nextStep = () => {
+    if (step === 1 && billingBranchCheck.requiresSelection && !load.billingBranchKey) {
+      showToast(
+        `A cidade de origem (${billingBranchCheck.originUf}) não possui filial cadastrada. Selecione obrigatoriamente a Filial responsável pelo faturamento.`,
+        'warning'
+      );
+      return;
+    }
+    setStep(s => Math.min(s + 1, STEPS.length));
+  };
   const prevStep = () => setStep(s => Math.max(s - 1, 1));
 
   if (!isOpen) return null;
@@ -1109,6 +1143,56 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                                     >
                                         <Edit2 className="w-3 h-3" /> Editar
                                     </button>
+                                </div>
+                            )}
+
+                            {/* Controle de CNPJ da Filial Responsável pelo Faturamento */}
+                            {billingBranchCheck.requiresSelection && (
+                                <div className="p-2.5 rounded-lg border-2 border-amber-400/90 dark:border-amber-500/80 bg-amber-50/90 dark:bg-amber-950/35 space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <label
+                                          htmlFor="billingBranchKey"
+                                          className="flex items-center gap-1.5 text-[11px] font-extrabold text-amber-900 dark:text-amber-300 uppercase tracking-wide"
+                                        >
+                                            <Landmark className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                            <span>Filial Responsável pelo Faturamento (CNPJ) *</span>
+                                        </label>
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900/70 text-[10px] font-bold text-amber-900 dark:text-amber-200 shrink-0">
+                                            UF {billingBranchCheck.originUf} sem filial
+                                        </span>
+                                    </div>
+                                    <select
+                                      id="billingBranchKey"
+                                      name="billingBranchKey"
+                                      value={load.billingBranchKey || ''}
+                                      onChange={(e) =>
+                                        setLoad(prev => ({
+                                          ...prev,
+                                          billingBranchKey: (e.target.value || undefined) as Cargo['billingBranchKey'],
+                                        }))
+                                      }
+                                      required
+                                      className="w-full py-2 px-2.5 border border-amber-400 dark:border-amber-600 rounded-lg bg-white dark:bg-gray-800 text-xs font-bold text-gray-900 dark:text-white focus:ring-2 focus:ring-amber-500 focus:border-transparent shadow-xs"
+                                    >
+                                        <option value="">-- Selecione a Filial / CNPJ emissor (Obrigatório) --</option>
+                                        {BILLING_BRANCH_LIST.map(b => (
+                                            <option key={b.key} value={b.key}>
+                                                {b.selectLabel}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <p className="text-[10.5px] leading-tight text-amber-800/90 dark:text-amber-300/85">
+                                        Uso exclusivo para controle fiscal do CNPJ emissor dos documentos. Não altera os responsáveis pelo embarque (Comercial, Agenciador ou Embarcador).
+                                    </p>
+                                </div>
+                            )}
+
+                            {!billingBranchCheck.requiresSelection && billingBranchCheck.autoBranch && (
+                                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/70 text-[11px] text-emerald-800 dark:text-emerald-300">
+                                    <Landmark className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                    <span className="truncate">
+                                        CNPJ Emissor (UF {billingBranchCheck.originUf}): <strong>{billingBranchCheck.autoBranch.displayValue}</strong>
+                                    </span>
                                 </div>
                             )}
                         </div>

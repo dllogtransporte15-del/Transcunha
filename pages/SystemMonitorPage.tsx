@@ -4,7 +4,8 @@ import { Activity, CheckCircle2, AlertCircle, RefreshCw, Code, Database, Globe }
 import { supabase } from '../supabase';
 import { UserProfile } from '../types';
 
-import type { User, ProfilePermissions } from '../types';
+import type { User, ProfilePermissions, Branch } from '../types';
+import { OperatorAccessMonitor } from '../components/OperatorAccessMonitor';
 
 interface ServiceStatus {
   name: string;
@@ -17,9 +18,11 @@ interface SystemMonitorPageProps {
   currentUser?: User;
   profilePermissions?: ProfilePermissions;
   onSavePermissions?: (permissions: ProfilePermissions) => void;
+  users?: User[];
+  branches?: Branch[];
 }
 
-const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, profilePermissions, onSavePermissions }) => {
+const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, profilePermissions, onSavePermissions, users = [], branches = [] }) => {
   const [statuses, setStatuses] = useState<Record<string, ServiceStatus>>({
     github: { name: 'GitHub Infrastructure', status: 'loading', message: 'Verificando...' },
     supabase: { name: 'Supabase Database', status: 'loading', message: 'Verificando...' },
@@ -245,6 +248,14 @@ const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, prof
                 </div>
             </div>
         )}
+
+        <div className="mt-8">
+          <OperatorAccessMonitor
+            users={users}
+            branches={branches}
+            currentUser={currentUser}
+          />
+        </div>
 
         <p className="mt-8 text-center text-xs text-gray-400 uppercase tracking-widest">
             Transcunha Logística - Painel de Controle de Infraestrutura

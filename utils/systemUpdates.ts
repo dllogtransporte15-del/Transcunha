@@ -27,6 +27,76 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_01_v2_118_40',
+    version: 'v2.118.40',
+    date: '01/12/2026',
+    title: 'Auditoria Atua TMS: Destaque Visual Transcunha vs Atua',
+    summary: 'Melhorada a identificação visual dos valores do sistema Transcunha (TR em azul) e Atua TMS (AT em âmbar) na tabela comparativa e nos cards de detalhamento da Auditoria Atua.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Identificação Clara Transcunha vs Atua TMS',
+        description: 'Adicionada legenda acima da tabela e badges coloridos TR (Sistema Transcunha) e AT (Sistema Atua TMS) em todas as colunas e cards expandidos de comparação.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_01_v2_118_39',
+    version: 'v2.118.39',
+    date: '01/12/2026',
+    title: 'Correção do Canal Realtime ao Abrir Monitorar Acessos',
+    summary: 'Corrigido o erro de registro duplicado de callbacks de presença ao abrir o modal Monitorar Acessos.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Reutilização Segura do Canal de Presença Realtime',
+        description: 'O componente OperatorAccessMonitor agora consome o estado de presença compartilhado via evento global sem tentar registrar callbacks em um canal Supabase já inscrito.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_01_v2_118_38',
+    version: 'v2.118.38',
+    date: '01/12/2026',
+    title: 'Financeiro: Regra de A Receber (Frete Empresa) e A Pagar Completo',
+    summary: 'Atualizados os totalizadores do cabeçalho Financeiro para considerar todo o Frete Empresa faturado em A Receber, e em A Pagar todos os Fretes Motorista somados às contas avulsas, Notas Fiscais, tributos e Folha de Pagamento.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'KPIs Financeiros Integrados ao Faturamento Real',
+        description: 'A Receber agora soma o Frete Empresa de todos os embarques faturados (+ lançamentos manuais a receber) e A Pagar soma todos os Fretes Motorista junto com lançamentos avulsos, Notas Fiscais e Folha de Pagamento.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_01_v2_118_37',
+    version: 'v2.118.37',
+    date: '01/12/2026',
+    title: 'Auditoria Atua TMS: Remoção da Comparação de Pedágios',
+    summary: 'Retirada a comparação de valores de pedágio (divergência, coluna da tabela e card de detalhe) na tela de Auditoria e Conciliação Atua TMS.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Conciliação sem Divergência de Pedágio',
+        description: 'Removida a coluna de comparação de Pedágio, o filtro de divergência de pedágio e o apontamento automático de diferença de pedágio na Auditoria Atua TMS.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_01_v2_118_36',
+    version: 'v2.118.36',
+    date: '01/12/2026',
+    title: 'Monitoramento de Acessos de Operadores (Online e Histórico)',
+    summary: 'Nova ferramenta em tempo real para acompanhar quais operadores estão online no sistema, a tela atual e o histórico completo de acessos (login, sessão e logout) com data e hora.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Status Online em Tempo Real e Histórico de Acessos',
+        description: 'Disponível pelo botão "Monitorar Acessos" em Gerenciar Usuários e na tela de Monitoramento do Sistema, exibindo operadores online/offline, tela em uso, dispositivo e histórico cronológico de acessos.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_01_v2_118_35',
     version: 'v2.118.35',
     date: '01/12/2026',

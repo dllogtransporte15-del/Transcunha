@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { Shipment, Cargo, Client, User, FinancialTransaction, BankAccount, FinancialTab, Branch, Product, Vehicle, Owner } from '../types';
+import type { Shipment, Cargo, Client, User, FinancialTransaction, BankAccount, FinancialTab, Branch, Product, Vehicle, Owner, FinancialInvoice } from '../types';
 import type { StayRecord } from '../utils/toolStorage';
-import { FinancialTransactionStatus } from '../types';
+import { FinancialTransactionStatus, ShipmentStatus } from '../types';
 import { 
   DollarSign, 
   ArrowDownCircle, 
@@ -36,8 +36,9 @@ import {
   calculateThirdResult, 
   buildShipmentControlSheet 
 } from '../utils/financialCalculations';
-import { isShipmentFaturado } from '../utils';
+import { isShipmentFaturado, getShipmentCte, isCteApplicableForStatus } from '../utils';
 import { taxTransactionService } from '../services/taxTransactionService';
+import { financialInvoiceService } from '../services/financialInvoiceService';
 
 interface FinancialPageProps {
   shipments: Shipment[];
@@ -430,17 +431,102 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
   const effectiveOwners = isDemo ? [] : owners;
   const effectiveStays = isDemo ? [] : stays;
 
+  // State: Notas Fiscais (Invoices) do Contas a Pagar
+  const [invoices, setInvoices] = useState<FinancialInvoice[]>([]);
+
+  useEffect(() => {
+    if (isDemo) {
+      setInvoices([]);
+      return;
+    }
+    let mounted = true;
+    void financialInvoiceService.getInvoices(users).then(data => {
+      if (mounted && Array.isArray(data)) {
+        setInvoices(data);
+      }
+    }).catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [isDemo, users, activeTab]);
+
   // High level Financial KPIs
   const summaryKpis = useMemo(() => {
     const totalBankBalance = bankAccounts.reduce((sum, a) => sum + (a.active ? a.currentBalance : 0), 0);
-    
-    const pendingReceivables = transactions
-      .filter(t => t.type === 'receivable' && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago)
-      .reduce((sum, t) => sum + t.amount, 0);
 
-    const pendingPayables = transactions
-      .filter(t => t.type === 'payable' && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago)
-      .reduce((sum, t) => sum + t.amount, 0);
+    const cargoMap = new Map(cargos.map(c => [c.id, c]));
+    let cteReceivableOverrides: Record<string, string> = {};
+    try {
+      const savedOverrides = localStorage.getItem('transcunha_cte_receivables_status_v1');
+      if (savedOverrides) cteReceivableOverrides = JSON.parse(savedOverrides);
+    } catch {}
+
+    // 1. A RECEBER: Todo Frete Empresa faturado (CT-e emitido e não cancelado/recebido) + lançamentos manuais a receber
+    let billedCompanyFreightReceivable = 0;
+    // 2. A PAGAR (parte 1): Todos os Fretes Motorista dos embarques faturados (não cancelados)
+    let driverFreightPayable = 0;
+
+    for (const s of shipments) {
+      if (s.status === ShipmentStatus.Cancelado) continue;
+      const cteVal = getShipmentCte(s);
+      const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
+      if (!hasCte && !isShipmentFaturado(s)) continue;
+
+      const cargo = cargoMap.get(s.cargoId);
+      const ton = Number(s.shipmentTonnage) || 0;
+      const companyRate = s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0;
+      const companyFreightTotal = (s.realProfitData?.companyFreight && s.realProfitData.companyFreight > 0)
+        ? Number(s.realProfitData.companyFreight)
+        : (companyRate > 0 ? companyRate * ton : (Number(s.driverFreightValue) || 0) * 1.15);
+
+      const overrideStatus = cteReceivableOverrides[s.id];
+      if (overrideStatus !== 'Recebido') {
+        billedCompanyFreightReceivable += companyFreightTotal;
+      }
+
+      const driverRate = s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0;
+      const driverFreightTotal = (s.driverFreightValue && Number(s.driverFreightValue) > 0)
+        ? Number(s.driverFreightValue)
+        : (driverRate > 0 ? driverRate * ton : 0);
+      driverFreightPayable += driverFreightTotal;
+    }
+
+    const manualReceivables = transactions
+      .filter(t => t.type === 'receivable' && !t.id.startsWith('tx_rec_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && t.status !== FinancialTransactionStatus.Recebido)
+      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+    const pendingReceivables = billedCompanyFreightReceivable + manualReceivables;
+
+    // 2. A PAGAR (parte 2): Todas as demais contas do Contas a Pagar (lançamentos avulsos/tributos, Notas Fiscais e Folha de Pagamento)
+    const manualAndTaxPayables = transactions
+      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago)
+      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+    const pendingInvoicesPayable = invoices
+      .filter(inv => inv.status !== 'Pago' && inv.status !== 'Cancelado')
+      .reduce((sum, inv) => sum + (Number(inv.payableAmount ?? inv.totalAmount) || 0), 0);
+
+    let payrollPayable = 0;
+    try {
+      const sumRecordValues = (key: string) => {
+        const raw = localStorage.getItem(key);
+        if (!raw) return 0;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.reduce((acc, item) => acc + (Number(item?.amount ?? item?.value) || 0), 0);
+        }
+        if (parsed && typeof parsed === 'object') {
+          return Object.values(parsed).reduce((acc: number, v: any) => acc + (Number(v) || 0), 0);
+        }
+        return 0;
+      };
+      payrollPayable += sumRecordValues('transcunha_payroll_salaries');
+      payrollPayable += sumRecordValues('transcunha_payroll_commissions');
+      payrollPayable += sumRecordValues('transcunha_payroll_taxes');
+      payrollPayable += sumRecordValues('transcunha_payroll_advance_items_v1');
+    } catch {}
+
+    const pendingPayables = driverFreightPayable + manualAndTaxPayables + pendingInvoicesPayable + payrollPayable;
 
     const projectedCashBalance = totalBankBalance + pendingReceivables - pendingPayables;
 
@@ -450,7 +536,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       pendingPayables,
       projectedCashBalance
     };
-  }, [bankAccounts, transactions]);
+  }, [bankAccounts, transactions, shipments, cargos, invoices]);
 
   // Calculations for 1st, 2nd, and 3rd Results + Control Shipments
   const firstLevelResult = useMemo(() => {

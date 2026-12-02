@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import type { Shipment, Cargo, Client, User, Branch } from '../../types';
-import { ShipmentStatus } from '../../types';
+import { ShipmentStatus, RISK_QUERY_COST_MAP } from '../../types';
 import type { FirstLevelFinancialResult } from '../../utils/financialCalculations';
 import type { StayRecord } from '../../utils/toolStorage';
 import { isAdminUser } from '../../auth';
@@ -36,7 +36,8 @@ import {
   PlusCircle
 } from 'lucide-react';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
-import { calculateTacTaxDeductions } from '../../utils/freightCalculation';
+import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
+import { resolveTranscunhaBranch } from './ControlShipmentsTab';
 import { 
   getShipmentEffectiveDate, 
   parseDateToYmd, 
@@ -163,14 +164,15 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       </span>
     );
   };
-  // Controles de Período e Data conforme o layout da imagem
+  // Controles de Período e Data (Início e Fim)
   const [periodMode, setPeriodMode] = useState<'diario' | 'mensal' | 'anual'>('diario');
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
-  });
+  const [selectedDate, setSelectedDate] = useState<string>(() => toLocalYmd(new Date()));
   const [quickFilter, setQuickFilter] = useState<FinancialPeriodFilter>('mes');
+  const [isCustomRange, setIsCustomRange] = useState<boolean>(false);
+  const [customStartDate, setCustomStartDate] = useState<string>(() => getFinancialPeriodRange('mes', new Date()).startDate);
+  const [customEndDate, setCustomEndDate] = useState<string>(() => getFinancialPeriodRange('mes', new Date()).endDate);
   const [taxQuickFilter, setTaxQuickFilter] = useState<FinancialPeriodFilter>('mes');
+  const [taxUseCustomRange, setTaxUseCustomRange] = useState<boolean>(false);
   const [showDetailedDre, setShowDetailedDre] = useState(false);
   const [isFiltering, setIsFiltering] = useState(false);
 
@@ -337,10 +339,45 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     return 'matriz';
   };
 
-  // Filtragem dos embarques conforme o período selecionado
+  // Filtragem dos embarques conforme o período selecionado (atalho ou intervalo Início/Fim)
   const filteredShipments = useMemo(() => {
     const valid = shipments.filter(s => s.status !== ShipmentStatus.Cancelado);
     if (!valid.length) return [];
+
+    let startDate: string;
+    let endDate: string;
+
+    if (isCustomRange && customStartDate && customEndDate) {
+      startDate = customStartDate <= customEndDate ? customStartDate : customEndDate;
+      endDate = customStartDate <= customEndDate ? customEndDate : customStartDate;
+    } else {
+      let refDate = new Date();
+      if (selectedDate) {
+        const [year, month, day] = selectedDate.split('-').map(Number);
+        if (year && month && day) {
+          refDate = new Date(year, month - 1, day);
+        }
+      }
+      const range = getFinancialPeriodRange(quickFilter, refDate);
+      startDate = range.startDate;
+      endDate = range.endDate;
+    }
+
+    return valid.filter(s => {
+      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
+      if (!sDate) return false;
+      return sDate >= startDate && sDate <= endDate;
+    });
+  }, [shipments, selectedDate, quickFilter, isCustomRange, customStartDate, customEndDate]);
+
+  // Intervalo de datas ativo para a seção de Impostos / Custos / Descontos (inclui GR)
+  const taxDateRange = useMemo(() => {
+    if (taxUseCustomRange && customStartDate && customEndDate) {
+      return {
+        startDate: customStartDate <= customEndDate ? customStartDate : customEndDate,
+        endDate: customStartDate <= customEndDate ? customEndDate : customStartDate,
+      };
+    }
 
     let refDate = new Date();
     if (selectedDate) {
@@ -349,37 +386,36 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         refDate = new Date(year, month - 1, day);
       }
     }
-
-    const { startDate, endDate } = getFinancialPeriodRange(quickFilter, refDate);
-
-    return valid.filter(s => {
-      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
-      if (!sDate) return false;
-      return sDate >= startDate && sDate <= endDate;
-    });
-  }, [shipments, selectedDate, quickFilter]);
+    return getFinancialPeriodRange(taxQuickFilter, refDate);
+  }, [selectedDate, taxQuickFilter, taxUseCustomRange, customStartDate, customEndDate]);
 
   // Filtragem específica para a seção de Impostos / Custos / Descontos
   const taxFilteredShipments = useMemo(() => {
     const valid = shipments.filter(s => s.status !== ShipmentStatus.Cancelado);
     if (!valid.length) return [];
 
-    let refDate = new Date();
-    if (selectedDate) {
-      const [year, month, day] = selectedDate.split('-').map(Number);
-      if (year && month && day) {
-        refDate = new Date(year, month - 1, day);
-      }
-    }
-
-    const { startDate, endDate } = getFinancialPeriodRange(taxQuickFilter, refDate);
+    const { startDate, endDate } = taxDateRange;
 
     return valid.filter(s => {
       const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
       if (!sDate) return false;
       return sDate >= startDate && sDate <= endDate;
     });
-  }, [shipments, selectedDate, taxQuickFilter]);
+  }, [shipments, taxDateRange]);
+
+  // Todos os embarques no período da seção de custos (incluindo cancelados e em andamento) para apurar Consultas GR
+  const taxAllShipmentsInRange = useMemo(() => {
+    if (!shipments.length) return [];
+    const { startDate, endDate } = taxDateRange;
+    return shipments.filter(s => {
+      const sDate =
+        (s.createdAt ? parseDateToYmd(s.createdAt) : null) ||
+        getShipmentEffectiveDate(s) ||
+        (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null);
+      if (!sDate) return false;
+      return sDate >= startDate && sDate <= endDate;
+    });
+  }, [shipments, taxDateRange]);
 
   // Agregações financeiras completas
   const calculated = useMemo(() => {
@@ -418,6 +454,9 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     let funruralTotal = 0;
     let in2277Total = 0;
     let outrosCustosTotal = 0;
+    let extraDriverAddTotal = 0;
+    let extraStayTaxTotal = 0;
+    let extraOtherDeductionsTotal = 0;
 
     let comissaoAgSP = 0;
     let comissaoAgGO = 0;
@@ -433,38 +472,29 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     let totalPgSaldo = 0;
     let vehicleCount = 0;
 
-    const branchMap = new Map(branches.map(b => [b.id, b]));
-    const resolveCteUf = (s: Shipment, cargo?: Cargo, branchKey?: string): 'GO' | 'PR' | 'SP' | 'MG' => {
-      const docUf = (
-        (s.documents as any)?.cte_issuer_uf ||
-        (s.documents as any)?.issuer_uf ||
-        (s.documents as any)?.cte_data?.emitente?.uf ||
-        (s as any)?.cteIssuerUf ||
+    const resolveCteUf = (s: Shipment, cargo?: Cargo): 'GO' | 'PR' | 'SP' | 'MG' => {
+      // 1. Prioridade máxima: CNPJ emitente explícito nos dados do CT-e anexado
+      const rawIssuerCnpj = String(
+        (s.documents as any)?.cte_issuer_cnpj ||
+        (s.documents as any)?.issuer_cnpj ||
+        (s.documents as any)?.emitente_cnpj ||
+        (s.documents as any)?.cte_data?.emitente?.cnpj ||
+        (s.documents as any)?.emitente?.cnpj ||
         ''
-      ).toString().toUpperCase().trim();
-      if (docUf === 'GO' || docUf === 'PR' || docUf === 'SP' || docUf === 'MG') return docUf;
+      ).replace(/\D/g, '');
 
-      const branchObj = (s.branchId ? branchMap.get(s.branchId) : undefined) || (cargo?.branchId ? branchMap.get(cargo.branchId) : undefined);
-      const branchState = (branchObj?.state || '').toUpperCase().trim();
-      if (branchState === 'GO' || branchState === 'PR' || branchState === 'SP') return branchState;
+      if (rawIssuerCnpj === '36203306000435') return 'GO';
+      if (rawIssuerCnpj === '36203306000273') return 'SP';
+      if (rawIssuerCnpj === '36203306000354') return 'PR';
+      if (rawIssuerCnpj === '36203306000192') return 'MG';
 
-      const branchName = (branchObj?.name || '').toUpperCase();
-      if (branchName.includes('GO')) return 'GO';
-      if (branchName.includes('PR') || branchName.includes('CAMBARA') || branchName.includes('PARANA')) return 'PR';
-      if (branchName.includes('SP')) return 'SP';
-
-      // UF de origem da carga / embarque (início da prestação define o ICMS estadual)
-      const originStr = ((cargo?.origin || (s as any)?.origin || '') as string).toUpperCase().trim();
-      const originUfMatch = originStr.match(/(?:,|-|\/|\s)(GO|PR|SP|MG)\s*$/);
-      if (originUfMatch) {
-        return originUfMatch[1] as 'GO' | 'PR' | 'SP' | 'MG';
-      }
-
-      if (branchState === 'MG') return 'MG';
-      if (branchKey === 'ag_go') return 'GO';
-      if (branchKey === 'ag_pr') return 'PR';
-      if (branchKey === 'ag_sp') return 'SP';
-      return 'MG';
+      // 2. Regra oficial do CNPJ da Filial faturadora (TRANSPORTADORA / billingBranchKey)
+      //    - UF de origem GO -> Filial GO (36.203.306/0004-35)
+      //    - UF de origem SP -> Filial SP (36.203.306/0002-73)
+      //    - UF de origem PR -> Filial PR (36.203.306/0003-54)
+      //    - UF de origem MG -> Matriz MG (36.203.306/0001-92)
+      //    - Demais UFs -> Filial faturadora (billingBranchKey) escolhida no cadastro da carga
+      return resolveTranscunhaBranch(s, cargo, undefined, branches).uf;
     };
 
     const list = filteredShipments;
@@ -538,12 +568,16 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         prejuizosCount += 1;
       }
 
-      // Pedágio sanitizado (limite de R$ 25.000 para frete rodoviário unitário)
-      const rawToll = Number(s.tollValue);
-      const safeToll = (!isNaN(rawToll) && rawToll >= 0 && rawToll <= 25000) ? rawToll : 0;
-      if (hasCte) {
-        pedagioTotal += safeToll;
-      }
+      // Pedágio sanitizado (todos os embarques válidos do período, limite de R$ 25.000 unitário)
+      const rawToll = Number(
+        s.tollValue ??
+        (s.realProfitData as any)?.tollValue ??
+        (s.documents as any)?.toll_value ??
+        (s.documents as any)?.pedagio ??
+        0
+      );
+      const safeToll = (!isNaN(rawToll) && rawToll > 0 && rawToll <= 25000) ? rawToll : 0;
+      pedagioTotal += safeToll;
 
       // Comissões por canal e despesas diretas apuradas para fretes efetivamente faturados
       if (hasCte) {
@@ -560,27 +594,28 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         const driverVal = exp.driverFreight || (s.driverFreightValue || 0);
         totalDriverFreights += driverVal;
 
-        // Adiantamento e Saldo pagos aos motoristas (planilha + deduções)
-        const advVal = s.advanceValue !== undefined && s.advanceValue !== null
-          ? Number(s.advanceValue)
-          : ((s.realProfitData as any)?.advanceValue !== undefined && (s.realProfitData as any)?.advanceValue !== null
-              ? Number((s.realProfitData as any).advanceValue)
-              : (s.advancePercentage ? (driverVal * s.advancePercentage / 100) : (driverVal * 0.7)));
+        // Adiantamento e Saldo pagos via PIX aos motoristas (somente PIX, sem pedágio e sem retenções INSS/SEST SENAT/IRRF do PF)
+        const { advancePix, balancePix } = getShipmentPixAdvanceAndBalance(s, cargo);
 
-        const balVal = s.netBalanceValue !== undefined && s.netBalanceValue !== null
-          ? Number(s.netBalanceValue)
-          : (s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null
-              ? Number(s.balanceToReceiveValue)
-              : Math.max(0, driverVal - advVal));
-
-        totalPgAdiantamento += advVal;
-        totalPgSaldo += balVal;
+        totalPgAdiantamento += advancePix;
+        totalPgSaldo += balancePix;
       }
     }
 
     // Seção de Impostos e Deduções apurada dinamicamente a partir do taxFilteredShipments
     let taxPedagioTotal = 0;
     for (const s of taxFilteredShipments) {
+      // Pedágio (Vale-Pedágio): soma de todos os pedágios dos embarques válidos no período selecionado
+      const rawToll = Number(
+        s.tollValue ??
+        (s.realProfitData as any)?.tollValue ??
+        (s.documents as any)?.toll_value ??
+        (s.documents as any)?.pedagio ??
+        0
+      );
+      const safeToll = (!isNaN(rawToll) && rawToll > 0 && rawToll <= 25000) ? rawToll : 0;
+      taxPedagioTotal += safeToll;
+
       const cteVal = getShipmentCte(s);
       const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
       if (!hasCte) continue;
@@ -590,15 +625,10 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const branchKey = classifyBranch(s, cargo);
       const freightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
 
-      // Pedágio (Vale-Pedágio das deduções / embarques)
-      const rawToll = Number(s.tollValue);
-      const safeToll = (!isNaN(rawToll) && rawToll >= 0 && rawToll <= 25000) ? rawToll : 0;
-      taxPedagioTotal += safeToll;
-
-      // ICMS dividido por UF de emissão do CT-e (GO, PR, SP, MG)
+      // ICMS dividido pelo CNPJ da Filial faturadora (GO, PR, SP, MG)
       const icmsVal = Number(exp.icms || s.icmsValue || 0);
       icmsTotal += icmsVal;
-      const uf = resolveCteUf(s, cargo, branchKey);
+      const uf = resolveCteUf(s, cargo);
       if (uf === 'GO') icmsGo += icmsVal;
       else if (uf === 'PR') icmsPr += icmsVal;
       else if (uf === 'SP') icmsSp += icmsVal;
@@ -609,9 +639,6 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
       // INSS Patronal exclusivamente das deduções
       inssTotal += Number(exp.inssPatronal || 0);
-
-      // GR (antigo card IR): soma de todas as Consultas GR das deduções
-      irTotal += Number(exp.riskCost || s.riskQueryCost || 0);
 
       // Seguro RCF das deduções
       seguroRcfTotal += Number(exp.insuranceRcv || 0);
@@ -636,6 +663,75 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
       // Outros: Custo Financeiro das deduções
       outrosCustosTotal += Number(exp.financialCostValue || s.realProfitData?.financialCost || 0);
+
+      // Demais custos de "Composição das Deduções":
+      // 1. Acréscimo Avulso ao Motorista (diárias, bônus, ajuda de custo)
+      extraDriverAddTotal += Number(exp.driverExtraPayments || 0);
+
+      // 2. Tributos de CT-e Complementar de Estadia (ICMS + Imposto Federal)
+      extraStayTaxTotal += Number(exp.stayIcmsTotal || 0) + Number(exp.stayFederalTaxTotal || 0);
+
+      // 3. Outras despesas / custos adicionais presentes na Composição das Deduções
+      const explicitExtraCost = Number(
+        s.additionalCostValue ?? s.additionalCost?.value ?? (s.documents as any)?.additional_cost?.value ?? 0
+      );
+      let otherItemsCost = 0;
+      for (const item of exp.expenseItems || []) {
+        const lower = String(item.name || '').toLowerCase();
+        const isAlreadyMapped =
+          lower.includes('icms') ||
+          lower.includes('imposto federal') ||
+          lower.includes('pis/cofins') ||
+          lower.includes('inss') ||
+          lower.includes('cprb') ||
+          lower.includes('sest') ||
+          lower.includes('acidente') ||
+          lower.includes('roubo') ||
+          lower.includes('rcv') ||
+          lower.includes('rcf') ||
+          lower.includes('ciot') ||
+          lower.includes('custo fixo') ||
+          lower.includes('comissão') ||
+          lower.includes('comissao') ||
+          lower.includes('agenciamento') ||
+          lower.includes('agenciador') ||
+          lower.includes('custo financeiro') ||
+          lower.includes('gr') ||
+          lower.includes('gerenciadora') ||
+          lower.includes('acréscimo avulso') ||
+          lower.includes('acrescimo avulso') ||
+          lower.includes('pedágio') ||
+          lower.includes('pedagio');
+        if (!isAlreadyMapped && Number(item.value) > 0) {
+          otherItemsCost += Number(item.value);
+        }
+      }
+      extraOtherDeductionsTotal += explicitExtraCost + otherItemsCost;
+    }
+
+    // GR (Consultas GR): soma todas as consultas realizadas no período (inclusive embarques em andamento sem CT-e e cancelados/reprovados),
+    // alinhado com o card "Gasto Total em Consultas" da tela Gerenciadora de Risco.
+    for (const s of taxAllShipmentsInRange) {
+      const hasRiskInfo =
+        Boolean(s.riskQueryType) ||
+        Boolean(s.riskReleaseCode) ||
+        (s.riskQueryCost !== undefined && s.riskQueryCost !== null && Number(s.riskQueryCost) > 0);
+      if (!hasRiskInfo) continue;
+
+      let queryCost = 0;
+      if (s.riskQueryCost !== undefined && s.riskQueryCost !== null && Number(s.riskQueryCost) > 0) {
+        queryCost = Number(s.riskQueryCost);
+      } else if (s.riskQueryType && s.riskQueryType !== 'Pendente de Definição') {
+        const qType = String(s.riskQueryType).trim();
+        queryCost =
+          RISK_QUERY_COST_MAP[qType] ??
+          RISK_QUERY_COST_MAP[qType.toLowerCase()] ??
+          0;
+      } else if (s.riskReleaseCode) {
+        queryCost = 6.50;
+      }
+
+      irTotal += queryCost;
     }
 
     const somaFaturamento = faturamentoMatriz + faturamentoAgSP + faturamentoAgGO + faturamentoAgPR;
@@ -648,7 +744,8 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     // Custos e Deduções
     const somaImpostosCustos = icmsTotal + pisCofinsTotal + taxPedagioTotal + inssTotal + irTotal + 
                                seguroRcfTotal + seguroAcidenteTotal + custiTotal + funruralTotal + 
-                               in2277Total + outrosCustosTotal;
+                               in2277Total + outrosCustosTotal +
+                               extraDriverAddTotal + extraStayTaxTotal + extraOtherDeductionsTotal;
 
     // Comissão Vendedor (Base por Veículo Carregado): soma dos valores unitários configurados nos usuários * veículos carregados
     const unitVehicleCommissionRate = users
@@ -766,6 +863,9 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         funrural: funruralTotal,
         in2277: in2277Total,
         outros: outrosCustosTotal,
+        extra1: extraDriverAddTotal,
+        extra2: extraStayTaxTotal,
+        extra3: extraOtherDeductionsTotal,
         total: somaImpostosCustos
       },
       comissoes: {
@@ -796,7 +896,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         adicionalMaisSaldo: totalAdiantamentoESaldo,
       }
     };
-  }, [filteredShipments, taxFilteredShipments, shipments, cargoMap, branches, users, stays]);
+  }, [filteredShipments, taxFilteredShipments, taxAllShipmentsInRange, shipments, cargoMap, branches, users, stays]);
 
   const handleApplyFilter = () => {
     setIsFiltering(true);
@@ -850,15 +950,51 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
               </div>
             </div>
 
-            {/* Input de Data */}
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Data:</span>
-              <div className="relative flex items-center">
+            {/* Seletores de Data Início e Data Final */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Início:</span>
                 <input
                   type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
+                  value={customStartDate}
+                  max={customEndDate || undefined}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    setCustomStartDate(nextStart);
+                    if (nextStart) {
+                      if (!customEndDate || nextStart > customEndDate) {
+                        setCustomEndDate(nextStart);
+                        setSelectedDate(nextStart);
+                      }
+                      setIsCustomRange(true);
+                      setTaxUseCustomRange(true);
+                    }
+                  }}
                   className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm cursor-pointer"
+                  title="Data de início do período"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Fim:</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  min={customStartDate || undefined}
+                  onChange={(e) => {
+                    const nextEnd = e.target.value;
+                    setCustomEndDate(nextEnd);
+                    if (nextEnd) {
+                      setSelectedDate(nextEnd);
+                      if (!customStartDate || nextEnd < customStartDate) {
+                        setCustomStartDate(nextEnd);
+                      }
+                      setIsCustomRange(true);
+                      setTaxUseCustomRange(true);
+                    }
+                  }}
+                  className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm cursor-pointer"
+                  title="Data final do período"
                 />
               </div>
             </div>
@@ -875,8 +1011,8 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
           </div>
         </div>
 
-        {/* Linha de Subfiltros Rápidos: Hoje, Semana Atual, Mês Atual, Ano Atual */}
-        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80">
+        {/* Linha de Subfiltros Rápidos: Hoje, Semana Atual, Mês Atual, Ano Atual, Personalizado */}
+        <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80">
           <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">Filtros:</span>
           {[
             { id: 'hoje', label: 'Hoje' },
@@ -887,13 +1023,19 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             <button
               key={q.id}
               onClick={() => {
-                setQuickFilter(q.id as FinancialPeriodFilter);
-                if (q.id === 'hoje') {
-                  setSelectedDate(toLocalYmd(new Date()));
-                }
+                const filterId = q.id as FinancialPeriodFilter;
+                const ref = new Date();
+                const range = getFinancialPeriodRange(filterId, ref);
+                setQuickFilter(filterId);
+                setTaxQuickFilter(filterId);
+                setIsCustomRange(false);
+                setTaxUseCustomRange(false);
+                setSelectedDate(toLocalYmd(ref));
+                setCustomStartDate(range.startDate);
+                setCustomEndDate(range.endDate);
               }}
               className={`px-4 py-1 rounded-full text-xs font-bold transition-all duration-150 cursor-pointer ${
-                quickFilter === q.id
+                !isCustomRange && quickFilter === q.id
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
@@ -901,6 +1043,11 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
               {q.label}
             </button>
           ))}
+          {isCustomRange && (
+            <span className="px-3.5 py-1 rounded-full text-xs font-bold bg-blue-600 text-white shadow-sm">
+              Período Personalizado
+            </span>
+          )}
         </div>
       </div>
 
@@ -1154,9 +1301,12 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             ].map(f => (
               <button
                 key={f.id}
-                onClick={() => setTaxQuickFilter(f.id as FinancialPeriodFilter)}
+                onClick={() => {
+                  setTaxQuickFilter(f.id as FinancialPeriodFilter);
+                  setTaxUseCustomRange(false);
+                }}
                 className={`px-3 py-0.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                  taxQuickFilter === f.id
+                  !taxUseCustomRange && taxQuickFilter === f.id
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                 }`}
@@ -1337,17 +1487,25 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             <span className="text-[10px] text-slate-400 mt-1 font-medium">Custo Financeiro</span>
           </div>
 
-          {/* 12, 13, 14: 3 Cards Extras Editáveis para Configurações Futuras */}
-          {[1, 2, 3].map(idx => (
-            <div key={`extra_${idx}`} className="flex flex-col text-center">
-              <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1 truncate">
+          {/* 12, 13, 14: Demais Custos da Composição das Deduções (títulos editáveis) */}
+          {[
+            { idx: 1, defaultTitle: 'Acréscimo Motorista', subtitle: 'Diárias / Bônus', value: calculated.impostosCustos.extra1 },
+            { idx: 2, defaultTitle: 'Tributos Estadia', subtitle: 'ICMS + Fed. Estadia', value: calculated.impostosCustos.extra2 },
+            { idx: 3, defaultTitle: 'Custos Extras', subtitle: 'Outras Deduções', value: calculated.impostosCustos.extra3 },
+          ].map(extra => (
+            <div key={`extra_${extra.idx}`} className="flex flex-col text-center">
+              <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
                 <PlusCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                {renderEditableLabel(`tax_extra_${idx}`, `Extra ${idx}`)}
+                {renderEditableLabel(`tax_extra_${extra.idx}`, extra.defaultTitle)}
               </div>
-              <div className="bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-slate-400 dark:text-slate-500">
-                {formatCurrency(0)}
+              <div className={`rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold ${
+                extra.value > 0
+                  ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-white'
+                  : 'bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500'
+              }`}>
+                {formatCurrency(extra.value)}
               </div>
-              <span className="text-[10px] text-slate-400 mt-1 font-medium">Configurável</span>
+              <span className="text-[10px] text-slate-400 mt-1 font-medium">{extra.subtitle}</span>
             </div>
           ))}
         </div>

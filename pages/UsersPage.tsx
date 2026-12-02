@@ -13,7 +13,8 @@ import type {
 import { UserProfile } from '../types';
 import { can, isDeveloperUser, filterVisibleUsers, filterVisibleProfiles } from '../auth';
 import { useToast } from '../hooks/useToast';
-import { Building2, Globe, Truck, Users, Mail } from 'lucide-react';
+import { Building2, Globe, Truck, Users, Mail, Activity } from 'lucide-react';
+import { OperatorAccessMonitor } from '../components/OperatorAccessMonitor';
 
 export type UserTabType = 'internal' | 'external_clients' | 'external_drivers' | 'all';
 
@@ -69,6 +70,7 @@ const UsersPage: React.FC<UsersPageProps> = ({
   const [activeTab, setActiveTab] = useState<UserTabType>('internal');
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [isPermissionsModalOpen, setIsPermissionsModalOpen] = useState(false);
+  const [isAccessMonitorOpen, setIsAccessMonitorOpen] = useState(false);
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
   const [userToInspect, setUserToInspect] = useState<User | null>(null);
   const [filters, setFilters] = useState<UserFilters>({
@@ -178,6 +180,15 @@ const UsersPage: React.FC<UsersPageProps> = ({
   return (
     <>
       <Header title="Gerenciar Usuários">
+          {(isAdmin || isDeveloperUser(currentUser)) && (
+              <button
+                  onClick={() => setIsAccessMonitorOpen(true)}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500 font-bold text-sm transition-colors cursor-pointer inline-flex items-center gap-2 shadow-sm"
+              >
+                  <Activity className="w-4 h-4" />
+                  <span>Monitorar Acessos</span>
+              </button>
+          )}
           {canUpdateUser && (
               <button
                   onClick={() => setIsPermissionsModalOpen(true)}
@@ -325,6 +336,20 @@ const UsersPage: React.FC<UsersPageProps> = ({
         users={visibleUsersList}
         currentUser={currentUser}
       />
+
+      {isAccessMonitorOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <div className="max-w-6xl w-full">
+            <OperatorAccessMonitor
+              users={users}
+              branches={branches}
+              currentUser={currentUser}
+              onClose={() => setIsAccessMonitorOpen(false)}
+              isModal
+            />
+          </div>
+        </div>
+      )}
 
       <UserAccessViewerModal
         isOpen={Boolean(userToInspect)}
