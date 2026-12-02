@@ -27,6 +27,20 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_02_v2_118_52',
+    version: 'v2.118.52',
+    date: '02/12/2026',
+    title: 'Novo Usuário Interno: Visibilidade Automática em Cargas em Andamento',
+    summary: 'Ao cadastrar um novo usuário interno, o sistema agora inclui automaticamente o usuário na lista de Visibilidade da Carga (Usuários Permitidos) de todas as cargas com status Em andamento.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Liberação Automática de Cargas em Andamento para Novos Usuários Internos',
+        description: 'Novos usuários internos (exceto Cliente, Motorista, Demonstração e Desenvolvedor) passam a ser adicionados automaticamente em allowedUserIds de todas as cargas Em andamento.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_02_v2_118_51',
     version: 'v2.118.51',
     date: '02/12/2026',

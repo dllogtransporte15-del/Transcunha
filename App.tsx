@@ -4787,6 +4787,7 @@ const App: React.FC = () => {
       : ((userData as any).filialId && (userData as any).filialId.trim() !== '' ? (userData as any).filialId.trim() : undefined);
 
     let saved: User;
+    const isNewUser = !('id' in userData);
     if ('id' in userData) {
       saved = {
         ...userData,
@@ -4806,7 +4807,33 @@ const App: React.FC = () => {
       setNextIds((prev: any) => ({ ...prev, user: prev.user + 1 }));
     }
     try { 
-      await upsertUser(saved); 
+      await upsertUser(saved);
+
+      // Novo usuário interno: libera automaticamente a visualização de todas as cargas "Em andamento"
+      const isInternalUser =
+        saved.active !== false &&
+        saved.profile !== UserProfile.Cliente &&
+        saved.profile !== UserProfile.Motorista &&
+        !isDeveloperUser(saved) &&
+        !isDemoUser(saved);
+
+      if (isNewUser && isInternalUser) {
+        const cargosToUpdate = cargos.filter(
+          c => c.status === CargoStatus.EmAndamento && !(c.allowedUserIds || []).includes(saved.id)
+        );
+        if (cargosToUpdate.length > 0) {
+          const updatedCargosMap = new Map<string, Cargo>();
+          cargosToUpdate.forEach(c => {
+            updatedCargosMap.set(c.id, {
+              ...c,
+              allowedUserIds: [...(c.allowedUserIds || []), saved.id]
+            });
+          });
+          setCargos(prev => prev.map(c => updatedCargosMap.get(c.id) || c));
+          await Promise.all(Array.from(updatedCargosMap.values()).map(c => upsertCargo(c)));
+        }
+      }
+
       showToast('Configurações do usuário salvas com sucesso no banco de dados!', 'success');
     } catch(err) { 
       console.error('Erro ao salvar usuário no Supabase:', err); 
