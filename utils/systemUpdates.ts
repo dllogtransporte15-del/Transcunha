@@ -27,6 +27,20 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_02_v2_118_51',
+    version: 'v2.118.51',
+    date: '02/12/2026',
+    title: '1º Resultado Financeiro: Inclusão de CT-es Complementares/Estadias no Faturamento',
+    summary: 'Incluída a receita de estadias/CT-es complementares no Faturamento do 1º Resultado Financeiro, unificando os valores com o Lucro Real da Operação e a Auditoria Atua TMS.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Receita de Estadias/Complementares no Faturamento',
+        description: 'O Faturamento (por agência/operador e por CNPJ) no 1º Resultado Financeiro passa a somar o valor aprovado dos CT-es complementares de estadia, eliminando a diferença em relação ao Relatório Comercial.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_02_v2_118_50',
     version: 'v2.118.50',
     date: '02/12/2026',

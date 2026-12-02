@@ -524,9 +524,15 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
       vehicleCount += 1;
 
-      // Faturamento e filiais
+      // Estadias / CT-es complementares vinculados ao embarque
+      const sStays = (stays || []).filter(stay => isStayForShipment(stay, s));
+      const demurrageRev = sStays.reduce((sum, st) => sum + (st.approvedValue || 0), 0);
+      const demurragePaid = sStays.reduce((sum, st) => sum + (st.driverPaidValue || 0), 0);
+
+      // Faturamento e filiais (base + receita de estadias/complementares, igual ao Lucro Real)
       const branchKey = classifyBranch(s, cargo);
-      const freightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
+      const baseFreightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
+      const freightBruto = baseFreightBruto + demurrageRev;
 
       // Critério de Faturamento Efetivo: apurado mediante emissão do CT-e (conforme Relatório Comercial e de Filiais)
       const cteVal = getShipmentCte(s);
@@ -590,9 +596,6 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       }
 
       // Prejuízos / Custos Extras no período (mesma regra de OthersReport)
-      const sStays = (stays || []).filter(stay => isStayForShipment(stay, s));
-      const demurrageRev = sStays.reduce((sum, st) => sum + (st.approvedValue || 0), 0);
-      const demurragePaid = sStays.reduce((sum, st) => sum + (st.driverPaidValue || 0), 0);
       const netProfitWithStay = Number((exp.netProfit + (demurrageRev - demurragePaid)).toFixed(2));
       const isNegativeNetProfit = hasCte && netProfitWithStay < -0.01;
       const lossFromNet = isNegativeNetProfit ? Math.abs(netProfitWithStay) : 0;
