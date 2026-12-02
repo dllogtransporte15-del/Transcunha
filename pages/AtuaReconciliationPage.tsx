@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { 
   GitCompare, 
   Upload, 
@@ -28,10 +28,15 @@ import {
   Ban,
   Trash2,
   Building2,
-  Truck
+  Truck,
+  History,
+  Lock,
+  Copy,
+  RotateCcw
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { supabase } from '../supabase';
 import type { Shipment, Cargo, Client, Driver, Vehicle, User, Branch } from '../types';
 import { UserProfile, FreightCalculationType } from '../types';
 import { 
@@ -270,6 +275,63 @@ export interface SimilarityMatchInfo {
   isLikelyReissueOrDisagreement: boolean;
 }
 
+export type ReconciliationOverrideField = 'companyFreight' | 'driverFreight' | 'icms' | 'weight';
+
+export interface ReconciliationFieldOverride {
+  target: 'atua' | 'transcunha';
+  value: number;
+  originalValue: number;
+  sourceLabel: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface ReconciliationManualOverride {
+  itemId: string;
+  cteNumber: string;
+  plate: string;
+  date?: string;
+  clientName?: string;
+  driverName?: string;
+  fields: Partial<Record<ReconciliationOverrideField, ReconciliationFieldOverride>>;
+}
+
+export interface ReconciliationClosureRecord {
+  id: string;
+  closedAt: string;
+  closedByUserId: string;
+  closedByUserName: string;
+  closedByProfile: string;
+  periodStart: string;
+  periodEnd: string;
+  atuaFileName: string;
+  totalItems: number;
+  conciliatedCount: number;
+  divergentCount: number;
+  orphanAtuaCount: number;
+  pendingAtuaCount: number;
+  disagreementCount: number;
+  manualAdjustmentsCount: number;
+  totalCompanyFreightTrans: number;
+  totalCompanyFreightAtua: number;
+  totalDriverFreightTrans: number;
+  totalDriverFreightAtua: number;
+  notes: string;
+  manualAdjustments: Array<{
+    cteNumber: string;
+    plate: string;
+    clientName?: string;
+    field: ReconciliationOverrideField;
+    fieldLabel: string;
+    target: 'atua' | 'transcunha';
+    originalValue: number;
+    appliedValue: number;
+    sourceLabel: string;
+    updatedBy: string;
+    updatedAt: string;
+  }>;
+}
+
 export interface ReconciliationItem {
   id: string;
   cteNumber: string; // Exibição principal (Atua ou Transcunha)
@@ -294,6 +356,10 @@ export interface ReconciliationItem {
   // Informação de desacordo comercial formalizado
   informedDisagreement?: InformedDisagreement;
   isInformedDisagreement?: boolean;
+
+  // Ajuste/Replicação manual durante a conciliação
+  hasManualAdjustment?: boolean;
+  manualOverride?: ReconciliationManualOverride;
 
   // Informação de similaridade / possível reemissão ou desacordo comercial
   similarMatch?: SimilarityMatchInfo;
@@ -455,6 +521,220 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       }
     };
   });
+
+  // Ajustes / Replicações manuais de valores durante a conciliação (ex: pagamento avulso não lançado no Atua)
+  const [manualOverrides, setManualOverrides] = useState<Record<string, ReconciliationManualOverride>>(() => {
+    try {
+      const saved = localStorage.getItem('atua_reconciliation_manual_overrides_v1');
+      return saved ? JSON.parse(saved) : {};
+    } catch (err) {
+      console.warn('Erro ao ler ajustes manuais da conciliação:', err);
+      return {};
+    }
+  });
+
+  // Histórico persistente de Fechamentos de Conciliação
+  const SUPABASE_ATUA_CLOSURES_ID = 893;
+  const [closureHistory, setClosureHistory] = useState<ReconciliationClosureRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('atua_reconciliation_closures_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch (err) {
+      console.warn('Erro ao ler histórico de fechamentos:', err);
+      return [];
+    }
+  });
+  const [isClosureModalOpen, setIsClosureModalOpen] = useState(false);
+  const [closureNotes, setClosureNotes] = useState('');
+  const [isSavingClosure, setIsSavingClosure] = useState(false);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+  const [expandedClosureId, setExpandedClosureId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const loadClosuresFromSupabase = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('profile_permissions')
+          .select('permissions')
+          .eq('id', SUPABASE_ATUA_CLOSURES_ID)
+          .maybeSingle();
+
+        if (!error && data?.permissions && Array.isArray((data.permissions as any).closureHistory) && isMounted) {
+          const remoteList = (data.permissions as any).closureHistory as ReconciliationClosureRecord[];
+          setClosureHistory(prev => {
+            const merged = new Map<string, ReconciliationClosureRecord>();
+            [...remoteList, ...prev].forEach(rec => {
+              if (rec?.id) merged.set(rec.id, rec);
+            });
+            const sorted = Array.from(merged.values()).sort(
+              (a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime()
+            );
+            try {
+              localStorage.setItem('atua_reconciliation_closures_v1', JSON.stringify(sorted));
+            } catch {}
+            return sorted;
+          });
+        }
+      } catch (err) {
+        console.warn('Erro ao carregar histórico de fechamentos do Supabase:', err);
+      }
+    };
+    loadClosuresFromSupabase();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const persistManualOverrides = (next: Record<string, ReconciliationManualOverride>) => {
+    setManualOverrides(next);
+    try {
+      localStorage.setItem('atua_reconciliation_manual_overrides_v1', JSON.stringify(next));
+    } catch (err) {
+      console.warn('Erro ao salvar ajustes manuais no localStorage:', err);
+    }
+  };
+
+  const handleReplicateField = (
+    item: ReconciliationItem,
+    field: ReconciliationOverrideField,
+    target: 'atua' | 'transcunha'
+  ) => {
+    if (!item.transcunha || !item.atua) return;
+    const sourceValue = target === 'atua' ? item.transcunha[field] : item.atua[field];
+    const originalTargetValue = target === 'atua' ? item.atua[field] : item.transcunha[field];
+    const sourceLabel = target === 'atua' ? 'Replicado do Transcunha → Atua' : 'Replicado do Atua → Transcunha';
+
+    const existing = manualOverrides[item.id];
+    const nextOverride: ReconciliationManualOverride = {
+      itemId: item.id,
+      cteNumber: item.cteNumber,
+      plate: item.plate,
+      date: item.date,
+      clientName: item.clientName,
+      driverName: item.driverName,
+      fields: {
+        ...(existing?.fields || {}),
+        [field]: {
+          target,
+          value: sourceValue,
+          originalValue: existing?.fields?.[field]?.originalValue ?? originalTargetValue,
+          sourceLabel,
+          updatedAt: new Date().toISOString(),
+          updatedBy: currentUser?.name || 'Operador'
+        }
+      }
+    };
+
+    persistManualOverrides({
+      ...manualOverrides,
+      [item.id]: nextOverride
+    });
+  };
+
+  const handleResetOverrideField = (itemId: string, field: ReconciliationOverrideField) => {
+    const existing = manualOverrides[itemId];
+    if (!existing) return;
+    const nextFields = { ...existing.fields };
+    delete nextFields[field];
+    const next = { ...manualOverrides };
+    if (Object.keys(nextFields).length === 0) {
+      delete next[itemId];
+    } else {
+      next[itemId] = { ...existing, fields: nextFields };
+    }
+    persistManualOverrides(next);
+  };
+
+  const handleConfirmClosure = async () => {
+    if (reconciliationItems.length === 0 || isSavingClosure) return;
+    setIsSavingClosure(true);
+    try {
+      const fieldLabels: Record<ReconciliationOverrideField, string> = {
+        companyFreight: 'Frete Empresa',
+        driverFreight: 'Frete Motorista',
+        icms: 'ICMS',
+        weight: 'Peso (t)'
+      };
+
+      const manualAdjustments: ReconciliationClosureRecord['manualAdjustments'] = [];
+      reconciliationItems.forEach(item => {
+        const ov = item.manualOverride;
+        if (!ov || !ov.fields) return;
+        (Object.keys(ov.fields) as ReconciliationOverrideField[]).forEach(field => {
+          const f = ov.fields[field];
+          if (!f) return;
+          manualAdjustments.push({
+            cteNumber: item.cteNumber,
+            plate: item.plate,
+            clientName: item.clientName,
+            field,
+            fieldLabel: fieldLabels[field],
+            target: f.target,
+            originalValue: f.originalValue,
+            appliedValue: f.value,
+            sourceLabel: f.sourceLabel,
+            updatedBy: f.updatedBy,
+            updatedAt: f.updatedAt
+          });
+        });
+      });
+
+      const newRecord: ReconciliationClosureRecord = {
+        id: `closure_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        closedAt: new Date().toISOString(),
+        closedByUserId: currentUser?.id || 'unknown',
+        closedByUserName: currentUser?.name || 'Operador',
+        closedByProfile: String(currentUser?.profile || 'Operador'),
+        periodStart: activeStartDate || '',
+        periodEnd: activeEndDate || '',
+        atuaFileName: uploadedFileName || 'Relatório Atua TMS',
+        totalItems: kpis.total,
+        conciliatedCount: kpis.conciliated,
+        divergentCount: kpis.divergent,
+        orphanAtuaCount: kpis.orphanAtua,
+        pendingAtuaCount: kpis.pendingAtua,
+        disagreementCount: kpis.disagreementCount,
+        manualAdjustmentsCount: manualAdjustments.length,
+        totalCompanyFreightTrans: kpis.totalCompanyFreightTrans,
+        totalCompanyFreightAtua: kpis.totalCompanyFreightAtua,
+        totalDriverFreightTrans: kpis.totalDriverFreightTrans,
+        totalDriverFreightAtua: kpis.totalDriverFreightAtua,
+        notes: closureNotes.trim(),
+        manualAdjustments
+      };
+
+      const nextHistory = [newRecord, ...closureHistory];
+      setClosureHistory(nextHistory);
+      try {
+        localStorage.setItem('atua_reconciliation_closures_v1', JSON.stringify(nextHistory));
+      } catch (err) {
+        console.warn('Erro ao salvar fechamento no localStorage:', err);
+      }
+
+      const { error } = await supabase
+        .from('profile_permissions')
+        .upsert({
+          id: SUPABASE_ATUA_CLOSURES_ID,
+          permissions: {
+            closureHistory: nextHistory,
+            updatedAt: new Date().toISOString(),
+            updatedBy: currentUser?.name || 'Operador'
+          }
+        });
+
+      if (error) {
+        console.warn('Erro ao persistir fechamento no Supabase (mantido localmente):', error);
+      }
+
+      setClosureNotes('');
+      setIsClosureModalOpen(false);
+      setExpandedClosureId(newRecord.id);
+      setIsHistoryModalOpen(true);
+    } finally {
+      setIsSavingClosure(false);
+    }
+  };
 
   const handleSaveDisagreement = (data: InformedDisagreement) => {
     const normCte = String(data.cteNumber || '').trim().replace(/^0+/, '');
@@ -1964,8 +2244,151 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       }
     });
 
+    // Passo 4.5: Aplicação de Ajustes / Replicações Manuais na Conciliação
+    results.forEach(item => {
+      const override = manualOverrides[item.id];
+      if (!override || !item.transcunha || !item.atua) return;
+      const fields = override.fields;
+      if (!fields || Object.keys(fields).length === 0) return;
+
+      const trans = { ...item.transcunha };
+      const atua = { ...item.atua };
+
+      if (fields.companyFreight) {
+        if (fields.companyFreight.target === 'atua') {
+          atua.companyFreight = fields.companyFreight.value;
+          atua.companyRatePerTon = !item.isComplementary && atua.weight > 0 ? Number((atua.companyFreight / atua.weight).toFixed(2)) : 0;
+        } else {
+          trans.companyFreight = fields.companyFreight.value;
+          trans.companyRatePerTon = !item.isComplementary && trans.weight > 0 ? Number((trans.companyFreight / trans.weight).toFixed(2)) : 0;
+        }
+      }
+
+      if (fields.driverFreight) {
+        if (fields.driverFreight.target === 'atua') {
+          atua.driverFreight = fields.driverFreight.value;
+          atua.driverRatePerTon = !item.isComplementary && atua.weight > 0 ? Number((atua.driverFreight / atua.weight).toFixed(2)) : 0;
+        } else {
+          trans.driverFreight = fields.driverFreight.value;
+          trans.driverRatePerTon = !item.isComplementary && trans.weight > 0 ? Number((trans.driverFreight / trans.weight).toFixed(2)) : 0;
+        }
+      }
+
+      if (fields.icms) {
+        if (fields.icms.target === 'atua') {
+          atua.icms = fields.icms.value;
+        } else {
+          trans.icms = fields.icms.value;
+        }
+      }
+
+      if (fields.weight && !item.isComplementary) {
+        if (fields.weight.target === 'atua') {
+          atua.weight = fields.weight.value;
+          atua.companyRatePerTon = atua.weight > 0 ? Number((atua.companyFreight / atua.weight).toFixed(2)) : 0;
+          atua.driverRatePerTon = atua.weight > 0 ? Number((atua.driverFreight / atua.weight).toFixed(2)) : 0;
+        } else {
+          trans.weight = fields.weight.value;
+          trans.companyRatePerTon = trans.weight > 0 ? Number((trans.companyFreight / trans.weight).toFixed(2)) : 0;
+          trans.driverRatePerTon = trans.weight > 0 ? Number((trans.driverFreight / trans.weight).toFixed(2)) : 0;
+        }
+      }
+
+      trans.freightDifference = Number((trans.companyFreight - trans.driverFreight).toFixed(2));
+      atua.freightDifference = Number((atua.companyFreight - atua.driverFreight).toFixed(2));
+
+      const effectiveToll = (trans.toll > 0 ? trans.toll : atua.toll) || 0;
+      const tollPerTon = trans.weight > 0 ? (effectiveToll / trans.weight) : (atua.weight > 0 ? (effectiveToll / atua.weight) : 0);
+
+      const rawDeltaComp = Number((trans.companyFreight - atua.companyFreight).toFixed(2));
+      const isCompTollRec = effectiveToll > 0 && (
+        Math.abs((trans.companyFreight - effectiveToll) - atua.companyFreight) <= tolerance ||
+        Math.abs((trans.companyFreight + effectiveToll) - atua.companyFreight) <= tolerance
+      );
+      const isCompanyFreightDivergent = Math.abs(rawDeltaComp) > tolerance && !isCompTollRec;
+      const deltaCompanyFreight = isCompTollRec ? 0 : rawDeltaComp;
+
+      const rawDeltaCompRate = Number((trans.companyRatePerTon - atua.companyRatePerTon).toFixed(2));
+      const isCompRateTollRec = isCompTollRec || (tollPerTon > 0 && Math.abs(Math.abs(rawDeltaCompRate) - tollPerTon) <= rateTolerance);
+      const isCompanyRateDivergent = !item.isComplementary && Math.abs(rawDeltaCompRate) > rateTolerance && !isCompRateTollRec;
+      const deltaCompanyRate = (item.isComplementary || isCompRateTollRec) ? 0 : rawDeltaCompRate;
+
+      const rawDeltaDriv = Number((trans.driverFreight - atua.driverFreight).toFixed(2));
+      const isDrivTollRec = effectiveToll > 0 && (
+        Math.abs((trans.driverFreight - effectiveToll) - atua.driverFreight) <= tolerance ||
+        Math.abs((trans.driverFreight + effectiveToll) - atua.driverFreight) <= tolerance
+      );
+      const isDriverFreightDivergent = Math.abs(rawDeltaDriv) > tolerance && !isDrivTollRec;
+      const deltaDriverFreight = isDrivTollRec ? 0 : rawDeltaDriv;
+
+      const rawDeltaDrivRate = Number((trans.driverRatePerTon - atua.driverRatePerTon).toFixed(2));
+      const isDrivRateTollRec = isDrivTollRec || (tollPerTon > 0 && Math.abs(Math.abs(rawDeltaDrivRate) - tollPerTon) <= rateTolerance);
+      const isDriverRateDivergent = !item.isComplementary && Math.abs(rawDeltaDrivRate) > rateTolerance && !isDrivRateTollRec;
+      const deltaDriverRate = (item.isComplementary || isDrivRateTollRec) ? 0 : rawDeltaDrivRate;
+
+      const rawDeltaWeight = Number((trans.weight - atua.weight).toFixed(2));
+      const isWeightDivergent = !item.isComplementary && Math.abs(rawDeltaWeight) > weightTolerance;
+      const deltaWeight = item.isComplementary ? 0 : rawDeltaWeight;
+
+      const deltaIcms = Number((trans.icms - atua.icms).toFixed(2));
+      const isIcmsDivergent = Math.abs(deltaIcms) > tolerance;
+
+      const nextReasons: string[] = [];
+      if (item.isCteDivergent) {
+        if (!item.cteNumberTrans) {
+          nextReasons.push(`CT-e não cadastrado no Transcunha (Atua: CT-e ${item.cteNumberAtua || item.cteNumber})`);
+        } else if (!item.cteNumberAtua) {
+          nextReasons.push(`CT-e ausente no Atua (Transcunha: CT-e ${item.cteNumberTrans})`);
+        } else {
+          nextReasons.push(`Número de CT-e diverge: Atua ${item.cteNumberAtua} vs Transcunha ${item.cteNumberTrans}`);
+        }
+      }
+      if (isCompanyFreightDivergent) {
+        nextReasons.push(`Frete Empresa Total diverge em R$ ${Math.abs(rawDeltaComp).toFixed(2)} (Trans: R$ ${trans.companyFreight.toFixed(2)} vs Atua: R$ ${atua.companyFreight.toFixed(2)})`);
+      }
+      if (isCompanyRateDivergent) {
+        nextReasons.push(`Tarifa Empresa/ton diverge em R$ ${Math.abs(rawDeltaCompRate).toFixed(2)}/t (Trans: R$ ${trans.companyRatePerTon.toFixed(2)} vs Atua: R$ ${atua.companyRatePerTon.toFixed(2)})`);
+      }
+      if (isDriverFreightDivergent) {
+        nextReasons.push(`Frete Motorista Total diverge em R$ ${Math.abs(rawDeltaDriv).toFixed(2)} (Trans: R$ ${trans.driverFreight.toFixed(2)} vs Atua: R$ ${atua.driverFreight.toFixed(2)})`);
+      }
+      if (isDriverRateDivergent) {
+        nextReasons.push(`Tarifa Motorista/ton diverge em R$ ${Math.abs(rawDeltaDrivRate).toFixed(2)}/t (Trans: R$ ${trans.driverRatePerTon.toFixed(2)} vs Atua: R$ ${atua.driverRatePerTon.toFixed(2)})`);
+      }
+      if (isWeightDivergent) {
+        nextReasons.push(`Peso carregado diverge em ${Math.abs(deltaWeight).toFixed(2)} t (Trans: ${trans.weight.toFixed(2)} t vs Atua: ${atua.weight.toFixed(2)} t)`);
+      }
+      if (isIcmsDivergent) {
+        nextReasons.push(`ICMS diverge em R$ ${Math.abs(deltaIcms).toFixed(2)} (Trans: R$ ${trans.icms.toFixed(2)} vs Atua: R$ ${atua.icms.toFixed(2)})`);
+      }
+
+      item.transcunha = trans;
+      item.atua = atua;
+      item.delta = {
+        ...item.delta,
+        weight: deltaWeight,
+        companyFreight: deltaCompanyFreight,
+        companyRatePerTon: deltaCompanyRate,
+        driverFreight: deltaDriverFreight,
+        driverRatePerTon: deltaDriverRate,
+        icms: deltaIcms
+      };
+      item.isCompanyFreightDivergent = isCompanyFreightDivergent;
+      item.isCompanyRateDivergent = isCompanyRateDivergent;
+      item.isCompanyFreightReconciledByToll = isCompTollRec;
+      item.isDriverFreightDivergent = isDriverFreightDivergent;
+      item.isDriverRateDivergent = isDriverRateDivergent;
+      item.isDriverFreightReconciledByToll = isDrivTollRec;
+      item.isWeightDivergent = isWeightDivergent;
+      item.isIcmsDivergent = isIcmsDivergent;
+      item.divergenceReasons = nextReasons;
+      item.status = nextReasons.length > 0 ? 'DIVERGENT' : 'CONCILIATED';
+      item.hasManualAdjustment = true;
+      item.manualOverride = override;
+    });
+
     return results;
-  }, [atuaResult, enrichedTranscunhaData, tolerance, rateTolerance, weightTolerance, informedDisagreements, activeStartDate, activeEndDate]);
+  }, [atuaResult, enrichedTranscunhaData, tolerance, rateTolerance, weightTolerance, informedDisagreements, manualOverrides, activeStartDate, activeEndDate]);
 
   // Totais e KPIs da Conciliação
   const kpis = useMemo(() => {
@@ -1993,11 +2416,26 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
     const sumDeltaCompany = totalCompanyFreightTrans - totalCompanyFreightAtua;
 
     const totalDriverFreightAtua = activeItems.reduce((acc, i) => acc + (i.atua?.driverFreight || 0), 0);
-    const totalDriverFreightTrans = activeItems.reduce((acc, i) => acc + (i.transcunha?.driverFreight || 0), 0);
+    const totalDriverFreightTrans = activeItems.reduce((acc, i) => {
+      const df = i.transcunha?.driverFreight || 0;
+      const transToll = i.transcunha?.toll || 0;
+      const effectiveToll = transToll > 0 ? transToll : (i.atua?.toll || 0);
+      if (effectiveToll <= 0 || df <= effectiveToll) return acc + df;
+
+      const atuaDf = i.atua?.driverFreight;
+      const isCloserWithoutToll = atuaDf !== undefined && Math.abs((df - effectiveToll) - atuaDf) < Math.abs(df - atuaDf);
+      const rateTotal = (i.transcunha?.driverRatePerTon || 0) * (i.transcunha?.weight || 0);
+      const includesTollByRate = rateTotal > 0 && Math.abs((df - effectiveToll) - rateTotal) <= 5.0;
+
+      if (i.isDriverFreightReconciledByToll || isCloserWithoutToll || includesTollByRate) {
+        return acc + Math.max(0, df - effectiveToll);
+      }
+      return acc + df;
+    }, 0);
     const sumDeltaDriver = totalDriverFreightTrans - totalDriverFreightAtua;
 
-    const totalWeightAtua = activeItems.reduce((acc, i) => acc + (i.atua?.weight || 0), 0);
-    const totalWeightTrans = activeItems.reduce((acc, i) => acc + (i.transcunha?.weight || 0), 0);
+    const totalWeightAtua = activeItems.reduce((acc, i) => acc + (i.isComplementary ? 0 : (i.atua?.weight || 0)), 0);
+    const totalWeightTrans = activeItems.reduce((acc, i) => acc + (i.isComplementary ? 0 : (i.transcunha?.weight || 0)), 0);
     const sumDeltaWeight = totalWeightTrans - totalWeightAtua;
 
     const totalNetProfitAtua = activeItems.reduce((acc, i) => acc + (i.atua?.netProfit || 0), 0);
@@ -2421,8 +2859,28 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             className="hidden"
           />
 
+          <button
+            type="button"
+            onClick={() => setIsHistoryModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 text-xs font-bold transition-colors cursor-pointer"
+            title="Consultar histórico de fechamentos de conciliação"
+          >
+            <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <span>Histórico de Fechamentos ({closureHistory.length})</span>
+          </button>
+
           {reconciliationItems.length > 0 && (
             <>
+              <button
+                type="button"
+                onClick={() => setIsClosureModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 text-xs font-bold transition-colors cursor-pointer"
+                title="Validar e registrar o fechamento da conciliação"
+              >
+                <Lock className="w-4 h-4" />
+                <span>Fechar Conciliação</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleExportPDF}
@@ -3109,29 +3567,42 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
                         {/* 5. Peso Carregado em Toneladas */}
                         <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">
-                          <div className="space-y-0.5">
-                            <div className="flex items-center justify-end gap-1" title="Sistema Transcunha">
-                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">TR</span>
-                              <span className="font-bold text-blue-700 dark:text-blue-300">
-                                {item.transcunha ? `${item.transcunha.weight.toFixed(2)} t` : '---'}
+                          {item.isComplementary ? (
+                            <div className="space-y-0.5 text-right">
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 text-[9px] font-bold">
+                                Não aplicável
                               </span>
+                              <p className="text-[8.5px] font-semibold text-purple-600 dark:text-purple-400 font-sans">
+                                CT-e Complementar
+                              </p>
                             </div>
-                            <div className="flex items-center justify-end gap-1" title="Sistema Atua TMS">
-                              <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">AT</span>
-                              <span className="font-bold text-amber-700 dark:text-amber-300">
-                                {item.atua ? `${item.atua.weight.toFixed(2)} t` : '---'}
-                              </span>
-                            </div>
-                          </div>
-                          {item.isWeightDivergent ? (
-                            <p className="text-[9px] font-bold text-rose-600">
-                              Δ {item.delta.weight > 0 ? '+' : ''}{item.delta.weight.toFixed(2)} t
-                            </p>
-                          ) : item.isComplementary ? (
-                            <p className="text-[8.5px] font-semibold text-purple-600 dark:text-purple-400">
-                              Complementar
-                            </p>
-                          ) : null}
+                          ) : (
+                            <>
+                              <div className="space-y-0.5">
+                                <div className="flex items-center justify-end gap-1" title="Sistema Transcunha">
+                                  <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">TR</span>
+                                  <span className="font-bold text-blue-700 dark:text-blue-300">
+                                    {item.transcunha ? `${item.transcunha.weight.toFixed(2)} t` : '---'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-end gap-1" title="Sistema Atua TMS">
+                                  <span className="px-1 py-0.2 rounded text-[8.5px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">AT</span>
+                                  <span className="font-bold text-amber-700 dark:text-amber-300">
+                                    {item.atua ? `${item.atua.weight.toFixed(2)} t` : '---'}
+                                  </span>
+                                </div>
+                              </div>
+                              {item.isWeightDivergent ? (
+                                <p className="text-[9px] font-bold text-rose-600">
+                                  Δ {item.delta.weight > 0 ? '+' : ''}{item.delta.weight.toFixed(2)} t
+                                </p>
+                              ) : item.manualOverride?.fields?.weight ? (
+                                <p className="text-[8.5px] font-bold text-indigo-600 dark:text-indigo-400">
+                                  ✓ Replicado
+                                </p>
+                              ) : null}
+                            </>
+                          )}
                         </td>
 
                         {/* 6. Frete Empresa (Total e R$/ton) */}
@@ -3213,9 +3684,29 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                             )}
                           </div>
                           {(item.isDriverFreightDivergent || item.isDriverRateDivergent) ? (
-                            <p className="text-[9px] font-bold text-rose-600">
-                              {item.isDriverFreightDivergent && `Δ Tot: R$ ${item.delta.driverFreight.toFixed(2)} `}
-                              {item.isDriverRateDivergent && `| Δ Tar: R$ ${item.delta.driverRatePerTon.toFixed(2)}/t`}
+                            <div className="space-y-1 mt-0.5">
+                              <p className="text-[9px] font-bold text-rose-600">
+                                {item.isDriverFreightDivergent && `Δ Tot: R$ ${item.delta.driverFreight.toFixed(2)} `}
+                                {item.isDriverRateDivergent && `| Δ Tar: R$ ${item.delta.driverRatePerTon.toFixed(2)}/t`}
+                              </p>
+                              {item.transcunha && item.atua && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleReplicateField(item, 'driverFreight', 'atua');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[8.5px] font-bold transition-colors cursor-pointer"
+                                  title="Copiar valor pago no Transcunha para o Atua TMS e conciliar"
+                                >
+                                  <Copy className="w-2.5 h-2.5" />
+                                  Replicar TR → AT
+                                </button>
+                              )}
+                            </div>
+                          ) : item.manualOverride?.fields?.driverFreight ? (
+                            <p className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">
+                              ✓ Replicado Manualmente
                             </p>
                           ) : item.isDriverFreightReconciledByToll ? (
                             <p className="text-[9px] font-medium text-emerald-600 dark:text-emerald-400">
@@ -3436,12 +3927,44 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                   <p className={`text-[10px] font-bold mt-1.5 ${(item.isCompanyFreightDivergent || item.isCompanyRateDivergent) ? 'text-rose-600' : 'text-emerald-600'}`}>
                                     {(item.isCompanyFreightDivergent || item.isCompanyRateDivergent) 
                                       ? `Δ R$ ${item.delta.companyFreight.toFixed(2)}` 
-                                      : item.isCompanyFreightReconciledByToll 
-                                        ? '✓ Conciliado c/ Pedágio' 
-                                        : item.isComplementary
-                                          ? '✓ Frete Total Conciliado'
-                                          : '✓ Confere'}
+                                      : item.manualOverride?.fields?.companyFreight
+                                        ? '✓ Replicado Manualmente'
+                                        : item.isCompanyFreightReconciledByToll 
+                                          ? '✓ Conciliado c/ Pedágio' 
+                                          : item.isComplementary
+                                            ? '✓ Frete Total Conciliado'
+                                            : '✓ Confere'}
                                   </p>
+                                  {item.transcunha && item.atua && (item.isCompanyFreightDivergent || item.manualOverride?.fields?.companyFreight) && (
+                                    <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleReplicateField(item, 'companyFreight', 'atua')}
+                                        className="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold cursor-pointer"
+                                        title="Replicar valor do Transcunha para o Atua"
+                                      >
+                                        TR → AT
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleReplicateField(item, 'companyFreight', 'transcunha')}
+                                        className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[9px] font-bold cursor-pointer"
+                                        title="Replicar valor do Atua para o Transcunha"
+                                      >
+                                        AT → TR
+                                      </button>
+                                      {item.manualOverride?.fields?.companyFreight && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleResetOverrideField(item.id, 'companyFreight')}
+                                          className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-[9px] font-bold cursor-pointer inline-flex items-center gap-0.5"
+                                          title="Desfazer ajuste manual"
+                                        >
+                                          <RotateCcw className="w-2.5 h-2.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
 
                                 {/* 3. Frete Motorista */}
@@ -3464,32 +3987,103 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                   <p className={`text-[10px] font-bold mt-1.5 ${(item.isDriverFreightDivergent || item.isDriverRateDivergent) ? 'text-rose-600' : 'text-emerald-600'}`}>
                                     {(item.isDriverFreightDivergent || item.isDriverRateDivergent) 
                                       ? `Δ R$ ${item.delta.driverFreight.toFixed(2)}` 
-                                      : item.isDriverFreightReconciledByToll 
-                                        ? '✓ Conciliado c/ Pedágio' 
-                                        : item.isComplementary
-                                          ? '✓ Frete Total Conciliado'
-                                          : '✓ Confere'}
+                                      : item.manualOverride?.fields?.driverFreight
+                                        ? '✓ Replicado Manualmente'
+                                        : item.isDriverFreightReconciledByToll 
+                                          ? '✓ Conciliado c/ Pedágio' 
+                                          : item.isComplementary
+                                            ? '✓ Frete Total Conciliado'
+                                            : '✓ Confere'}
                                   </p>
+                                  {item.transcunha && item.atua && (item.isDriverFreightDivergent || item.manualOverride?.fields?.driverFreight) && (
+                                    <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleReplicateField(item, 'driverFreight', 'atua')}
+                                        className="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold cursor-pointer"
+                                        title="Replicar valor pago no Transcunha para o Atua"
+                                      >
+                                        TR → AT
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleReplicateField(item, 'driverFreight', 'transcunha')}
+                                        className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[9px] font-bold cursor-pointer"
+                                        title="Replicar valor do Atua para o Transcunha"
+                                      >
+                                        AT → TR
+                                      </button>
+                                      {item.manualOverride?.fields?.driverFreight && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleResetOverrideField(item.id, 'driverFreight')}
+                                          className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-[9px] font-bold cursor-pointer inline-flex items-center gap-0.5"
+                                          title="Desfazer ajuste manual"
+                                        >
+                                          <RotateCcw className="w-2.5 h-2.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
 
                                 {/* 4. Peso Toneladas */}
                                 <div className={`p-2.5 rounded-xl border ${item.isWeightDivergent ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
                                   <p className="text-[9px] uppercase font-bold text-slate-400 mb-1">4. Peso (t)</p>
-                                  <div className="px-1.5 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/50 text-[10px] font-mono">
-                                    <span className="font-sans font-black text-[9px] text-blue-700 dark:text-blue-300 uppercase block">Transcunha</span>
-                                    <span className="font-bold text-blue-900 dark:text-blue-100">{item.transcunha?.weight.toFixed(2) || '0.00'} t</span>
-                                  </div>
-                                  <div className="px-1.5 py-1 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-[10px] font-mono mt-1">
-                                    <span className="font-sans font-black text-[9px] text-amber-700 dark:text-amber-300 uppercase block">Atua TMS</span>
-                                    <span className="font-bold text-amber-900 dark:text-amber-100">{item.atua?.weight.toFixed(2) || '0.00'} t</span>
-                                  </div>
-                                  <p className={`text-[10px] font-bold mt-1.5 ${item.isWeightDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
-                                    {item.isWeightDivergent 
-                                      ? `Δ ${item.delta.weight.toFixed(2)} t` 
-                                      : item.isComplementary
-                                        ? '✓ Complementar'
-                                        : '✓ Confere'}
-                                  </p>
+                                  {item.isComplementary ? (
+                                    <div className="px-2 py-2.5 rounded-lg bg-purple-50/80 dark:bg-purple-950/30 border border-purple-200/70 dark:border-purple-800/60 text-center">
+                                      <p className="text-[10px] font-bold text-purple-700 dark:text-purple-300">Não aplicável</p>
+                                      <p className="text-[9px] text-purple-600 dark:text-purple-400 mt-0.5">CT-e Complementar (sem comparação de tonelagem)</p>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <div className="px-1.5 py-1 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/50 text-[10px] font-mono">
+                                        <span className="font-sans font-black text-[9px] text-blue-700 dark:text-blue-300 uppercase block">Transcunha</span>
+                                        <span className="font-bold text-blue-900 dark:text-blue-100">{item.transcunha?.weight.toFixed(2) || '0.00'} t</span>
+                                      </div>
+                                      <div className="px-1.5 py-1 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 text-[10px] font-mono mt-1">
+                                        <span className="font-sans font-black text-[9px] text-amber-700 dark:text-amber-300 uppercase block">Atua TMS</span>
+                                        <span className="font-bold text-amber-900 dark:text-amber-100">{item.atua?.weight.toFixed(2) || '0.00'} t</span>
+                                      </div>
+                                      <p className={`text-[10px] font-bold mt-1.5 ${item.isWeightDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                        {item.isWeightDivergent 
+                                          ? `Δ ${item.delta.weight.toFixed(2)} t` 
+                                          : item.manualOverride?.fields?.weight
+                                            ? '✓ Replicado Manualmente'
+                                            : '✓ Confere'}
+                                      </p>
+                                      {item.transcunha && item.atua && (item.isWeightDivergent || item.manualOverride?.fields?.weight) && (
+                                        <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleReplicateField(item, 'weight', 'atua')}
+                                            className="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold cursor-pointer"
+                                            title="Replicar peso do Transcunha para o Atua"
+                                          >
+                                            TR → AT
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleReplicateField(item, 'weight', 'transcunha')}
+                                            className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[9px] font-bold cursor-pointer"
+                                            title="Replicar peso do Atua para o Transcunha"
+                                          >
+                                            AT → TR
+                                          </button>
+                                          {item.manualOverride?.fields?.weight && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleResetOverrideField(item.id, 'weight')}
+                                              className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-[9px] font-bold cursor-pointer inline-flex items-center gap-0.5"
+                                              title="Desfazer ajuste manual"
+                                            >
+                                              <RotateCcw className="w-2.5 h-2.5" />
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
                                 </div>
 
                                 {/* 5. ICMS */}
@@ -3504,8 +4098,42 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                     <span className="font-bold text-amber-900 dark:text-amber-100">R$ {item.atua?.icms.toFixed(2) || '0.00'}</span>
                                   </div>
                                   <p className={`text-[10px] font-bold mt-1.5 ${item.isIcmsDivergent ? 'text-rose-600' : 'text-emerald-600'}`}>
-                                    {item.isIcmsDivergent ? `Δ R$ ${item.delta.icms.toFixed(2)}` : '✓ Confere'}
+                                    {item.isIcmsDivergent 
+                                      ? `Δ R$ ${item.delta.icms.toFixed(2)}` 
+                                      : item.manualOverride?.fields?.icms 
+                                        ? '✓ Replicado Manualmente' 
+                                        : '✓ Confere'}
                                   </p>
+                                  {item.transcunha && item.atua && (item.isIcmsDivergent || item.manualOverride?.fields?.icms) && (
+                                    <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleReplicateField(item, 'icms', 'atua')}
+                                        className="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold cursor-pointer"
+                                        title="Replicar ICMS do Transcunha para o Atua"
+                                      >
+                                        TR → AT
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleReplicateField(item, 'icms', 'transcunha')}
+                                        className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[9px] font-bold cursor-pointer"
+                                        title="Replicar ICMS do Atua para o Transcunha"
+                                      >
+                                        AT → TR
+                                      </button>
+                                      {item.manualOverride?.fields?.icms && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleResetOverrideField(item.id, 'icms')}
+                                          className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-[9px] font-bold cursor-pointer inline-flex items-center gap-0.5"
+                                          title="Desfazer ajuste manual"
+                                        >
+                                          <RotateCcw className="w-2.5 h-2.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
 
@@ -3595,6 +4223,289 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md disabled:opacity-50 cursor-pointer"
               >
                 Processar Texto
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE FECHAMENTO DE CONCILIAÇÃO */}
+      {isClosureModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b dark:border-slate-700 pb-3">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Lock className="w-5 h-5 text-emerald-600" />
+                Fechar e Registrar Conciliação Atua TMS
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsClosureModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                <p className="text-[10px] font-bold uppercase text-slate-400">Total Auditado</p>
+                <p className="text-lg font-black text-slate-900 dark:text-white">{kpis.total}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+                <p className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Conciliados</p>
+                <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">{kpis.conciliated}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
+                <p className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">Replicados Man.</p>
+                <p className="text-lg font-black text-indigo-700 dark:text-indigo-300">
+                  {reconciliationItems.filter(i => i.hasManualAdjustment).length}
+                </p>
+              </div>
+              <div className={`p-2.5 rounded-xl border ${kpis.divergent > 0 ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800' : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'}`}>
+                <p className={`text-[10px] font-bold uppercase ${kpis.divergent > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`}>Divergentes</p>
+                <p className={`text-lg font-black ${kpis.divergent > 0 ? 'text-rose-700 dark:text-rose-300' : 'text-slate-700 dark:text-slate-300'}`}>{kpis.divergent}</p>
+              </div>
+            </div>
+
+            {kpis.divergent > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Ainda existem {kpis.divergent} registro(s) com divergência aberta.</p>
+                  <p className="text-[11px] opacity-90 mt-0.5">
+                    Você pode replicar os valores manualmente antes de fechar ou registrar o fechamento mesmo assim informando uma observação abaixo.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Responsável pelo Fechamento:</span>
+                <span className="font-bold text-slate-900 dark:text-white">{currentUser?.name || 'Operador'} ({String(currentUser?.profile || 'Operador')})</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Período Auditado:</span>
+                <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                  {activeStartDate || 'Início'} até {activeEndDate || 'Fim'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Frete Empresa (TR vs AT):</span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                  R$ {kpis.totalCompanyFreightTrans.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} vs R$ {kpis.totalCompanyFreightAtua.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Frete Motorista (TR vs AT):</span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                  R$ {kpis.totalDriverFreightTrans.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} vs R$ {kpis.totalDriverFreightAtua.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+
+            {reconciliationItems.some(i => i.hasManualAdjustment) && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Replicações Manuais Aplicadas ({reconciliationItems.filter(i => i.hasManualAdjustment).length} CT-es):
+                </p>
+                <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 divide-y dark:divide-slate-700 text-[11px]">
+                  {reconciliationItems.filter(i => i.hasManualAdjustment).map(item => (
+                    <div key={item.id} className="p-2 flex items-center justify-between bg-white dark:bg-slate-900/50">
+                      <div>
+                        <span className="font-bold text-slate-900 dark:text-white">CT-e {item.cteNumber}</span>
+                        <span className="text-slate-400 ml-2">({item.plate})</span>
+                      </div>
+                      <div className="text-right text-indigo-600 dark:text-indigo-400 font-semibold">
+                        {Object.entries(item.manualOverride?.fields || {}).map(([fKey, fVal]) => (
+                          <span key={fKey} className="ml-2">
+                            {fVal?.sourceLabel}: {fKey === 'weight' ? `${fVal?.value.toFixed(2)} t` : `R$ ${fVal?.value.toFixed(2)}`}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Observações / Justificativa do Fechamento (opcional)
+              </label>
+              <textarea
+                rows={3}
+                value={closureNotes}
+                onChange={(e) => setClosureNotes(e.target.value)}
+                placeholder="Ex: Pagamento avulso do CT-e complementar replicado manualmente; conciliação validada."
+                className="w-full p-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setIsClosureModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmClosure}
+                disabled={isSavingClosure}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {isSavingClosure ? 'Salvando...' : 'Confirmar Fechamento'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE HISTÓRICO DE FECHAMENTOS DE CONCILIAÇÃO */}
+      {isHistoryModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 max-w-4xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between border-b dark:border-slate-700 pb-3 shrink-0">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <History className="w-5 h-5 text-indigo-600" />
+                Histórico de Fechamentos de Conciliação ({closureHistory.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsHistoryModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto space-y-3 pr-1 flex-1">
+              {closureHistory.length === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-sm">
+                  <History className="w-10 h-10 mx-auto mb-2 opacity-30" />
+                  Nenhum fechamento de conciliação registrado até o momento.
+                </div>
+              ) : (
+                closureHistory.map(rec => {
+                  const isExp = expandedClosureId === rec.id;
+                  return (
+                    <div key={rec.id} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/50 overflow-hidden">
+                      <div
+                        onClick={() => setExpandedClosureId(isExp ? null : rec.id)}
+                        className="p-3.5 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              <Lock className="w-3 h-3" />
+                              Fechamento Validado
+                            </span>
+                            <span className="text-xs font-bold text-slate-900 dark:text-white">
+                              {new Date(rec.closedAt).toLocaleString('pt-BR')}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              por <strong className="text-slate-800 dark:text-slate-200">{rec.closedByUserName}</strong> ({rec.closedByProfile})
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Arquivo: <strong className="text-slate-700 dark:text-slate-300">{rec.atuaFileName}</strong>
+                            {(rec.periodStart || rec.periodEnd) && ` • Período: ${rec.periodStart || '---'} a ${rec.periodEnd || '---'}`}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                            {rec.conciliatedCount}/{rec.totalItems} Conciliados
+                          </span>
+                          {rec.manualAdjustmentsCount > 0 && (
+                            <span className="px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">
+                              {rec.manualAdjustmentsCount} Replicação(ões)
+                            </span>
+                          )}
+                          {isExp ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+                        </div>
+                      </div>
+
+                      {isExp && (
+                        <div className="p-3.5 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 space-y-3 text-xs">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                            <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
+                              <span className="text-slate-400 block">Divergentes restantes</span>
+                              <strong className="text-slate-800 dark:text-slate-200">{rec.divergentCount}</strong>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
+                              <span className="text-slate-400 block">Desacordos</span>
+                              <strong className="text-slate-800 dark:text-slate-200">{rec.disagreementCount}</strong>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
+                              <span className="text-slate-400 block">Frete Empresa (TR / AT)</span>
+                              <strong className="text-slate-800 dark:text-slate-200">
+                                R$ {rec.totalCompanyFreightTrans.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / R$ {rec.totalCompanyFreightAtua.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </strong>
+                            </div>
+                            <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900">
+                              <span className="text-slate-400 block">Frete Motorista (TR / AT)</span>
+                              <strong className="text-slate-800 dark:text-slate-200">
+                                R$ {rec.totalDriverFreightTrans.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / R$ {rec.totalDriverFreightAtua.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </strong>
+                            </div>
+                          </div>
+
+                          {rec.notes && (
+                            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                              <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">Observações</span>
+                              <p className="text-slate-700 dark:text-slate-300">{rec.notes}</p>
+                            </div>
+                          )}
+
+                          {rec.manualAdjustments.length > 0 && (
+                            <div>
+                              <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                                Detalhamento das Replicações Manuais:
+                              </p>
+                              <div className="rounded-lg border border-slate-200 dark:border-slate-700 divide-y dark:divide-slate-700 text-[11px]">
+                                {rec.manualAdjustments.map((adj, idx) => (
+                                  <div key={idx} className="p-2 flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                      <strong className="text-slate-900 dark:text-white">CT-e {adj.cteNumber}</strong>
+                                      <span className="text-slate-400 ml-1.5">({adj.plate})</span>
+                                      <span className="ml-2 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold">
+                                        {adj.fieldLabel}
+                                      </span>
+                                    </div>
+                                    <div className="text-right font-mono">
+                                      <span className="text-slate-400 mr-2">{adj.sourceLabel}:</span>
+                                      <span className="line-through text-rose-500 mr-1.5">
+                                        {adj.field === 'weight' ? `${adj.originalValue.toFixed(2)} t` : `R$ ${adj.originalValue.toFixed(2)}`}
+                                      </span>
+                                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                        {adj.field === 'weight' ? `${adj.appliedValue.toFixed(2)} t` : `R$ ${adj.appliedValue.toFixed(2)}`}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t dark:border-slate-700 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsHistoryModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-700 text-white cursor-pointer"
+              >
+                Fechar
               </button>
             </div>
           </div>

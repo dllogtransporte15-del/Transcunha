@@ -27,6 +27,58 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_02_v2_118_43',
+    version: 'v2.118.43',
+    date: '02/12/2026',
+    title: 'Auditoria Atua TMS: Peso de CT-e Complementar Desconsiderado na Soma',
+    summary: 'Ajustada a totalização do card Peso Carregado (Atua x Trans) para desconsiderar o peso de CT-es complementares.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Totalização de Peso sem CT-e Complementar',
+        description: 'Os totais de peso carregado (Atua e Transcunha) no card comparativo agora ignoram registros de CT-e complementar, evitando diferenças artificiais na soma.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_01_v2_118_42',
+    version: 'v2.118.42',
+    date: '01/12/2026',
+    title: 'Auditoria Atua TMS: Replicação Manual, CT-e Complementar e Fechamento',
+    summary: 'Adicionada replicação manual de valores entre Transcunha e Atua TMS, ocultação da comparação de peso em CT-e complementar e mecanismo de fechamento de conciliação com histórico por usuário.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Replicação Manual de Valores (TR ↔ AT)',
+        description: 'Agora é possível copiar valores divergentes (como pagamentos avulsos feitos fora do Atua) do Transcunha para o Atua ou vice-versa diretamente na tabela ou nos detalhes do item, validando a conciliação.'
+      },
+      {
+        category: 'feature',
+        title: 'Fechamento de Conciliação e Histórico Persistente',
+        description: 'Novo fluxo para validar e fechar a conciliação, registrando data, usuário responsável, totais auditados e todas as replicações manuais aplicadas no histórico.'
+      },
+      {
+        category: 'improvement',
+        title: 'CT-e Complementar sem Comparação de Peso',
+        description: 'Embarques e CT-es complementares passam a exibir "Não aplicável" na coluna e no card de Peso (t), sem comparar tonelagem.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_01_v2_118_41',
+    version: 'v2.118.41',
+    date: '01/12/2026',
+    title: 'Auditoria Atua TMS: Frete Motorista Transcunha sem Pedágio na Soma',
+    summary: 'Corrigida a soma total do card Frete Motorista (Transcunha) na Auditoria Atua TMS para desconsiderar valores de pedágio embutidos no frete do motorista.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Desconsideração de Pedágio no Total de Frete Motorista',
+        description: 'A totalização do Frete Motorista Transcunha no comparativo Atua x Trans agora desconta automaticamente o pedágio quando este estiver somado ao valor do frete.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_01_v2_118_40',
     version: 'v2.118.40',
     date: '01/12/2026',
