@@ -4,7 +4,7 @@ import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-
 import { supabase } from './supabase';
 import { useDatabase } from './hooks/useDatabase';
 import type { Client, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Page, ProfilePermissions, HistoryLog, Ticket, TicketHistory, ShipmentLock, Branch, FreightOffer, RiskQueryOption, RealProfitData, ExpedidorRecebedor, SubCteRecord } from './types';
-import { CargoStatus, ShipmentStatus, UserProfile, TicketStatus, TicketPriority, DriverClassification, VehicleSetType, VehicleBodyType, REQUIRED_DOCUMENT_MAP, OwnerType, FreightOfferStatus, DEFAULT_RISK_QUERY_OPTIONS, AnttModality, DriverPaymentMethod } from './types';
+import { CargoStatus, ShipmentStatus, UserProfile, TicketStatus, TicketPriority, DriverClassification, VehicleSetType, VehicleBodyType, REQUIRED_DOCUMENT_MAP, OwnerType, FreightOfferStatus, DEFAULT_RISK_QUERY_OPTIONS, AnttModality, DriverPaymentMethod, FreightCalculationType } from './types';
 import { formatId, isCteApplicableForStatus, getShipmentCte, getShipmentCteEmissionDate, findCargoById, findProductForCargo, checkRequiresRiskManagement } from './utils';
 import { extractFiscalDocNumbers, isCteDocType } from './utils/fiscalDocParser';
 import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isShipment100PercentAdvance, isShipment0PercentAdvance } from './utils/freightCalculation';
@@ -3644,7 +3644,16 @@ const App: React.FC = () => {
     }
   };
 
-  const handleUpdateShipmentPrice = async (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number }) => {
+  const handleUpdateShipmentPrice = async (
+    shipmentId: string,
+    data: {
+      newTotal: number;
+      newRate?: number;
+      newCompanyRate?: number;
+      newCompanyTotal?: number;
+      freightCalculationType?: FreightCalculationType;
+    }
+  ) => {
     if (!currentUser) return;
     if (isDemoUser(currentUser)) {
       showToast('Usuário em modo demonstração possui acesso apenas de visualização.', 'warning');
@@ -3673,7 +3682,8 @@ const App: React.FC = () => {
     if (!shipmentToUpdate) return;
 
     const ton = shipmentToUpdate.shipmentTonnage || 0;
-    const resolvedRate = data.newRate !== undefined ? data.newRate : shipmentToUpdate.driverFreightRateSnapshot;
+    const isFixedMode = data.freightCalculationType === FreightCalculationType.Fixed;
+    const resolvedRate = isFixedMode ? 0 : (data.newRate !== undefined ? data.newRate : shipmentToUpdate.driverFreightRateSnapshot);
 
     // Validação de teto para perfis operacionais: no máximo até R$ 5,00 a mais do valor colocado na carga
     if (!isAdmin && isOperationalEditor) {
@@ -3683,7 +3693,7 @@ const App: React.FC = () => {
         : (shipmentToUpdate.driverFreightRateSnapshot || (ton > 0 ? shipmentToUpdate.driverFreightValue / ton : 0));
       const maxAllowedRate = Number((cargoBaseRate + 5.00).toFixed(2));
 
-      if (resolvedRate !== undefined && resolvedRate > maxAllowedRate + 0.001) {
+      if (!isFixedMode && resolvedRate !== undefined && resolvedRate > maxAllowedRate + 0.001) {
         showToast(`Permissão operacional excedida: ${currentUser.profile} pode aumentar no máximo até R$ 5,00 a mais do valor da carga (Teto permitido: R$ ${maxAllowedRate.toFixed(2)}/ton).`, 'error');
         return;
       }
@@ -3694,28 +3704,57 @@ const App: React.FC = () => {
       }
     }
 
-    const finalTotal = (resolvedRate !== undefined && resolvedRate > 0 && ton > 0)
-      ? Number((resolvedRate * ton).toFixed(2))
-      : data.newTotal;
+    const finalTotal = isFixedMode
+      ? Number((data.newTotal || 0).toFixed(2))
+      : ((resolvedRate !== undefined && resolvedRate > 0 && ton > 0)
+          ? Number((resolvedRate * ton).toFixed(2))
+          : data.newTotal);
 
     const oldPriceFormatted = shipmentToUpdate.driverFreightValue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     const newPriceFormatted = finalTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     const historyMsgParts = [`${FIELD_TRANSLATIONS['driverFreightValue']} alterado de "${oldPriceFormatted}" para "${newPriceFormatted}".`];
 
-    const updateObj: Partial<Shipment> = { driverFreightValue: finalTotal };
-    
-    if (data.newRate !== undefined) {
-      const oldRateFormatted = (shipmentToUpdate.driverFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      const newRateFormatted = data.newRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      updateObj.driverFreightRateSnapshot = data.newRate;
-      historyMsgParts.push(`Taxa do motorista alterada de "${oldRateFormatted}" para "${newRateFormatted}".`);
-    }
+    const updateObj: Partial<Shipment> = {
+      driverFreightValue: finalTotal,
+      ...(data.freightCalculationType ? { freightCalculationType: data.freightCalculationType } : {}),
+    };
 
-    if (isAdmin && data.newCompanyRate !== undefined) {
-      const oldCompanyRateFormatted = (shipmentToUpdate.companyFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      const newCompanyRateFormatted = data.newCompanyRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-      updateObj.companyFreightRateSnapshot = data.newCompanyRate;
-      historyMsgParts.push(`Frete Empresa alterado de "${oldCompanyRateFormatted}" para "${newCompanyRateFormatted}".`);
+    if (isFixedMode) {
+      updateObj.driverFreightRateSnapshot = 0;
+      const nextRealProfit: Record<string, any> = {
+        ...(shipmentToUpdate.realProfitData || {}),
+        driverFreight: finalTotal,
+      };
+      if (isAdmin && data.newCompanyTotal !== undefined) {
+        const companyTotal = Number((data.newCompanyTotal || 0).toFixed(2));
+        updateObj.companyFreightRateSnapshot = 0;
+        nextRealProfit.companyFreight = companyTotal;
+        historyMsgParts.push(`Tipo alterado para Frete Fechado — Frete Empresa: ${companyTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}.`);
+      } else {
+        historyMsgParts.push('Tipo alterado para Frete Fechado (valor completo).');
+      }
+      updateObj.realProfitData = nextRealProfit as any;
+    } else {
+      if (data.newRate !== undefined) {
+        const oldRateFormatted = (shipmentToUpdate.driverFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        const newRateFormatted = data.newRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        updateObj.driverFreightRateSnapshot = data.newRate;
+        historyMsgParts.push(`Taxa do motorista alterada de "${oldRateFormatted}" para "${newRateFormatted}".`);
+      }
+
+      if (isAdmin && data.newCompanyRate !== undefined) {
+        const oldCompanyRateFormatted = (shipmentToUpdate.companyFreightRateSnapshot || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        const newCompanyRateFormatted = data.newCompanyRate.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        updateObj.companyFreightRateSnapshot = data.newCompanyRate;
+        if (ton > 0 && data.newCompanyRate > 0) {
+          updateObj.realProfitData = {
+            ...(shipmentToUpdate.realProfitData || {}),
+            companyFreight: Number((data.newCompanyRate * ton).toFixed(2)),
+            driverFreight: finalTotal,
+          } as any;
+        }
+        historyMsgParts.push(`Frete Empresa alterado de "${oldCompanyRateFormatted}" para "${newCompanyRateFormatted}".`);
+      }
     }
 
     if (ADVANCE_ELIGIBLE_STATUSES.includes(shipmentToUpdate.status)) {

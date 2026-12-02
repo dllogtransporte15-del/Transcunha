@@ -1,4 +1,4 @@
-import { Shipment, Cargo, OperationalExpenseItem, RealProfitData, RISK_QUERY_COST_MAP, ShipmentStatus } from '../types';
+import { Shipment, Cargo, OperationalExpenseItem, RealProfitData, RISK_QUERY_COST_MAP, ShipmentStatus, FreightCalculationType } from '../types';
 import { calculateTacTaxDeductions } from './freightCalculation';
 import { StayRecord, extractCteNumberFromStay } from './toolStorage';
 import { isStayForShipment } from '../utils';
@@ -91,21 +91,34 @@ export function calculateShipmentExpenses(
 ): CalculatedOperationalExpenses {
   const companyFreightRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
   const tonnage = shipment.shipmentTonnage || cargo?.totalVolume || 0;
+  const isFixedFreight = shipment.freightCalculationType === FreightCalculationType.Fixed;
 
-  // 1. Frete Empresa Bruto (prioriza o valor real extraído/salvo do CT-e, igual à Auditoria Atua TMS)
-  const calculatedCompanyFreight = (companyFreightRate > 0 && tonnage > 0) ? Number((companyFreightRate * tonnage).toFixed(2)) : 0;
-  const companyFreight = (shipment.realProfitData?.companyFreight !== undefined && Number(shipment.realProfitData.companyFreight) > 0)
-    ? Number(shipment.realProfitData.companyFreight)
-    : (calculatedCompanyFreight > 0 ? calculatedCompanyFreight : (shipment.driverFreightValue || 0));
+  // 1. Frete Empresa Bruto (Frete Fechado ignora cálculo por tonelada; Por Tonelada prioriza realProfitData.companyFreight)
+  const calculatedCompanyFreight = (!isFixedFreight && companyFreightRate > 0 && tonnage > 0)
+    ? Number((companyFreightRate * tonnage).toFixed(2))
+    : 0;
+  const companyFreight = isFixedFreight
+    ? (shipment.realProfitData?.companyFreight !== undefined && Number(shipment.realProfitData.companyFreight) > 0
+        ? Number(shipment.realProfitData.companyFreight)
+        : (Number(shipment.driverFreightValue) || 0))
+    : ((shipment.realProfitData?.companyFreight !== undefined && Number(shipment.realProfitData.companyFreight) > 0)
+        ? Number(shipment.realProfitData.companyFreight)
+        : (calculatedCompanyFreight > 0 ? calculatedCompanyFreight : (shipment.driverFreightValue || 0)));
 
-  // 2. Frete Motorista
+  // 2. Frete Motorista (Frete Fechado usa o valor total direto, ignorando R$/ton)
   const driverRate = shipment.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || 0;
-  const calculatedDriverFreight = (driverRate > 0 && tonnage > 0) ? Number((driverRate * tonnage).toFixed(2)) : 0;
-  const driverFreight = shipment.realProfitData?.driverFreight !== undefined && shipment.realProfitData.driverFreight > 0
-    ? shipment.realProfitData.driverFreight 
-    : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
-        ? calculatedDriverFreight
-        : (Number(shipment.driverFreightValue) || calculatedDriverFreight));
+  const calculatedDriverFreight = (!isFixedFreight && driverRate > 0 && tonnage > 0)
+    ? Number((driverRate * tonnage).toFixed(2))
+    : 0;
+  const driverFreight = isFixedFreight
+    ? (shipment.realProfitData?.driverFreight !== undefined && Number(shipment.realProfitData.driverFreight) > 0
+        ? Number(shipment.realProfitData.driverFreight)
+        : (Number(shipment.driverFreightValue) || 0))
+    : (shipment.realProfitData?.driverFreight !== undefined && shipment.realProfitData.driverFreight > 0
+        ? shipment.realProfitData.driverFreight
+        : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
+            ? calculatedDriverFreight
+            : (Number(shipment.driverFreightValue) || calculatedDriverFreight)));
 
   // Perfil PF vs PJ (PJ / ETC é 100% isento de INSS Patronal / CPRB)
   const isExplicitPj = shipment.driverFreightType === 'PJ' || 

@@ -27,6 +27,34 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_02_v2_118_54',
+    version: 'v2.118.54',
+    date: '02/12/2026',
+    title: 'Cadastro de Usuário Interno: Senha Padrão "transcunha26"',
+    summary: 'Definida a senha padrão "transcunha26" ao abrir ou salvar o cadastro de um novo Usuário Interno.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Senha Padrão para Novos Usuários Internos',
+        description: 'O campo de senha no cadastro de novos usuários internos agora já vem preenchido com "transcunha26" (podendo ser editada antes de salvar, se desejado).'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_02_v2_118_53',
+    version: 'v2.118.53',
+    date: '02/12/2026',
+    title: 'Alterar Preço do Frete: Opção de Frete Fechado (Empresa e Motorista)',
+    summary: 'Adicionada a seleção de tipo de cálculo (Por Tonelada ou Frete Fechado) no modal Alterar Preço do Frete do embarque, contabilizando no front-end e nos cálculos financeiros pelo valor total fechado.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Alternância entre Por Tonelada e Frete Fechado no Embarque',
+        description: 'No modal Alterar Preço do Frete, agora é possível mudar para Frete Fechado (Valor Completo) tanto o Frete Motorista quanto o Frete Empresa, ignorando o cálculo por tonelada ao salvar e exibir.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_02_v2_118_52',
     version: 'v2.118.52',
     date: '02/12/2026',

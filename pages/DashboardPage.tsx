@@ -108,7 +108,7 @@ interface DashboardPageProps {
   onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => Promise<void>;
   onAddAttachments?: (shipmentId: string, files: File[]) => Promise<void>;
   onUpdateAnttAndBankDetails?: (shipmentId: string, data: { anttOwnerIdentifier: string; bankDetails?: string }) => Promise<void>;
-  onUpdatePrice?: (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number }) => void;
+  onUpdatePrice?: (shipmentId: string, data: { newTotal: number; newRate?: number; newCompanyRate?: number; newCompanyTotal?: number; freightCalculationType?: any }) => void;
   freightOffers?: FreightOffer[];
   onSaveFreightOffer?: (offer: FreightOffer | Omit<FreightOffer, 'id' | 'createdAt'>) => Promise<void>;
   onAcceptFreightOffer?: (offer: FreightOffer) => void;

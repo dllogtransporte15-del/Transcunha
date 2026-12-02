@@ -41,7 +41,7 @@ const UserFormModal: React.FC<UserFormModalProps> = ({
     phone: '',
     profile: defaultProfile || UserProfile.Comercial,
     active: true,
-    password: '',
+    password: (defaultProfile !== UserProfile.Cliente && defaultProfile !== UserProfile.Motorista) ? 'transcunha26' : '',
     clientId: undefined,
     branchId: undefined,
     hasCommercialCommission: defaultProfile === UserProfile.GerenteComercial || defaultProfile === UserProfile.Comercial,
@@ -69,7 +69,7 @@ const UserFormModal: React.FC<UserFormModalProps> = ({
   const handleCopyAccessInModal = async () => {
     if (!userToEdit) return;
     const loginUser = user.email || userToEdit.email || userToEdit.username || userToEdit.id;
-    const loginPassword = user.password || userToEdit.password || 'transcunha2026';
+    const loginPassword = user.password || userToEdit.password || 'transcunha26';
     const name = (user.name || userToEdit.name || 'Colaborador').trim();
 
     const message = `Olá, *${name}*! 👋
@@ -229,10 +229,14 @@ Qualquer dúvida, estamos à disposição! 🚛💨`;
         delete userToSave.password;
       }
     } else {
-      // Password is required for new users
+      const isInternalNewUser = user.profile !== UserProfile.Cliente && user.profile !== UserProfile.Motorista;
       if (!user.password) {
-        showToast('O campo de senha é obrigatório para novos usuários.', 'warning');
-        return;
+        if (isInternalNewUser) {
+          userToSave.password = 'transcunha26';
+        } else {
+          showToast('O campo de senha é obrigatório para novos usuários.', 'warning');
+          return;
+        }
       }
     }
 

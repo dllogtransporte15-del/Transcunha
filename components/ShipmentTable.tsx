@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import type { Shipment, Cargo, User, Vehicle, Client, Product } from '../types';
-import { ShipmentStatus, UserProfile } from '../types';
+import { ShipmentStatus, UserProfile, FreightCalculationType } from '../types';
 import { PaperclipIcon } from './icons/PaperclipIcon';
 import { DollarSignIcon } from './icons/DollarSignIcon';
 import { XIcon } from './icons/XIcon';
@@ -55,7 +55,7 @@ interface ShipmentTableProps {
   onDelete?: (shipmentId: string) => void;
   onRevertStatus?: (shipmentId: string) => void;
   canUserAdvanceStatus?: (shipment: Shipment) => { allowed: boolean; reason: string };
-  onUpdatePrice?: (shipmentId: string, data: { newTotal: number, newRate?: number, newCompanyRate?: number }) => void;
+  onUpdatePrice?: (shipmentId: string, data: { newTotal: number; newRate?: number; newCompanyRate?: number; newCompanyTotal?: number; freightCalculationType?: FreightCalculationType }) => void;
   onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => void;
   onAddAttachments?: (shipmentId: string, files: File[]) => Promise<void>;
   onOpenEditScheduledDateTime?: (shipment: Shipment) => void;
@@ -1136,25 +1136,37 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
                           <div className="flex items-center gap-1.5">
                             <span className="text-[9px] text-gray-500 font-bold">MTR:</span>
                             <span className="text-xs font-bold dark:text-white">
-                              {formatCurrency(shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0))}
+                              {shipment.freightCalculationType === FreightCalculationType.Fixed
+                                ? `${formatCurrency(shipment.driverFreightValue || 0)} (Fechado)`
+                                : formatCurrency(shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0))}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="text-[9px] text-gray-500 font-bold">EMP:</span>
                             <span className="text-xs font-bold text-primary dark:text-blue-400">
-                              {formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)}
+                              {shipment.freightCalculationType === FreightCalculationType.Fixed
+                                ? `${formatCurrency(Number(shipment.realProfitData?.companyFreight || 0))} (Fechado)`
+                                : formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="text-[9px] text-gray-500 font-bold">MARGEM:</span>
                             {(() => {
-                               const companyRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
-                               const driverRate = shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0);
-                               const commissionRate = cargo?.salespersonCommissionPerTon || 0;
+                               const isFixed = shipment.freightCalculationType === FreightCalculationType.Fixed;
                                const demurrageProfit = stays.filter(s => s.shipmentId === shipment.id).reduce((sum, s) => sum + ((s.approvedValue || 0) - (s.driverPaidValue || 0)), 0);
-                               const perTonProfit = companyRate - driverRate - commissionRate + (demurrageProfit / (shipment.shipmentTonnage || 1));
-                               
-                               const marginPercent = companyRate > 0 ? (perTonProfit / companyRate) * 100 : 0;
+                               let marginPercent = 0;
+                               if (isFixed) {
+                                 const compTotal = Number(shipment.realProfitData?.companyFreight || 0);
+                                 const drivTotal = Number(shipment.driverFreightValue || 0);
+                                 const commTotal = (cargo?.salespersonCommissionPerTon || 0) * (shipment.shipmentTonnage || 0);
+                                 marginPercent = compTotal > 0 ? ((compTotal - drivTotal - commTotal + demurrageProfit) / compTotal) * 100 : 0;
+                               } else {
+                                 const companyRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
+                                 const driverRate = shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0);
+                                 const commissionRate = cargo?.salespersonCommissionPerTon || 0;
+                                 const perTonProfit = companyRate - driverRate - commissionRate + (demurrageProfit / (shipment.shipmentTonnage || 1));
+                                 marginPercent = companyRate > 0 ? (perTonProfit / companyRate) * 100 : 0;
+                               }
                                
                                let colorClass = 'text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800';
                                if (marginPercent < 5) colorClass = 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30';
@@ -1892,11 +1904,20 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
                     {currentUser.profile !== UserProfile.Embarcador && currentUser.profile !== UserProfile.Cliente && currentUser.profile !== UserProfile.Motorista && (
                       <td className="px-6 py-[11px] whitespace-nowrap text-sm">
                         {(() => {
-                          const companyRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
-                          const driverRate = shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0);
-                          const commissionRate = cargo?.salespersonCommissionPerTon || 0;
-                          const perTonProfit = companyRate - driverRate - commissionRate;
-                          const marginPercent = companyRate > 0 ? (perTonProfit / companyRate) * 100 : 0;
+                          const isFixed = shipment.freightCalculationType === FreightCalculationType.Fixed;
+                          let marginPercent = 0;
+                          if (isFixed) {
+                            const compTotal = Number(shipment.realProfitData?.companyFreight || 0);
+                            const drivTotal = Number(shipment.driverFreightValue || 0);
+                            const commTotal = (cargo?.salespersonCommissionPerTon || 0) * (shipment.shipmentTonnage || 0);
+                            marginPercent = compTotal > 0 ? ((compTotal - drivTotal - commTotal) / compTotal) * 100 : 0;
+                          } else {
+                            const companyRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
+                            const driverRate = shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0);
+                            const commissionRate = cargo?.salespersonCommissionPerTon || 0;
+                            const perTonProfit = companyRate - driverRate - commissionRate;
+                            marginPercent = companyRate > 0 ? (perTonProfit / companyRate) * 100 : 0;
+                          }
                           
                           let colorClass = 'text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800';
                           if (marginPercent < 5) colorClass = 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30';
@@ -1918,7 +1939,9 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] text-gray-400 font-bold uppercase">Mtr:</span>
                             <span className="font-bold text-gray-900 dark:text-white">
-                              {formatCurrency(shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0))}
+                              {shipment.freightCalculationType === FreightCalculationType.Fixed
+                                ? `${formatCurrency(shipment.driverFreightValue || 0)} (Fechado)`
+                                : formatCurrency(shipment.driverFreightRateSnapshot || (shipment.shipmentTonnage > 0 ? shipment.driverFreightValue / shipment.shipmentTonnage : cargo?.driverFreightValuePerTon || 0))}
                             </span>
                           </div>
                         )}
@@ -1926,7 +1949,9 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] text-gray-400 font-bold uppercase">Emp:</span>
                             <span className="font-medium text-primary dark:text-blue-400">
-                              {formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)}
+                              {shipment.freightCalculationType === FreightCalculationType.Fixed
+                                ? `${formatCurrency(Number(shipment.realProfitData?.companyFreight || 0))} (Fechado)`
+                                : formatCurrency(shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0)}
                             </span>
                           </div>
                         )}
