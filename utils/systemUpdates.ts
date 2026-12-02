@@ -27,6 +27,34 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_02_v2_118_45',
+    version: 'v2.118.45',
+    date: '02/12/2026',
+    title: 'Data Efetiva de Embarques pela Emissão do CT-e',
+    summary: 'Padronizada a regra de data efetiva de embarques com CT-e emitido para priorizar sempre a data do CT-e em vez da data da programação em todo o sistema.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Data do CT-e como Referência em Relatórios e Financeiro',
+        description: 'Planilha de Controladoria, Contas a Receber, Histórico de Embarques e Relatório Comercial (tela e exportações) agora utilizam a data de emissão do CT-e quando o embarque já foi efetivado.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_02_v2_118_44',
+    version: 'v2.118.44',
+    date: '02/12/2026',
+    title: '1º Resultado Financeiro: Comissão da Agência conforme Relatório Comercial',
+    summary: 'Os cards das agências (Ag. SP, Ag GO e Ag PR) no quadro Faturamento do 1º Resultado Financeiro passam a exibir o valor da comissão da agência calculado conforme o Relatório Comercial.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Comissão das Agências no 1º Resultado Financeiro',
+        description: 'Alinhado o cálculo da comissão de agência (Ag. SP, Ag GO e Ag PR) com a regra do Relatório Comercial (% sobre o lucro líquido operacional após comissão do embarcador).'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_02_v2_118_43',
     version: 'v2.118.43',
     date: '02/12/2026',

@@ -36,6 +36,7 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 import { getShipmentCteFileUrl, openDocumentInNewTab } from '../../utils/documentViewer';
+import { getShipmentEffectiveDate, getShipmentCteEmissionDate } from '../../utils';
 import { parseBrazilianCurrency, formatBrl } from '../../utils/financialCalculations';
 
 export interface CteInvoice {
@@ -199,8 +200,9 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           ? (companyRate * ton) 
           : ((Number(s.driverFreightValue) || 0) * 1.15);
 
-        const dateVal = s.scheduledDate || (s.createdAt ? s.createdAt.split('T')[0] : todayStr);
-        const emissionDate = s.cteEmissionDate ? s.cteEmissionDate.split(' ')[0] : dateVal;
+        const dateVal = getShipmentEffectiveDate(s) || s.scheduledDate || (s.createdAt ? s.createdAt.split('T')[0] : todayStr);
+        const rawEmission = getShipmentCteEmissionDate(s);
+        const emissionDate = rawEmission ? rawEmission.split(' ')[0] : dateVal;
 
         // Status
         const override = cteStatusOverrides[s.id];

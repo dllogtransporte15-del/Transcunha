@@ -9,7 +9,7 @@ import CargoDetailsModal from '../components/CargoDetailsModal';
 import CancellationReasonChart from '../components/CancellationReasonChart';
 import type { Shipment, Cargo, User, Product, Client, Vehicle, Driver, RiskQueryOption } from '../types';
 import { ShipmentStatus } from '../types';
-import { isCteApplicableForStatus, getShipmentCte, isStayForShipment, findCargoById, findProductForCargo, checkRequiresRiskManagement } from '../utils';
+import { isCteApplicableForStatus, getShipmentCte, getShipmentEffectiveDate, isStayForShipment, findCargoById, findProductForCargo, checkRequiresRiskManagement } from '../utils';
 import { StayRecord } from '../utils/toolStorage';
 import { calculateShipmentExpenses } from '../utils/operationalExpensesCalculator';
 
@@ -78,11 +78,12 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
         const matchesStatus = shipment.status === activeStatus;
         let matchesDate = true;
         
+        const effectiveDate = getShipmentEffectiveDate(shipment) || shipment.scheduledDate;
         if (startDate) {
-            matchesDate = matchesDate && shipment.scheduledDate >= startDate;
+            matchesDate = matchesDate && effectiveDate >= startDate;
         }
         if (endDate) {
-            matchesDate = matchesDate && shipment.scheduledDate <= endDate;
+            matchesDate = matchesDate && effectiveDate <= endDate;
         }
 
         let matchesMargin = true;

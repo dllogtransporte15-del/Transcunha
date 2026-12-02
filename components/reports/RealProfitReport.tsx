@@ -662,7 +662,7 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
         const rowArr = [
           r.shipment.id,
           cteDisplay,
-          r.shipment.scheduledDate || '---',
+          getShipmentEffectiveDate(r.shipment) || r.shipment.scheduledDate || '---',
           r.clientName,
           `${r.shipment.driverName} (${r.shipment.horsePlate})`,
           r.weight > 0 ? `${r.weight.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t` : '---',
@@ -687,7 +687,7 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
       const mainRowArr = [
         r.shipment.id,
         cteDisplay,
-        r.shipment.scheduledDate || '---',
+        getShipmentEffectiveDate(r.shipment) || r.shipment.scheduledDate || '---',
         r.clientName,
         `${r.shipment.driverName} (${r.shipment.horsePlate})`,
         r.weight > 0 ? `${r.weight.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t` : '---',
@@ -855,7 +855,7 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
         const rowData = [
           r.shipment.id,
           r.cte || '',
-          r.shipment.scheduledDate || '',
+          getShipmentEffectiveDate(r.shipment) || r.shipment.scheduledDate || '',
           r.shipment.status,
           `"${r.clientName.replace(/"/g, '""')}"`,
           `"${(r.cargo?.origin || '').replace(/"/g, '""')}"`,
@@ -891,7 +891,7 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
       const mainRowData = [
         r.shipment.id,
         r.cte || '',
-        r.shipment.scheduledDate || '',
+        getShipmentEffectiveDate(r.shipment) || r.shipment.scheduledDate || '',
         r.shipment.status,
         `"${r.clientName.replace(/"/g, '""')}"`,
         `"${(r.cargo?.origin || '').replace(/"/g, '""')}"`,
@@ -930,7 +930,7 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
       const compRowData = [
         `↳ ${r.shipment.id}-COMP`,
         compCtesStr,
-        r.shipment.scheduledDate || '',
+        getShipmentEffectiveDate(r.shipment) || r.shipment.scheduledDate || '',
         'Estadia / Complemento',
         `"${r.clientName.replace(/"/g, '""')}"`,
         '""',
@@ -1456,7 +1456,10 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
                           )}
                         </div>
                         <p className="text-[10px] text-gray-500 dark:text-gray-400">
-                          {row.shipment.scheduledDate ? new Date(row.shipment.scheduledDate + 'T00:00:00').toLocaleDateString('pt-BR') : '---'}
+                          {(() => {
+                            const effDate = getShipmentEffectiveDate(row.shipment) || row.shipment.scheduledDate;
+                            return effDate ? new Date(effDate + 'T00:00:00').toLocaleDateString('pt-BR') : '---';
+                          })()}
                         </p>
                         {row.requesterName && row.requesterName !== 'N/A' && (
                           <p className="text-[9px] text-gray-500 dark:text-gray-400 truncate max-w-[120px]" title={`Solicitante: ${row.requesterName}`}>

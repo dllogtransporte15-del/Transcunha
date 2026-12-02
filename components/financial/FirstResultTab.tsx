@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import type { Shipment, Cargo, Client, User, Branch } from '../../types';
-import { ShipmentStatus, RISK_QUERY_COST_MAP } from '../../types';
+import { ShipmentStatus, RISK_QUERY_COST_MAP, UserProfile } from '../../types';
 import type { FirstLevelFinancialResult } from '../../utils/financialCalculations';
 import type { StayRecord } from '../../utils/toolStorage';
 import { isAdminUser } from '../../auth';
@@ -581,13 +581,53 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
       // Comissões por canal e despesas diretas apuradas para fretes efetivamente faturados
       if (hasCte) {
-        if (branchKey === 'ag_sp') comissaoAgSP += (exp.agencyCommission || (freightBruto * 0.015));
-        if (branchKey === 'ag_go') comissaoAgGO += (exp.agencyCommission || (freightBruto * 0.015));
-        if (branchKey === 'ag_pr') comissaoAgPR += (exp.agencyCommission || (freightBruto * 0.015));
+        const requesterUser = users.find(u => u.id === s.embarcadorId || u.id === s.createdById);
+        const isAgenciadorRequester = requesterUser?.profile === UserProfile.Agenciador || (requesterUser?.profile as string) === 'Agenciador';
+
+        const isShipperCommEnabled = Boolean(
+          s.shipperCommissionEnabled === true ||
+          (s.documents as any)?.shipper_commission_enabled === true ||
+          s.realProfitData?.shipperCommissionEnabled === true
+        );
+        const shipperCommRate = s.shipperCommissionRatePerTon !== undefined && s.shipperCommissionRatePerTon !== null
+          ? Number(s.shipperCommissionRatePerTon)
+          : ((s.documents as any)?.shipper_commission_rate_per_ton !== undefined && (s.documents as any)?.shipper_commission_rate_per_ton !== null
+              ? Number((s.documents as any).shipper_commission_rate_per_ton)
+              : (s.realProfitData?.shipperCommissionRatePerTon !== undefined && s.realProfitData?.shipperCommissionRatePerTon !== null
+                  ? Number(s.realProfitData.shipperCommissionRatePerTon)
+                  : (requesterUser?.shipperCommissionRatePerTon || 0)));
+        const tonnageVal = s.shipmentTonnage || cargo?.totalVolume || 0;
+        const shipperCommissionVal = (isShipperCommEnabled && shipperCommRate > 0 && tonnageVal > 0)
+          ? Number((shipperCommRate * tonnageVal).toFixed(2))
+          : (isShipperCommEnabled && s.shipperCommissionValue !== undefined && s.shipperCommissionValue !== null
+              ? Number(s.shipperCommissionValue)
+              : (isShipperCommEnabled && s.realProfitData?.shipperCommission !== undefined && s.realProfitData?.shipperCommission !== null
+                  ? Number(s.realProfitData.shipperCommission)
+                  : (exp.shipperCommission || 0)));
+
+        // Comissão de Agência apurada conforme Relatório Comercial (RealProfitReport)
+        const isAgencyCommEnabled = Boolean(
+          s.agencyCommissionEnabled !== undefined
+            ? s.agencyCommissionEnabled
+            : ((s.documents as any)?.agency_commission_enabled !== undefined
+                ? Boolean((s.documents as any).agency_commission_enabled)
+                : (isAgenciadorRequester ? true : false))
+        );
+        const effectiveAgencyPercentage = s.agencyCommissionPercentage ?? requesterUser?.agencyCommissionPercentage ?? 30;
+        const opProfitBeforeAgency = Math.max(0, netProfitWithStay - shipperCommissionVal);
+        const agencyCommissionVal = (isAgencyCommEnabled && opProfitBeforeAgency > 0)
+          ? Number((opProfitBeforeAgency * (effectiveAgencyPercentage / 100)).toFixed(2))
+          : (isAgencyCommEnabled && s.agencyCommissionValue !== undefined && s.agencyCommissionValue !== null
+              ? Number(s.agencyCommissionValue)
+              : (exp.agencyCommission || 0));
+
+        if (branchKey === 'ag_sp') comissaoAgSP += agencyCommissionVal;
+        if (branchKey === 'ag_go') comissaoAgGO += agencyCommissionVal;
+        if (branchKey === 'ag_pr') comissaoAgPR += agencyCommissionVal;
 
         comissaoComercial += exp.comissaoComercial || (s.commercialCommission || 0);
         comissaoUnidade += (freightBruto * 0.0035);
-        comissaoEmbarcador += exp.shipperCommission || (s.shipperCommissionValue || 0);
+        comissaoEmbarcador += shipperCommissionVal;
         comissaoCliente += (s.realProfitData?.commission || 0);
         comissaoVendedorExplicit += exp.salespersonCommission || 0;
 
@@ -1091,15 +1131,15 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
               {/* Ag. SP */}
               <div className="flex flex-col text-center">
-                <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="Agência SP: RAFAEL PINHEIRO + RAFAEL TARANTELLI">
+                <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="Agência SP (Comissão conforme Relatório Comercial): RAFAEL PINHEIRO + RAFAEL TARANTELLI">
                   <Truck className="w-3 h-3 text-blue-500 shrink-0" />
                   {renderEditableLabel('fat_ag_sp', 'Ag. SP')}
                 </div>
                 <span className="text-[9px] text-blue-600 dark:text-blue-400 font-bold mb-0.5 truncate block">
                   Rafael P. & Tarantelli
                 </span>
-                <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white">
-                  {formatCurrency(calculated.faturamento.agSp)}
+                <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white" title="Comissão da Agência (Relatório Comercial)">
+                  {formatCurrency(calculated.comissoes.agSp)}
                 </div>
                 <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-semibold block">
                   {calculated.faturamento.vehiclesAgSP} {calculated.faturamento.vehiclesAgSP === 1 ? 'veículo' : 'veículos'}
@@ -1108,15 +1148,15 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
               {/* Ag GO */}
               <div className="flex flex-col text-center">
-                <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="Agência GO: Maurício">
+                <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="Agência GO (Comissão conforme Relatório Comercial): Maurício">
                   <Truck className="w-3 h-3 text-emerald-500 shrink-0" />
                   {renderEditableLabel('fat_ag_go', 'Ag GO')}
                 </div>
                 <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-bold mb-0.5 truncate block">
                   Maurício
                 </span>
-                <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white">
-                  {formatCurrency(calculated.faturamento.agGo)}
+                <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white" title="Comissão da Agência (Relatório Comercial)">
+                  {formatCurrency(calculated.comissoes.agGo)}
                 </div>
                 <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-semibold block">
                   {calculated.faturamento.vehiclesAgGO} {calculated.faturamento.vehiclesAgGO === 1 ? 'veículo' : 'veículos'}
@@ -1125,12 +1165,12 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
               {/* Ag PR */}
               <div className="flex flex-col text-center">
-                <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1" title="Agência PR (Comissão conforme Relatório Comercial)">
                   <Truck className="w-3 h-3 text-slate-400 shrink-0" />
                   {renderEditableLabel('fat_ag_pr', 'Ag PR')}
                 </div>
-                <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white">
-                  {formatCurrency(calculated.faturamento.agPr)}
+                <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white" title="Comissão da Agência (Relatório Comercial)">
+                  {formatCurrency(calculated.comissoes.agPr)}
                 </div>
                 <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-semibold block">
                   {calculated.faturamento.vehiclesAgPR} {calculated.faturamento.vehiclesAgPR === 1 ? 'veículo' : 'veículos'}

@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { Shipment, Cargo, Client, ClientBranchCnpj, ShipmentStatus, User, Product, Owner, Vehicle, Branch } from '../../types';
-import { getShipmentCte, getShipmentCteEmissionDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente } from '../../utils';
+import { getShipmentCte, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente } from '../../utils';
 import { calculateRoadDistanceKm } from '../../utils/distance';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
@@ -1000,7 +1000,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const { advancePix, balancePix } = getShipmentPixAdvanceAndBalance(s, cargo);
       const calculatedSaldo = balancePix;
 
-      const dateStr = s.scheduledDate ? formatDatePtBr(s.scheduledDate) : formatDatePtBr(s.createdAt);
+      const effectiveYmd = getShipmentEffectiveDate(s);
+      const dateStr = effectiveYmd ? formatDatePtBr(effectiveYmd) : (s.scheduledDate ? formatDatePtBr(s.scheduledDate) : formatDatePtBr(s.createdAt));
       const opExp = calculateShipmentExpenses(s, cargo, undefined, stays);
       const tcBranch = resolveTranscunhaBranch(s, cargo, fullUserMap, branches);
       const realCte = getShipmentCte(s);
