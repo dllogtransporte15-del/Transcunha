@@ -1436,8 +1436,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       const cteNum = getShipmentCte(s);
       const effectiveDate = getShipmentEffectiveDate(s) || s.scheduledDate || todayStr;
 
-      const is100PctAdvPaid = isShipment100PercentAdvance(s) && (Boolean(docs['Comprovante de Adiantamento']) || Boolean(docs.comprovante_adiantamento) || (s.advanceValue !== undefined && s.advanceValue > 0));
-      const isPaid = s.status === ShipmentStatus.Finalizado || Boolean((s as any).balancePaymentReceiptUrl) || is100PctAdvPaid;
+      const hasDoc = (val: any) => Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim() !== '');
+      const is100PctAdvPaid = isShipment100PercentAdvance(s) && (hasDoc(docs['Comprovante de Adiantamento']) || hasDoc(docs.comprovante_adiantamento) || (s.advanceValue !== undefined && s.advanceValue > 0));
+      const hasBalanceProof = Boolean(
+        (s as any).balancePaymentReceiptUrl ||
+        hasDoc(docs['Comprovante de Pagamento de Saldo']) ||
+        hasDoc(docs['Comprovante de Saldo']) ||
+        hasDoc(docs.comprovante_saldo) ||
+        hasDoc(docs.comprovante_pagamento_saldo)
+      );
+      const isPaid = s.status === ShipmentStatus.Finalizado || hasBalanceProof || is100PctAdvPaid;
       const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : (effectiveDate < todayStr ? 'Atrasado' : 'Pendente');
 
       list.push({

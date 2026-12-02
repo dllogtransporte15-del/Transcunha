@@ -434,6 +434,15 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     let totalVehiclesAgGO = 0;
     let totalVehiclesAgPR = 0;
 
+    let faturamentoCnpjMg = 0;
+    let faturamentoCnpjSp = 0;
+    let faturamentoCnpjGo = 0;
+    let faturamentoCnpjPr = 0;
+    let vehiclesCnpjMg = 0;
+    let vehiclesCnpjSp = 0;
+    let vehiclesCnpjGo = 0;
+    let vehiclesCnpjPr = 0;
+
     let totalNfValor = 0;
     let creditoPisCofinsTotal = 0;
     let prejuizosTotal = 0;
@@ -473,13 +482,24 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     let vehicleCount = 0;
 
     const resolveCteUf = (s: Shipment, cargo?: Cargo): 'GO' | 'PR' | 'SP' | 'MG' => {
-      // 1. Prioridade máxima: CNPJ emitente explícito nos dados do CT-e anexado
+      // 1. Prioridade máxima: CNPJ emitente explícito nos dados do CT-e anexado (ou chave de acesso de 44 dígitos)
+      const docs: any = s.documents || {};
+      const rawKey = String(
+        docs.cte_access_key ||
+        docs.accessKey ||
+        docs.chave_acesso ||
+        docs.chaveCte ||
+        docs.cteKey ||
+        ''
+      ).replace(/\D/g, '');
+      const keyCnpj = rawKey.length === 44 ? rawKey.substring(6, 20) : '';
       const rawIssuerCnpj = String(
-        (s.documents as any)?.cte_issuer_cnpj ||
-        (s.documents as any)?.issuer_cnpj ||
-        (s.documents as any)?.emitente_cnpj ||
-        (s.documents as any)?.cte_data?.emitente?.cnpj ||
-        (s.documents as any)?.emitente?.cnpj ||
+        docs.cte_issuer_cnpj ||
+        docs.issuer_cnpj ||
+        docs.emitente_cnpj ||
+        docs.cte_data?.emitente?.cnpj ||
+        docs.emitente?.cnpj ||
+        keyCnpj ||
         ''
       ).replace(/\D/g, '');
 
@@ -536,6 +556,24 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
           loadedVehiclesMatriz += 1;
         }
         totalVehiclesMatriz += 1;
+      }
+
+      // Faturamento por CNPJ (Filial) independente do operador/agência
+      if (hasCte) {
+        const cnpjUf = resolveCteUf(s, cargo);
+        if (cnpjUf === 'SP') {
+          faturamentoCnpjSp += freightBruto;
+          vehiclesCnpjSp += 1;
+        } else if (cnpjUf === 'GO') {
+          faturamentoCnpjGo += freightBruto;
+          vehiclesCnpjGo += 1;
+        } else if (cnpjUf === 'PR') {
+          faturamentoCnpjPr += freightBruto;
+          vehiclesCnpjPr += 1;
+        } else {
+          faturamentoCnpjMg += freightBruto;
+          vehiclesCnpjMg += 1;
+        }
       }
 
       // Demonstrativo de Notas Fiscais (apenas documentos reais)
@@ -871,6 +909,18 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         totalVehiclesAgPR,
         totalVehiclesAll: totalVehiclesMatriz + totalVehiclesAgSP + totalVehiclesAgGO + totalVehiclesAgPR
       },
+      faturamentoPorCnpj: {
+        mg: faturamentoCnpjMg,
+        sp: faturamentoCnpjSp,
+        go: faturamentoCnpjGo,
+        pr: faturamentoCnpjPr,
+        total: faturamentoCnpjMg + faturamentoCnpjSp + faturamentoCnpjGo + faturamentoCnpjPr,
+        vehiclesMg: vehiclesCnpjMg,
+        vehiclesSp: vehiclesCnpjSp,
+        vehiclesGo: vehiclesCnpjGo,
+        vehiclesPr: vehiclesCnpjPr,
+        vehiclesTotal: vehiclesCnpjMg + vehiclesCnpjSp + vehiclesCnpjGo + vehiclesCnpjPr
+      },
       margemBruta: {
         percent: margemBrutaPercent,
         value: margemBrutaValor
@@ -1189,6 +1239,108 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
                 <span className="text-[10px] text-blue-600 dark:text-blue-400 mt-1 font-bold block">
                   {calculated.faturamento.vehiclesTotal} {calculated.faturamento.vehiclesTotal === 1 ? 'veículo' : 'veículos'}
                 </span>
+              </div>
+            </div>
+
+            {/* Paralelo: Faturamento por CNPJ (Filial) independente do operador */}
+            <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  <span className="text-[11px] font-black text-slate-800 dark:text-slate-100">
+                    {renderEditableLabel('sec_faturamento_cnpj', 'Faturamento por CNPJ (Filial)')}
+                  </span>
+                </div>
+                <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                  Independente do operador
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                {/* Matriz (MG) */}
+                <div className="flex flex-col text-center">
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="CNPJ: 36.203.306/0001-92">
+                    <Building2 className="w-3 h-3 text-slate-400 shrink-0" />
+                    <span>Matriz (MG)</span>
+                  </div>
+                  <span className="text-[8.5px] text-slate-400 dark:text-slate-500 font-mono mb-0.5 truncate block">
+                    0001-92
+                  </span>
+                  <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white">
+                    {formatCurrency(calculated.faturamentoPorCnpj.mg)}
+                  </div>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-semibold block">
+                    {calculated.faturamentoPorCnpj.vehiclesMg} {calculated.faturamentoPorCnpj.vehiclesMg === 1 ? 'veículo' : 'veículos'}
+                  </span>
+                </div>
+
+                {/* Filial SP */}
+                <div className="flex flex-col text-center">
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="CNPJ: 36.203.306/0002-73">
+                    <Building2 className="w-3 h-3 text-blue-500 shrink-0" />
+                    <span>Filial SP</span>
+                  </div>
+                  <span className="text-[8.5px] text-blue-500/80 dark:text-blue-400/80 font-mono mb-0.5 truncate block">
+                    0002-73
+                  </span>
+                  <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white">
+                    {formatCurrency(calculated.faturamentoPorCnpj.sp)}
+                  </div>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-semibold block">
+                    {calculated.faturamentoPorCnpj.vehiclesSp} {calculated.faturamentoPorCnpj.vehiclesSp === 1 ? 'veículo' : 'veículos'}
+                  </span>
+                </div>
+
+                {/* Filial GO */}
+                <div className="flex flex-col text-center">
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="CNPJ: 36.203.306/0004-35">
+                    <Building2 className="w-3 h-3 text-emerald-500 shrink-0" />
+                    <span>Filial GO</span>
+                  </div>
+                  <span className="text-[8.5px] text-emerald-600/80 dark:text-emerald-400/80 font-mono mb-0.5 truncate block">
+                    0004-35
+                  </span>
+                  <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white">
+                    {formatCurrency(calculated.faturamentoPorCnpj.go)}
+                  </div>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-semibold block">
+                    {calculated.faturamentoPorCnpj.vehiclesGo} {calculated.faturamentoPorCnpj.vehiclesGo === 1 ? 'veículo' : 'veículos'}
+                  </span>
+                </div>
+
+                {/* Filial PR */}
+                <div className="flex flex-col text-center">
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5" title="CNPJ: 36.203.306/0003-54">
+                    <Building2 className="w-3 h-3 text-amber-500 shrink-0" />
+                    <span>Filial PR</span>
+                  </div>
+                  <span className="text-[8.5px] text-amber-600/80 dark:text-amber-400/80 font-mono mb-0.5 truncate block">
+                    0003-54
+                  </span>
+                  <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-slate-800 dark:text-white">
+                    {formatCurrency(calculated.faturamentoPorCnpj.pr)}
+                  </div>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 font-semibold block">
+                    {calculated.faturamentoPorCnpj.vehiclesPr} {calculated.faturamentoPorCnpj.vehiclesPr === 1 ? 'veículo' : 'veículos'}
+                  </span>
+                </div>
+
+                {/* Total CNPJs */}
+                <div className="col-span-2 sm:col-span-1 flex flex-col text-center">
+                  <div className="flex items-center justify-center gap-1 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">
+                    <Building2 className="w-3 h-3 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Total CNPJs</span>
+                  </div>
+                  <span className="text-[8.5px] text-indigo-500/80 dark:text-indigo-400/80 font-medium mb-0.5 truncate block">
+                    Todas Filiais
+                  </span>
+                  <div className="bg-indigo-50/90 border border-indigo-200/80 dark:bg-indigo-950/40 dark:border-indigo-800 rounded-xl p-2 min-h-[40px] flex items-center justify-center text-[11px] font-black text-indigo-950 dark:text-indigo-100">
+                    {formatCurrency(calculated.faturamentoPorCnpj.total)}
+                  </div>
+                  <span className="text-[10px] text-indigo-600 dark:text-indigo-400 mt-1 font-bold block">
+                    {calculated.faturamentoPorCnpj.vehiclesTotal} {calculated.faturamentoPorCnpj.vehiclesTotal === 1 ? 'veículo' : 'veículos'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>

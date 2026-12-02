@@ -37,6 +37,7 @@ import {
   buildShipmentControlSheet 
 } from '../utils/financialCalculations';
 import { isShipmentFaturado, getShipmentCte, isCteApplicableForStatus } from '../utils';
+import { getShipmentPixAdvanceAndBalance, isShipment100PercentAdvance } from '../utils/freightCalculation';
 import { taxTransactionService } from '../services/taxTransactionService';
 import { financialInvoiceService } from '../services/financialInvoiceService';
 
@@ -480,7 +481,11 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         : (companyRate > 0 ? companyRate * ton : (Number(s.driverFreightValue) || 0) * 1.15);
 
       const overrideStatus = cteReceivableOverrides[s.id];
-      if (overrideStatus !== 'Recebido') {
+      const isReceivablePaid =
+        overrideStatus === 'Recebido' ||
+        (s.status === ShipmentStatus.Finalizado && overrideStatus !== 'Pendente' && overrideStatus !== 'Atrasado');
+
+      if (!isReceivablePaid) {
         billedCompanyFreightReceivable += companyFreightTotal;
       }
 
@@ -488,7 +493,50 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       const driverFreightTotal = (s.driverFreightValue && Number(s.driverFreightValue) > 0)
         ? Number(s.driverFreightValue)
         : (driverRate > 0 ? driverRate * ton : 0);
-      driverFreightPayable += driverFreightTotal;
+
+      // Verifica comprovantes anexados de Adiantamento e Saldo para abater valores já pagos do "A Pagar"
+      const docs: any = s.documents || {};
+      const hasDoc = (val: any) => Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim() !== '');
+      const hasAdvanceProof = Boolean(
+        hasDoc(docs['Comprovante de Adiantamento']) ||
+        hasDoc(docs.comprovante_adiantamento) ||
+        hasDoc(docs['Comprovante Adiantamento'])
+      );
+      const hasBalanceProof = Boolean(
+        s.status === ShipmentStatus.Finalizado ||
+        Boolean((s as any).balancePaymentReceiptUrl) ||
+        hasDoc(docs['Comprovante de Pagamento de Saldo']) ||
+        hasDoc(docs['Comprovante de Saldo']) ||
+        hasDoc(docs.comprovante_saldo) ||
+        hasDoc(docs.comprovante_pagamento_saldo)
+      );
+
+      let remainingDriverPayable = driverFreightTotal;
+      if (driverFreightTotal > 0) {
+        if (isShipment100PercentAdvance(s)) {
+          if (hasAdvanceProof || hasBalanceProof) {
+            remainingDriverPayable = 0;
+          }
+        } else if (hasAdvanceProof && hasBalanceProof) {
+          remainingDriverPayable = 0;
+        } else if (hasAdvanceProof) {
+          const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
+          const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
+          const paidAdvance = (s.advanceValue && Number(s.advanceValue) > 0)
+            ? Number(s.advanceValue)
+            : (pixInfo.advancePix > 0 ? pixInfo.advancePix : Number((driverFreightTotal * (advPct / 100)).toFixed(2)));
+          remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidAdvance)).toFixed(2)));
+        } else if (hasBalanceProof) {
+          const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
+          const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
+          const paidBalance = pixInfo.balancePix > 0
+            ? pixInfo.balancePix
+            : Number((driverFreightTotal * ((100 - advPct) / 100)).toFixed(2));
+          remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidBalance)).toFixed(2)));
+        }
+      }
+
+      driverFreightPayable += remainingDriverPayable;
     }
 
     const manualReceivables = transactions
@@ -499,11 +547,11 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
     // 2. A PAGAR (parte 2): Todas as demais contas do Contas a Pagar (lançamentos avulsos/tributos, Notas Fiscais e Folha de Pagamento)
     const manualAndTaxPayables = transactions
-      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago)
+      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && !t.receiptFileUrl)
       .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     const pendingInvoicesPayable = invoices
-      .filter(inv => inv.status !== 'Pago' && inv.status !== 'Cancelado')
+      .filter(inv => inv.status !== 'Pago' && inv.status !== 'Cancelado' && !(inv as any).receiptFileUrl)
       .reduce((sum, inv) => sum + (Number(inv.payableAmount ?? inv.totalAmount) || 0), 0);
 
     let payrollPayable = 0;

@@ -92,13 +92,11 @@ export function calculateShipmentExpenses(
   const companyFreightRate = shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
   const tonnage = shipment.shipmentTonnage || cargo?.totalVolume || 0;
 
-  // 1. Frete Empresa Bruto
+  // 1. Frete Empresa Bruto (prioriza o valor real extraído/salvo do CT-e, igual à Auditoria Atua TMS)
   const calculatedCompanyFreight = (companyFreightRate > 0 && tonnage > 0) ? Number((companyFreightRate * tonnage).toFixed(2)) : 0;
-  const companyFreight = (calculatedCompanyFreight > 0 && shipment.realProfitData?.companyFreight && Math.abs(shipment.realProfitData.companyFreight - calculatedCompanyFreight) > 5.00 && (shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon))
-    ? calculatedCompanyFreight
-    : (shipment.realProfitData?.companyFreight !== undefined && shipment.realProfitData.companyFreight > 0
-        ? shipment.realProfitData.companyFreight
-        : (calculatedCompanyFreight > 0 ? calculatedCompanyFreight : (shipment.driverFreightValue || 0)));
+  const companyFreight = (shipment.realProfitData?.companyFreight !== undefined && Number(shipment.realProfitData.companyFreight) > 0)
+    ? Number(shipment.realProfitData.companyFreight)
+    : (calculatedCompanyFreight > 0 ? calculatedCompanyFreight : (shipment.driverFreightValue || 0));
 
   // 2. Frete Motorista
   const driverRate = shipment.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || 0;

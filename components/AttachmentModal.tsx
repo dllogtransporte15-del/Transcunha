@@ -890,6 +890,18 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
         updatedDocs.cte_emission_date = extracted.emissionDate;
         hasShipmentChanges = true;
       }
+      if (extracted.accessKey) {
+        updatedDocs.cte_access_key = extracted.accessKey;
+        hasShipmentChanges = true;
+      }
+      const keyDigits = (extracted.accessKey || '').replace(/\D/g, '');
+      const issuerCnpjFromKey = keyDigits.length === 44 ? keyDigits.substring(6, 20) : '';
+      const issuerCnpjDigits = (extracted.emitente?.cnpjCpf || '').replace(/\D/g, '') || issuerCnpjFromKey;
+      if (issuerCnpjDigits.length === 14) {
+        updatedDocs.cte_issuer_cnpj = issuerCnpjDigits;
+        updatedDocs.issuer_cnpj = issuerCnpjDigits;
+        hasShipmentChanges = true;
+      }
       if (extracted.ciot) {
         patch.ciotNumber = extracted.ciot;
         patch.ciot = extracted.ciot;

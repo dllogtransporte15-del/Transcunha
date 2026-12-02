@@ -202,6 +202,34 @@ export function resolveTranscunhaBranch(
   userMap?: Map<string, User>,
   branchesList?: Branch[]
 ): TranscunhaBranchInfo {
+  // 1. Prioridade máxima: CNPJ emitente explícito extraído do CT-e anexado (ou chave de acesso de 44 dígitos)
+  const docs: any = s.documents || {};
+  const rawAccessKey = String(
+    docs.cte_access_key ||
+    docs.accessKey ||
+    docs.chave_acesso ||
+    docs.chaveCte ||
+    docs.cteKey ||
+    ''
+  ).replace(/\D/g, '');
+  const cnpjFromKey = rawAccessKey.length === 44 ? rawAccessKey.substring(6, 20) : '';
+
+  const rawIssuerCnpj = String(
+    docs.cte_issuer_cnpj ||
+    docs.issuer_cnpj ||
+    docs.emitente_cnpj ||
+    docs.cte_data?.emitente?.cnpj ||
+    docs.emitente?.cnpj ||
+    cnpjFromKey ||
+    ''
+  ).replace(/\D/g, '');
+
+  if (rawIssuerCnpj === '36203306000192') return TRANSCUNHA_BRANCH_INFO.matriz;
+  if (rawIssuerCnpj === '36203306000273') return TRANSCUNHA_BRANCH_INFO.sp;
+  if (rawIssuerCnpj === '36203306000435') return TRANSCUNHA_BRANCH_INFO.go;
+  if (rawIssuerCnpj === '36203306000354') return TRANSCUNHA_BRANCH_INFO.pr;
+
+  // 2. Fallback: UF de origem da carga/embarque
   const uf = extractCargoOriginUf(cargo, s);
 
   if (uf === 'GO') {
@@ -484,7 +512,7 @@ export const SPREADSHEET_COLUMNS: SpreadsheetColDef[] = [
   { key: 'debitoPisCofins', label: 'DÉBITO PIS/COFINS', tooltip: 'DÉBITO PIS/COFINS: Imposto Federal (Composição das Deduções)', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[85px] max-w-[95px]', align: 'right' },
   { key: 'creditoPisCofins', label: 'CRÉDITO PIS/COFINS', tooltip: 'CRÉDITO PIS/COFINS: Crédito Gerado (Exportação / Ajuste Manual)', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[85px] max-w-[95px]', align: 'right' },
   { key: 'patronal4', label: 'PATRONAL 4%', tooltip: 'PATRONAL 4%: INSS Patronal / CPRB (4% sobre Frete Motorista - Pedágio se PF)', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[80px] max-w-[90px]', align: 'right' },
-  { key: 'inssSestSenat', label: 'INSS / SEST SENAT', tooltip: 'INSS / SEST SENAT: 3.5.3 (-) Desconto SEST/SENAT (Carta Frete)', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[85px] max-w-[95px]', align: 'right' },
+  { key: 'inssSestSenat', label: 'INSS / SEST SENAT', tooltip: 'INSS / SEST SENAT (IN 22 PF): Soma de INSS (11%) + SEST/SENAT (2,5%) retidos sobre a base fiscal do TAC, igual ao Resultado Financeiro', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[85px] max-w-[95px]', align: 'right' },
   { key: 'valorTaxaCiot', label: 'VL. CIOT', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[80px] max-w-[90px]', align: 'right' },
   { key: 'custoFinanceiro', label: 'CUSTO FINANCEIRO', tooltip: 'CUSTO FINANCEIRO: Pro rata sobre Frete Empresa conforme taxa e prazo da carga', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[85px] max-w-[100px]', align: 'right' },
 
@@ -1078,7 +1106,17 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         dataVencimento: dateStr,
         formaPagamento: formaPagamentoCliente,
         dataPagamento: dateStr,
-        statusRecebimento: s.status === ShipmentStatus.Finalizado ? 'RECEBIDO' : 'A RECEBER',
+        statusRecebimento: (() => {
+          try {
+            const raw = localStorage.getItem('transcunha_cte_receivables_status_v1');
+            if (raw) {
+              const overrides = JSON.parse(raw);
+              if (overrides[s.id] === 'Recebido') return 'RECEBIDO';
+              if (overrides[s.id] === 'Pendente' || overrides[s.id] === 'Atrasado') return 'A RECEBER';
+            }
+          } catch {}
+          return s.status === ShipmentStatus.Finalizado ? 'RECEBIDO' : 'A RECEBER';
+        })(),
 
         dataEmbarque: dateStr,
         placa: s.horsePlate || '-',
@@ -1326,36 +1364,22 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           return baseInss > 0 ? Number((baseInss * 0.04).toFixed(2)) : 0;
         })(),
 
-        // 5. INSS / SEST SENAT = Desconto SEST/SENAT: (3.5.3 (-) Desconto SEST/SENAT da Carta Frete)
+        // 5. INSS / SEST SENAT = INSS + SEST/SENAT retidos em motoristas PF (TAC), alinhado ao card IN 22 (PF) do Resultado Financeiro
         inssSestSenat: (() => {
-          const isShipmentPf = (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
-          if (!isShipmentPf && s.driverFreightType === 'PJ') return 0;
+          const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
+          const isShipmentPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+          if (!isShipmentPf || freteMotorista <= 0) return 0;
 
-          // 1. Prioridade máxima: Leitura direta do campo "3.5.3 (-) Desconto SEST/SENAT" extraído da Carta Frete / Documentos
-          const docSest = 
-            (s.documents as any)?.calculoSaldoFrete?.sestSenat ??
-            (s.documents as any)?.calculo_saldo_frete?.sestSenat ??
-            (s.documents as any)?.detailed?.calculoSaldoFrete?.sestSenat ??
-            (s.documents as any)?.carta_frete?.calculoSaldoFrete?.sestSenat ??
-            (s.documents as any)?.sestSenatValue ??
-            (s.documents as any)?.sest_senat ??
-            (s.documents as any)?.sestSenat ??
-            (s as any)?.sestSenatValue ??
-            (s as any)?.sestSenat ??
-            (s.realProfitData as any)?.sestSenat;
-
-          if (docSest !== undefined && docSest !== null && Number(docSest) > 0) {
-            return Number(docSest);
-          }
-
-          // 2. Se for PF e tiver frete motorista, calcula a dedução oficial da cláusula 3.5.3 (2,5% sobre a base fiscal do TAC)
-          if (isShipmentPf && freteMotorista > 0) {
-            const tacTaxes = calculateTacTaxDeductions(freteMotorista, s.tollValue || 0);
-            if (tacTaxes.sestSenat > 0) {
-              return tacTaxes.sestSenat;
-            }
-          }
-          return 0;
+          const rawToll = Number(
+            s.tollValue ??
+            (s.realProfitData as any)?.tollValue ??
+            (s.documents as any)?.toll_value ??
+            (s.documents as any)?.pedagio ??
+            0
+          );
+          const safeToll = (!isNaN(rawToll) && rawToll > 0 && rawToll <= 25000) ? rawToll : 0;
+          const tacTaxes = calculateTacTaxDeductions(freteMotorista, safeToll);
+          return Number(((tacTaxes.inss || 0) + (tacTaxes.sestSenat || 0)).toFixed(2));
         })(),
         valorTaxaCiot: (() => {
           const isShipmentPf = (s.driverFreightType === 'PF' || s.anttModality === 'TAC');

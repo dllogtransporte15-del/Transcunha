@@ -49,13 +49,18 @@ export async function syncSingleShipmentDocuments(
             updated.cteEmissionDate = extracted.emissionDate;
             hasChanges = true;
           }
-          if (extracted.remetente?.razaoSocial || extracted.tomador?.razaoSocial || extracted.tomador?.cnpjCpf) {
+          const keyDigits = (extracted.accessKey || '').replace(/\D/g, '');
+          const issuerCnpjFromKey = keyDigits.length === 44 ? keyDigits.substring(6, 20) : '';
+          const issuerCnpjDigits = (extracted.emitente?.cnpjCpf || '').replace(/\D/g, '') || issuerCnpjFromKey;
+          if (extracted.remetente?.razaoSocial || extracted.tomador?.razaoSocial || extracted.tomador?.cnpjCpf || extracted.accessKey || issuerCnpjDigits.length === 14) {
             const currentDocs = (updated.documents || shipment.documents || {}) as any;
             updated.documents = {
               ...currentDocs,
               ...(extracted.remetente?.razaoSocial ? { cte_remetente: extracted.remetente.razaoSocial } : {}),
               ...(extracted.tomador?.razaoSocial ? { cte_tomador: extracted.tomador.razaoSocial } : {}),
               ...(extracted.tomador?.cnpjCpf ? { cte_tomador_cnpj: extracted.tomador.cnpjCpf } : {}),
+              ...(extracted.accessKey ? { cte_access_key: extracted.accessKey } : {}),
+              ...(issuerCnpjDigits.length === 14 ? { cte_issuer_cnpj: issuerCnpjDigits, issuer_cnpj: issuerCnpjDigits } : {}),
             };
             hasChanges = true;
           }

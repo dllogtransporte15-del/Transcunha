@@ -1412,12 +1412,16 @@ function parseDetailedText(text: string, declaredDocType: string = ''): Detailed
 
   // 13. Partes Envolvidas (Emitente, Destinatário, Remetente, Tomador)
   const mEmit = text.match(/(?:EMITENTE|TRANSPORTADOR|EMITIDO\s+POR)[:\s]*([A-ZÀ-Ú0-9\s.,&/-]{4,50})(?:\s+CNPJ|\s+CPF|\n|$)/i);
-  const mEmitCnpj = text.match(/(?:EMITENTE|TRANSPORTADOR)[\s\S]{0,80}?(?:CNPJ|CPF)[:\s]*([\d./-]{14,18})/i);
+  const mEmitCnpj =
+    text.match(/(?:EMITENTE|TRANSPORTADOR)[\s\S]{0,80}?(?:CNPJ|CPF)[:\s]*([\d./-]{14,18})/i) ||
+    text.match(/TRANSCUNHA[\s\S]{0,160}?CNPJ[:\s]*([\d./-]{14,18})/i) ||
+    text.match(/(36\.?203\.?306\/?000[1-4]-?\d{2})/);
   const cleanEmit = cleanLegalEntityName(mEmit?.[1]);
-  if (cleanEmit || mEmitCnpj) {
+  const resolvedEmitCnpj = mEmitCnpj?.[1]?.trim() || (keyMeta?.cnpj && keyMeta.cnpj.length === 14 ? keyMeta.cnpj : undefined);
+  if (cleanEmit || resolvedEmitCnpj) {
     res.emitente = { 
-      razaoSocial: cleanEmit,
-      cnpjCpf: mEmitCnpj?.[1]?.trim()
+      razaoSocial: cleanEmit || (resolvedEmitCnpj?.replace(/\D/g, '').startsWith('36203306') ? 'TRANSCUNHA TRANSPORTES E LOGISTICA LTDA' : undefined),
+      cnpjCpf: resolvedEmitCnpj
     };
   }
 

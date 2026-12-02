@@ -27,6 +27,86 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_02_v2_118_50',
+    version: 'v2.118.50',
+    date: '02/12/2026',
+    title: 'Lucro Real da Operação: Prioridade ao Valor Real do CT-e no Frete Empresa',
+    summary: 'Alinhado o cálculo do Frete Empresa em operationalExpensesCalculator.ts para priorizar o valor real salvo em realProfitData.companyFreight, igual à Auditoria Atua TMS.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Frete Empresa no Lucro Real da Operação',
+        description: 'Removida a trava que descartava valores de realProfitData.companyFreight com diferença superior a R$ 5,00 em relação à tarifa × tonelada, unificando os totais com a Auditoria Atua TMS.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_02_v2_118_49',
+    version: 'v2.118.49',
+    date: '02/12/2026',
+    title: 'Leitura Automática do CNPJ de Faturamento pelo CT-e Anexado',
+    summary: 'O parser de CT-e passa a extrair e salvar o CNPJ emitente (e chave de acesso) diretamente do DACTE/CT-e para controlar o faturamento por CNPJ/Filial, mantendo intacta a regra de agência e comissão do operador.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Extração do CNPJ Emitente no CT-e (DACTE / Chave de Acesso)',
+        description: 'Ao anexar ou sincronizar um CT-e, o sistema identifica automaticamente qual CNPJ da Transcunha emitiu o documento (0001-92, 0002-73, 0004-35 ou 0003-54) e grava em cte_issuer_cnpj.'
+      },
+      {
+        category: 'improvement',
+        title: 'Faturamento por CNPJ sem Alterar Comissão da Agência',
+        description: 'A apuração de CNPJ faturador na Planilha e no Resultado Financeiro prioriza o CNPJ do CT-e sem alterar o vínculo de agência/operador responsável pela comissão do embarque.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_02_v2_118_48',
+    version: 'v2.118.48',
+    date: '02/12/2026',
+    title: '1º Resultado Financeiro: Faturamento por CNPJ (Filial) em Paralelo',
+    summary: 'Adicionado dentro do quadro Faturamento um informativo paralelo detalhando o valor faturado e a quantidade de veículos por CNPJ/Filial (Matriz MG, Filial SP, Filial GO e Filial PR), independente do operador.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Faturamento por CNPJ (Filial) no 1º Resultado Financeiro',
+        description: 'Exibe em paralelo ao faturamento por agência/operador o total efetivamente faturado por cada CNPJ emissor do CT-e (0001-92, 0002-73, 0004-35 e 0003-54).'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_02_v2_118_47',
+    version: 'v2.118.47',
+    date: '02/12/2026',
+    title: 'Planilha de Controladoria: Coluna INSS / SEST SENAT igual ao Resultado Financeiro',
+    summary: 'Alinhada a coluna INSS / SEST SENAT da Planilha de Controladoria para somar INSS + SEST/SENAT de motoristas PF (TAC), igual ao card IN 22 (PF) do Resultado Financeiro.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Cálculo Unificado de INSS + SEST/SENAT (PF/TAC)',
+        description: 'A coluna INSS / SEST SENAT agora soma ambos os tributos retidos (INSS + SEST/SENAT), batendo exatamente com o total exibido em IN 22 (PF) no 1º Resultado Financeiro.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_02_v2_118_46',
+    version: 'v2.118.46',
+    date: '02/12/2026',
+    title: 'Financeiro: Baixa Automática de Recebidos e Pagos por Comprovante',
+    summary: 'Os indicadores A Receber e A Pagar no cabeçalho do Financeiro e nas abas passam a desconsiderar títulos já recebidos (incluindo Finalizado/Controladoria) e fretes/contas com comprovante de Adiantamento ou Saldo anexado.',
+    items: [
+      {
+        category: 'fix',
+        title: 'A Receber vs Recebido (Controladoria e Contas a Receber)',
+        description: 'Embarques com status Finalizado ou marcados como Recebido na Controladoria/Contas a Receber deixam de compor o saldo A Receber.'
+      },
+      {
+        category: 'fix',
+        title: 'A Pagar vs Pago por Comprovante (Adiantamento e Saldo)',
+        description: 'Fretes motorista com comprovante de Adiantamento e/ou Saldo anexado (e contas com comprovante) são abatidos automaticamente do saldo A Pagar e marcados como Pago.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_02_v2_118_45',
     version: 'v2.118.45',
     date: '02/12/2026',
