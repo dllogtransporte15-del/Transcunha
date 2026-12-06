@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type { ProfilePermissions, Page, CrudPermissions, User } from '../types';
 import { UserProfile } from '../types';
-import { isDemoUser, isDeveloperUser, isAdminUser, filterVisibleUsers } from '../auth';
+import { isDemoUser, isDeveloperUser, isAdminUser, filterVisibleUsers, can, INITIAL_PERMISSIONS } from '../auth';
 import { Copy, RotateCcw } from 'lucide-react';
 
 interface PermissionsModalProps {
@@ -94,7 +94,7 @@ const READ_ONLY_PAGES = [
   'dashboard', 'reports', 'appearance', 'ai-assistant', 
   'operational-map', 'shipment-history', 'load-history', 
   'tools-history', 'freight-offers-history', 'system-monitor',
-  'corporate-email', 'farol-atr',
+  'farol-atr',
   'financial-result-1', 'financial-result-2', 'financial-result-3', 'financial-control-fiscal'
 ] as Page[];
 
@@ -116,11 +116,67 @@ const PermissionsModal: React.FC<PermissionsModalProps> = ({
   const [editableUserPermissions, setEditableUserPermissions] = useState<{ [key in Page]?: CrudPermissions }>({});
   const [selectedUserId, setSelectedUserId] = useState<string>('');
 
+  const buildEffectiveUserPermissions = (targetUser: User): { [key in Page]?: CrudPermissions } => {
+    const result: { [key in Page]?: CrudPermissions } = {};
+    CATEGORIES.forEach(cat => {
+      cat.pages.forEach(page => {
+        const isReadOnly = READ_ONLY_PAGES.includes(page);
+        result[page] = {
+          read: can('read', targetUser, page, permissions),
+          create: isReadOnly ? false : can('create', targetUser, page, permissions),
+          update: isReadOnly ? false : can('update', targetUser, page, permissions),
+          delete: isReadOnly ? false : can('delete', targetUser, page, permissions),
+        };
+      });
+    });
+    return result;
+  };
+
+  const buildEffectiveProfilePermissions = (basePerms: ProfilePermissions): ProfilePermissions => {
+    const merged: ProfilePermissions = {};
+    Object.values(UserProfile).forEach(profile => {
+      const profileMap: { [key in Page]?: CrudPermissions } = {};
+      const savedProfile = basePerms[profile] || {};
+      const initialProfile = INITIAL_PERMISSIONS[profile] || {};
+      const finBase = savedProfile['financial'] || initialProfile['financial'];
+      const isInternalProfile =
+        profile !== UserProfile.Cliente &&
+        profile !== UserProfile.Motorista &&
+        profile !== UserProfile.Embarcador &&
+        profile !== UserProfile.Demonstracao;
+
+      CATEGORIES.forEach(cat => {
+        cat.pages.forEach(page => {
+          const isReadOnly = READ_ONLY_PAGES.includes(page);
+          let p = savedProfile[page] || initialProfile[page];
+          if (!p && page.startsWith('financial-') && finBase) {
+            p = finBase;
+          }
+          if (!p && page === 'corporate-email' && isInternalProfile) {
+            p = { read: true, create: false, update: false, delete: false };
+          }
+          profileMap[page] = p
+            ? {
+                read: Boolean(p.read),
+                create: isReadOnly ? false : Boolean(p.create),
+                update: isReadOnly ? false : Boolean(p.update),
+                delete: isReadOnly ? false : Boolean(p.delete),
+              }
+            : { read: false, create: false, update: false, delete: false };
+        });
+      });
+      merged[profile] = profileMap;
+    });
+    return merged;
+  };
+
   useEffect(() => {
     if (isOpen) {
-      setEditableProfilePermissions(JSON.parse(JSON.stringify(permissions)));
+      setEditableProfilePermissions(buildEffectiveProfilePermissions(permissions));
       const firstNonAdminUser = filterVisibleUsers(users, currentUser).find(u => u.profile !== UserProfile.Admin && !isDeveloperUser(u) && (isAdminUser(currentUser) || !isDemoUser(u)));
-      if (firstNonAdminUser) setSelectedUserId(firstNonAdminUser.id);
+      if (firstNonAdminUser) {
+        setSelectedUserId(prev => prev && users.some(u => u.id === prev) ? prev : firstNonAdminUser.id);
+      }
     }
   }, [permissions, isOpen, users]);
 
@@ -128,25 +184,7 @@ const PermissionsModal: React.FC<PermissionsModalProps> = ({
     if (mode === 'user' && selectedUserId) {
       const user = users.find(u => u.id === selectedUserId);
       if (user) {
-        const basePerms = user.customPermissions
-          ? JSON.parse(JSON.stringify(user.customPermissions))
-          : JSON.parse(JSON.stringify(permissions[user.profile] || {}));
-
-        // Pre-popula sub-janelas do Financeiro com a permissão geral 'financial' caso ainda não tenham regra específica
-        const finFallback = basePerms['financial'];
-        if (finFallback) {
-          const finSubPages: Page[] = [
-            'financial-payables', 'financial-receivables', 'financial-invoices', 'financial-ofx',
-            'financial-result-1', 'financial-result-2', 'financial-result-3',
-            'financial-control-shipments', 'financial-control-banking', 'financial-control-fiscal'
-          ];
-          finSubPages.forEach(sp => {
-            if (!basePerms[sp]) {
-              basePerms[sp] = { ...finFallback };
-            }
-          });
-        }
-        setEditableUserPermissions(basePerms);
+        setEditableUserPermissions(buildEffectiveUserPermissions(user));
       }
     }
   }, [selectedUserId, mode, users, permissions]);
@@ -237,13 +275,7 @@ const PermissionsModal: React.FC<PermissionsModalProps> = ({
     if (!sourceUserId) return;
     const sourceUser = users.find(u => u.id === sourceUserId);
     if (!sourceUser) return;
-
-    if (sourceUser.customPermissions && Object.keys(sourceUser.customPermissions).length > 0) {
-      setEditableUserPermissions(JSON.parse(JSON.stringify(sourceUser.customPermissions)));
-    } else {
-      const sourceProfilePerms = permissions[sourceUser.profile] || {};
-      setEditableUserPermissions(JSON.parse(JSON.stringify(sourceProfilePerms)));
-    }
+    setEditableUserPermissions(buildEffectiveUserPermissions(sourceUser));
   };
 
   const handleSave = () => {

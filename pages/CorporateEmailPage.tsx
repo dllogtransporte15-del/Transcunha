@@ -8,9 +8,10 @@ import type {
   CorporateEmailStatus,
   FiscalDocument,
   Client,
-  Branch
+  Branch,
+  ProfilePermissions
 } from '../types';
-import { isDeveloperUser, filterVisibleUsers, getUserJobFunction } from '../auth';
+import { isDeveloperUser, filterVisibleUsers, getUserJobFunction, can, INITIAL_PERMISSIONS } from '../auth';
 import {
   corporateEmailService,
   DEFAULT_EMAIL_SERVER_CONFIG,
@@ -60,6 +61,7 @@ interface CorporateEmailPageProps {
   companyLogo?: string | null;
   clients?: Client[];
   branches?: Branch[];
+  profilePermissions?: ProfilePermissions;
 }
 
 const DEPARTMENT_COLORS: Record<CorporateEmailDepartment, { bg: string; text: string; border: string }> = {
@@ -106,8 +108,12 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
   companyLogo,
   clients = [],
   branches = [],
+  profilePermissions = INITIAL_PERMISSIONS,
 }) => {
   const { showToast } = useToast();
+  const canCreateEmail = can('create', currentUser, 'corporate-email', profilePermissions);
+  const canEditEmail = can('update', currentUser, 'corporate-email', profilePermissions);
+  const canDeleteEmail = can('delete', currentUser, 'corporate-email', profilePermissions);
 
   // State: Dados principais
   const [accounts, setAccounts] = useState<CorporateEmailAccount[]>([]);
@@ -564,13 +570,15 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
             <ExternalLink className="w-4 h-4" />
             <span>Webmail</span>
           </a>
-          <button
-            onClick={() => handleOpenAccountModal()}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-600/30 transition-all cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nova Conta</span>
-          </button>
+          {canCreateEmail && (
+            <button
+              onClick={() => handleOpenAccountModal()}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-600/30 transition-all cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nova Conta</span>
+            </button>
+          )}
         </div>
       </Header>
 
@@ -666,14 +674,16 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                 <Mail className="w-3.5 h-3.5" />
                 <span>Abrir Webmail</span>
               </a>
-              <button
-                onClick={() => handleOpenAccountModal()}
-                className="py-2 px-3 bg-blue-500/80 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
-                title="Criar nova conta de e-mail corporativo"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Nova</span>
-              </button>
+              {canCreateEmail && (
+                <button
+                  onClick={() => handleOpenAccountModal()}
+                  className="py-2 px-3 bg-blue-500/80 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                  title="Criar nova conta de e-mail corporativo"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nova</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1035,20 +1045,24 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                                 >
                                   <Sparkles className="w-4 h-4" />
                                 </button>
-                                <button
-                                  onClick={() => handleOpenAccountModal(account)}
-                                  title="Editar Conta"
-                                  className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
-                                >
-                                  <Edit3 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => handleDeleteAccount(account.id, account.email)}
-                                  title="Excluir Conta"
-                                  className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                {canEditEmail && (
+                                  <button
+                                    onClick={() => handleOpenAccountModal(account)}
+                                    title="Editar Conta"
+                                    className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+                                )}
+                                {canDeleteEmail && (
+                                  <button
+                                    onClick={() => handleDeleteAccount(account.id, account.email)}
+                                    title="Excluir Conta"
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
                               </div>
                             </td>
 

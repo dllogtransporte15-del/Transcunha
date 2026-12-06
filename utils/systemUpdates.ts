@@ -27,6 +27,39 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_05_v2_118_71',
+    version: 'v2.118.71',
+    date: '05/12/2026',
+    title: 'Permissões de Criar, Editar e Excluir no E-mail Corporativo',
+    summary: 'Habilitadas as caixas Criar, Editar e Excluir para o E-mail Corporativo no Gerenciar Permissões, permitindo liberação manual por usuário ou perfil sem conceder automaticamente a quem não possui.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Controle Granular no E-mail Corporativo',
+        description: 'Removido o bloqueio de Somente Leitura em E-mail Corporativo nas permissões; criação, edição e exclusão de contas agora respeitam as permissões configuradas sem liberação automática.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_70',
+    version: 'v2.118.70',
+    date: '05/12/2026',
+    title: 'Correção Efetiva do Gerenciar Permissões (Por Perfil e Por Usuário)',
+    summary: 'O modal Gerenciar Permissões agora exibe pré-marcadas todas as permissões efetivas que o usuário ou perfil já possui e aplica/persiste corretamente as alterações.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Pré-carregamento das Permissões Efetivas no Modal',
+        description: 'Corrigido o bug em que metadados salvos em user.permissions ocultavam as permissões herdadas do perfil, fazendo as caixas aparecerem desmarcadas.'
+      },
+      {
+        category: 'fix',
+        title: 'Aplicação Efetiva de Regras por Usuário e Perfil',
+        description: 'Regras de E-mail Corporativo por perfil, exceções customizadas de Gerenciadora de Risco e atualização imediata da sessão ao salvar permissões.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_05_v2_118_69',
     version: 'v2.118.69',
     date: '05/12/2026',

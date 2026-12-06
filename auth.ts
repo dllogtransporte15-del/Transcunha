@@ -213,11 +213,11 @@ export const can = (
     Boolean(user.email && (user.email.toLowerCase().includes('samanta') || user.email.toLowerCase().includes('samantha')));
 
   if (isGerenciadora) {
-    if (page === 'financial' || page.startsWith('financial-') || page === 'reports') return false;
-    if (action === 'delete') return false;
     if (user.customPermissions && user.customPermissions[page]) {
       return Boolean(user.customPermissions[page]![action]);
     }
+    if (page === 'financial' || page.startsWith('financial-') || page === 'reports') return false;
+    if (action === 'delete') return false;
     return true;
   }
 
@@ -229,13 +229,17 @@ export const can = (
     return user.customPermissions[page]![action];
   }
 
-  // E-mail Corporativo: se não houver regra customizada no usuário, liberado para internos (exceto Embarcador)
+  // E-mail Corporativo: se não houver regra customizada no usuário nem no perfil, liberado para internos (exceto Embarcador)
   if (page === 'corporate-email') {
     if (user.profile === UserProfile.Embarcador || (user.profile as string) === 'Embarcador') {
       return false;
     }
+    const profileEmailPerms = permissions[user.profile]?.['corporate-email'] ?? INITIAL_PERMISSIONS[user.profile]?.['corporate-email'];
+    if (profileEmailPerms) {
+      return Boolean(profileEmailPerms[action]);
+    }
     if (isInternalUser(user)) {
-      return true;
+      return action === 'read';
     }
     return false;
   }
