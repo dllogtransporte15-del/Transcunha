@@ -16,9 +16,11 @@ import {
   RotateCcw,
   Sparkles,
   Layers,
-  ArrowUpDown
+  ArrowUpDown,
+  History
 } from 'lucide-react';
 import RiskQueryTypeFormModal from '../components/RiskQueryTypeFormModal';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface RiskQueryTypesPageProps {
   riskQueryOptions: RiskQueryOption[];
@@ -27,6 +29,7 @@ interface RiskQueryTypesPageProps {
   onRestoreDefaults?: () => Promise<void> | void;
   currentUser: User;
   profilePermissions: ProfilePermissions;
+  users?: User[];
 }
 
 const RiskQueryTypesPage: React.FC<RiskQueryTypesPageProps> = ({
@@ -36,9 +39,11 @@ const RiskQueryTypesPage: React.FC<RiskQueryTypesPageProps> = ({
   onRestoreDefaults,
   currentUser,
   profilePermissions,
+  users = [],
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [optionToEdit, setOptionToEdit] = useState<RiskQueryOption | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<RiskQueryOption | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'inactive'>('all');
 
@@ -320,6 +325,14 @@ const RiskQueryTypesPage: React.FC<RiskQueryTypesPageProps> = ({
                     {/* Ações */}
                     <td className="px-6 py-4 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryTarget(option)}
+                          className="p-1.5 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/30 rounded-lg transition-colors"
+                          title="Histórico de Ações"
+                        >
+                          <History className="w-4 h-4" />
+                        </button>
                         {canUpdate && (
                           <button
                             onClick={() => handleEdit(option)}
@@ -355,6 +368,16 @@ const RiskQueryTypesPage: React.FC<RiskQueryTypesPageProps> = ({
         onSave={onSaveOption}
         optionToEdit={optionToEdit}
         existingCount={riskQueryOptions.length}
+      />
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(historyTarget)}
+        onClose={() => setHistoryTarget(null)}
+        entityType="risk_query_type"
+        entityId={historyTarget?.id || null}
+        entityLabel={historyTarget?.name}
+        createdAt={historyTarget?.createdAt}
+        users={users}
       />
     </div>
   );

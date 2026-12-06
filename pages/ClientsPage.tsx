@@ -8,6 +8,7 @@ import type { Client, User, ProfilePermissions, LoadingOrderModel } from '../typ
 import { PaymentMethod } from '../types';
 import { can } from '../auth';
 import { Merge, Plus, Upload, Download } from 'lucide-react';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface ClientsPageProps {
   clients: Client[];
@@ -18,6 +19,7 @@ interface ClientsPageProps {
   currentUser: User;
   profilePermissions: ProfilePermissions;
   loadingOrderModels?: LoadingOrderModel[];
+  users?: User[];
 }
 
 const ClientsPage: React.FC<ClientsPageProps> = ({
@@ -29,10 +31,12 @@ const ClientsPage: React.FC<ClientsPageProps> = ({
   currentUser,
   profilePermissions,
   loadingOrderModels,
+  users = [],
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
   const [clientToEdit, setClientToEdit] = useState<Client | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<Client | null>(null);
   const [filters, setFilters] = useState<ClientFilters>({
     id: '',
     nomeFantasia: '',
@@ -233,7 +237,17 @@ const ClientsPage: React.FC<ClientsPageProps> = ({
         clients={filteredClients} 
         onEdit={canUpdate ? handleEditClient : undefined} 
         onDelete={canDelete ? handleDeleteClient : undefined} 
+        onShowActionHistory={setHistoryTarget}
         loadingOrderModels={loadingOrderModels}
+      />
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(historyTarget)}
+        onClose={() => setHistoryTarget(null)}
+        entityType="client"
+        entityId={historyTarget?.id || null}
+        entityLabel={historyTarget?.nomeFantasia || historyTarget?.razaoSocial}
+        users={users}
       />
 
       <ClientFormModal

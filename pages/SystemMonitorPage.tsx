@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import Header from '../components/Header';
-import { Activity, CheckCircle2, AlertCircle, RefreshCw, Code, Database, Globe } from 'lucide-react';
+import { Activity, CheckCircle2, AlertCircle, RefreshCw, Code, Database, Globe, History } from 'lucide-react';
 import { supabase } from '../supabase';
 import { UserProfile } from '../types';
 
 import type { User, ProfilePermissions, Branch } from '../types';
 import { OperatorAccessMonitor } from '../components/OperatorAccessMonitor';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface ServiceStatus {
   name: string;
@@ -30,6 +31,7 @@ const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, prof
   });
   const [lastCheck, setLastCheck] = useState<Date>(new Date());
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const checkStatus = async () => {
     setIsRefreshing(true);
@@ -126,14 +128,24 @@ const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, prof
                 <h2 className="text-xl font-bold text-gray-800 dark:text-white">Estado dos Serviços</h2>
                 <p className="text-sm text-gray-500 dark:text-gray-400">Verificação em tempo real da infraestrutura do sistema</p>
             </div>
-            <button 
-                onClick={checkStatus} 
-                disabled={isRefreshing}
-                className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 transition-all disabled:opacity-50"
-            >
-                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-                <span className="text-sm font-medium">Atualizar</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsHistoryOpen(true)}
+                className="p-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer"
+                title="Histórico de Ações do Sistema"
+              >
+                <History className="w-4 h-4" />
+              </button>
+              <button 
+                  onClick={checkStatus} 
+                  disabled={isRefreshing}
+                  className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700 transition-all disabled:opacity-50"
+              >
+                  <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  <span className="text-sm font-medium">Atualizar</span>
+              </button>
+            </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
@@ -261,6 +273,15 @@ const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, prof
             Transcunha Logística - Painel de Controle de Infraestrutura
         </p>
       </div>
+
+      <RegistrationHistoryModal
+        isOpen={isHistoryOpen}
+        onClose={() => setIsHistoryOpen(false)}
+        entityType="system_monitor"
+        entityId="global"
+        entityLabel="Configurações e Permissões do Sistema"
+        users={users}
+      />
     </div>
   );
 };

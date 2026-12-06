@@ -11,6 +11,7 @@ import {
   type OnlineOperatorPresence,
 } from '../services/operatorAccessService';
 import { filterVisibleUsers } from '../auth';
+import { toLocalYmd } from '../utils';
 import {
   Users,
   Activity,
@@ -126,13 +127,40 @@ export const OperatorAccessMonitor: React.FC<OperatorAccessMonitorProps> = ({
         .subscribe();
     }
 
+    const pollTimer = window.setInterval(() => {
+      void loadSnapshot();
+    }, 30 * 1000);
+
     return () => {
+      window.clearInterval(pollTimer);
       window.removeEventListener('transcunha:operator_presence_sync', syncPresenceState);
       if (!existingSync) {
         void supabase.removeChannel(syncChannel);
       }
     };
   }, [loadSnapshot]);
+
+  // Último log registrado por usuário (fallback caso lastSeenMap esteja defasado)
+  const latestLogByUser = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const log of logs) {
+      if (!log.timestamp) continue;
+      if (log.userId) {
+        const cur = map.get(log.userId);
+        if (!cur || new Date(log.timestamp).getTime() > new Date(cur).getTime()) {
+          map.set(log.userId, log.timestamp);
+        }
+      }
+      if (log.userEmail) {
+        const emailKey = `email:${log.userEmail.toLowerCase()}`;
+        const curE = map.get(emailKey);
+        if (!curE || new Date(log.timestamp).getTime() > new Date(curE).getTime()) {
+          map.set(emailKey, log.timestamp);
+        }
+      }
+    }
+    return map;
+  }, [logs]);
 
   // Lista de operadores internos visíveis
   const operatorsList = useMemo(() => {
@@ -143,7 +171,13 @@ export const OperatorAccessMonitor: React.FC<OperatorAccessMonitorProps> = ({
       .map(u => {
         const presence = onlineMap[u.id];
         const isOnline = Boolean(presence);
-        const lastSeen = presence?.lastActiveAt || lastSeenMap[u.id];
+        const candidates = [
+          presence?.lastActiveAt,
+          lastSeenMap[u.id],
+          latestLogByUser.get(u.id),
+          u.email ? latestLogByUser.get(`email:${u.email.toLowerCase()}`) : undefined,
+        ].filter(Boolean) as string[];
+        const lastSeen = candidates.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0];
         return {
           user: u,
           isOnline,
@@ -169,13 +203,16 @@ export const OperatorAccessMonitor: React.FC<OperatorAccessMonitorProps> = ({
         const tB = b.lastSeen ? new Date(b.lastSeen).getTime() : 0;
         return tB - tA;
       });
-  }, [users, currentUser, onlineMap, lastSeenMap, branchMap, searchTerm, statusFilter]);
+  }, [users, currentUser, onlineMap, lastSeenMap, latestLogByUser, branchMap, searchTerm, statusFilter]);
 
   const filteredLogs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return logs.filter(log => {
       if (eventFilter !== 'all' && log.event !== eventFilter) return false;
-      if (dateFilter && !log.timestamp.startsWith(dateFilter)) return false;
+      if (dateFilter) {
+        const logLocalYmd = log.timestamp ? toLocalYmd(new Date(log.timestamp)) : '';
+        if (logLocalYmd !== dateFilter) return false;
+      }
       if (q) {
         const matchName = (log.userName || '').toLowerCase().includes(q);
         const matchEmail = (log.userEmail || '').toLowerCase().includes(q);
@@ -190,8 +227,8 @@ export const OperatorAccessMonitor: React.FC<OperatorAccessMonitorProps> = ({
     const allOps = filterVisibleUsers(users, currentUser).filter(u => isOperatorTrackable(u));
     const onlineCount = allOps.filter(u => Boolean(onlineMap[u.id])).length;
     const offlineCount = Math.max(0, allOps.length - onlineCount);
-    const todayPrefix = new Date().toISOString().split('T')[0];
-    const todayLogins = logs.filter(l => l.timestamp.startsWith(todayPrefix)).length;
+    const todayPrefix = toLocalYmd(new Date());
+    const todayLogins = logs.filter(l => l.timestamp && toLocalYmd(new Date(l.timestamp)) === todayPrefix).length;
     return {
       totalOps: allOps.length,
       onlineCount,

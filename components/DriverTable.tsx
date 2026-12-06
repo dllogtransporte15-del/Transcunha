@@ -9,9 +9,10 @@ interface DriverTableProps {
   onEdit?: (driver: Driver) => void;
   onDelete?: (driverId: string) => void;
   onShowHistory?: (driver: Driver) => void;
+  onShowActionHistory?: (driver: Driver) => void;
 }
 
-const DriverTable: React.FC<DriverTableProps> = ({ drivers, owners, onEdit, onDelete, onShowHistory }) => {
+const DriverTable: React.FC<DriverTableProps> = ({ drivers, owners, onEdit, onDelete, onShowHistory, onShowActionHistory }) => {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 50;
 
@@ -93,7 +94,7 @@ const DriverTable: React.FC<DriverTableProps> = ({ drivers, owners, onEdit, onDe
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Proprietário</th>
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Status</th>
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Histórico</th>
-              {(onEdit || onDelete) && <th scope="col" className="relative px-6 py-3"><span className="sr-only">Ações</span></th>}
+              {(onEdit || onDelete || onShowActionHistory) && <th scope="col" className="relative px-6 py-3"><span className="sr-only">Ações</span></th>}
             </tr>
           </thead>
           <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
@@ -142,10 +143,20 @@ const DriverTable: React.FC<DriverTableProps> = ({ drivers, owners, onEdit, onDe
                     <History className="w-4 h-4" />
                   </button>
                 </td>
-                {(onEdit || onDelete) && (
-                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                {(onEdit || onDelete || onShowActionHistory) && (
+                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-3">
+                    {onShowActionHistory && (
+                      <button
+                        type="button"
+                        onClick={() => onShowActionHistory(driver)}
+                        className="inline-flex items-center p-1.5 text-amber-600 hover:text-amber-800 hover:bg-amber-50 dark:text-amber-400 dark:hover:text-amber-300 dark:hover:bg-amber-950/40 rounded-lg transition-colors align-middle"
+                        title="Histórico de Ações"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
+                    )}
                     {onEdit && <button onClick={() => onEdit(driver)} className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300">Editar</button>}
-                    {onDelete && <button onClick={() => onDelete(driver.id)} className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 ml-4">Excluir</button>}
+                    {onDelete && <button onClick={() => onDelete(driver.id)} className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300">Excluir</button>}
                   </td>
                 )}
               </tr>

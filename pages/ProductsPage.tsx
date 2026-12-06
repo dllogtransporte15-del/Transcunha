@@ -3,6 +3,8 @@ import Header from '../components/Header';
 import type { Product, User, ProfilePermissions } from '../types';
 import { ProductUnit } from '../types';
 import { can } from '../auth';
+import { History } from 'lucide-react';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface ProductsPageProps {
   products: Product[];
@@ -10,6 +12,7 @@ interface ProductsPageProps {
   onDeleteProduct: (productId: string) => void;
   currentUser: User;
   profilePermissions: ProfilePermissions;
+  users?: User[];
 }
 
 const UNIT_LABELS: Record<ProductUnit, string> = {
@@ -179,9 +182,11 @@ const ProductsPage: React.FC<ProductsPageProps> = ({
   onDeleteProduct,
   currentUser,
   profilePermissions,
+  users = [],
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState<Product | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<Product | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
   const canCreate = can('create', currentUser, 'products', profilePermissions);
@@ -293,6 +298,14 @@ const ProductsPage: React.FC<ProductsPageProps> = ({
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setHistoryTarget(product)}
+                        className="p-1.5 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/30 rounded-lg transition-colors inline-flex items-center"
+                        title="Histórico de Ações"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
                       {canUpdate && (
                         <button
                           onClick={() => handleEdit(product)}
@@ -323,6 +336,15 @@ const ProductsPage: React.FC<ProductsPageProps> = ({
         onClose={() => setIsModalOpen(false)}
         onSave={onSaveProduct}
         productToEdit={productToEdit}
+      />
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(historyTarget)}
+        onClose={() => setHistoryTarget(null)}
+        entityType="product"
+        entityId={historyTarget?.id || null}
+        entityLabel={historyTarget?.name}
+        users={users}
       />
     </>
   );

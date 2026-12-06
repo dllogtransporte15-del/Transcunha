@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, ArrowUpDown, Building2, ChevronDown, ChevronUp, MapPin, FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ArrowUpDown, Building2, ChevronDown, ChevronUp, MapPin, FileText, History } from 'lucide-react';
 import type { Client, LoadingOrderModel } from '../types';
 import { getLoadingOrderModelName } from '../types';
 
@@ -7,10 +7,11 @@ interface ClientTableProps {
   clients: Client[];
   onEdit?: (client: Client) => void;
   onDelete?: (clientId: string) => void;
+  onShowActionHistory?: (client: Client) => void;
   loadingOrderModels?: LoadingOrderModel[];
 }
 
-const ClientTable: React.FC<ClientTableProps> = ({ clients, onEdit, onDelete, loadingOrderModels }) => {
+const ClientTable: React.FC<ClientTableProps> = ({ clients, onEdit, onDelete, onShowActionHistory, loadingOrderModels }) => {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 50;
 
@@ -93,7 +94,7 @@ const ClientTable: React.FC<ClientTableProps> = ({ clients, onEdit, onDelete, lo
               <th scope="col" className="w-[16%] px-3 py-3 text-xs font-bold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                 Contato
               </th>
-              {(onEdit || onDelete) && (
+              {(onEdit || onDelete || onShowActionHistory) && (
                 <th scope="col" className="w-[10%] px-3 py-3 text-right text-xs font-bold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                   Ações
                 </th>
@@ -167,8 +168,18 @@ const ClientTable: React.FC<ClientTableProps> = ({ clients, onEdit, onDelete, lo
                         {client.email || '-'}
                       </div>
                     </td>
-                    {(onEdit || onDelete) && (
+                    {(onEdit || onDelete || onShowActionHistory) && (
                       <td className="px-3 py-3.5 align-middle text-right font-medium space-x-2 whitespace-nowrap">
+                        {onShowActionHistory && (
+                          <button
+                            type="button"
+                            onClick={() => onShowActionHistory(client)}
+                            className="inline-flex items-center p-1.5 text-amber-600 hover:text-amber-800 hover:bg-amber-50 dark:text-amber-400 dark:hover:text-amber-300 dark:hover:bg-amber-950/40 rounded-lg transition-colors align-middle"
+                            title="Histórico de Ações"
+                          >
+                            <History className="w-4 h-4" />
+                          </button>
+                        )}
                         {onEdit && (
                           <button
                             onClick={() => onEdit(client)}

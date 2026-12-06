@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Owner, Vehicle, Driver } from '../types';
-import { Truck, User, CreditCard, Edit3, Trash2, Copy, Check } from 'lucide-react';
+import { Truck, User, CreditCard, Edit3, Trash2, Copy, Check, History } from 'lucide-react';
 
 interface OwnerTableProps {
   owners: Owner[];
@@ -8,9 +8,10 @@ interface OwnerTableProps {
   drivers?: Driver[];
   onEdit?: (owner: Owner) => void;
   onDelete?: (ownerId: string) => void;
+  onShowActionHistory?: (owner: Owner) => void;
 }
 
-const OwnerTable: React.FC<OwnerTableProps> = ({ owners, vehicles = [], drivers = [], onEdit, onDelete }) => {
+const OwnerTable: React.FC<OwnerTableProps> = ({ owners, vehicles = [], drivers = [], onEdit, onDelete, onShowActionHistory }) => {
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
 
   const handleCopy = (id: string, e: React.MouseEvent) => {
@@ -44,8 +45,8 @@ const OwnerTable: React.FC<OwnerTableProps> = ({ owners, vehicles = [], drivers 
               <th scope="col" className="px-5 py-3.5 text-center text-xs font-bold text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                 Resumo de Vínculos
               </th>
-              {(onEdit || onDelete) && (
-                <th scope="col" className="px-5 py-3.5 text-right text-xs font-bold text-gray-500 dark:text-gray-300 uppercase tracking-wider w-36">
+              {(onEdit || onDelete || onShowActionHistory) && (
+                <th scope="col" className="px-5 py-3.5 text-right text-xs font-bold text-gray-500 dark:text-gray-300 uppercase tracking-wider w-44">
                   Ações
                 </th>
               )}
@@ -144,8 +145,18 @@ const OwnerTable: React.FC<OwnerTableProps> = ({ owners, vehicles = [], drivers 
                     </td>
 
                     {/* Ações */}
-                    {(onEdit || onDelete) && (
+                    {(onEdit || onDelete || onShowActionHistory) && (
                       <td className="px-5 py-4 whitespace-nowrap text-right text-xs font-bold space-x-2" onClick={(e) => e.stopPropagation()}>
+                        {onShowActionHistory && (
+                          <button
+                            type="button"
+                            onClick={() => onShowActionHistory(owner)}
+                            className="inline-flex items-center p-1.5 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/40 transition-colors"
+                            title="Histórico de Ações"
+                          >
+                            <History className="w-4 h-4" />
+                          </button>
+                        )}
                         {onEdit && (
                           <button 
                             type="button"

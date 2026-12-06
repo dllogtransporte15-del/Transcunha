@@ -6,6 +6,7 @@ import UserFilter, { UserFilters } from '../components/UserFilter';
 import UserFormModal from '../components/UserFormModal';
 import PermissionsModal from '../components/PermissionsModal';
 import UserAccessViewerModal from '../components/UserAccessViewerModal';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 import type { 
   User, ProfilePermissions, Client, Branch, Cargo, Shipment, Owner, 
   Driver, Vehicle, Product, FreightOffer, RiskQueryOption, Ticket 
@@ -71,6 +72,7 @@ const UsersPage: React.FC<UsersPageProps> = ({
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [isPermissionsModalOpen, setIsPermissionsModalOpen] = useState(false);
   const [isAccessMonitorOpen, setIsAccessMonitorOpen] = useState(false);
+  const [actionHistoryTarget, setActionHistoryTarget] = useState<User | null>(null);
   const [userToEdit, setUserToEdit] = useState<User | null>(null);
   const [userToInspect, setUserToInspect] = useState<User | null>(null);
   const [filters, setFilters] = useState<UserFilters>({
@@ -303,6 +305,7 @@ const UsersPage: React.FC<UsersPageProps> = ({
         onEdit={canUpdateUser ? handleEditUser : undefined} 
         onDelete={canDeleteUser ? handleDeleteUser : undefined}
         onInspectUser={isAdmin ? (user) => setUserToInspect(user) : undefined}
+        onShowActionHistory={setActionHistoryTarget}
         clients={clients}
         branches={branches}
         showAppOptionColumn={activeTab === 'internal' || activeTab === 'all'}
@@ -320,6 +323,15 @@ const UsersPage: React.FC<UsersPageProps> = ({
         defaultProfile={defaultProfileForNewUser}
         availableProfiles={availableProfiles}
         currentUser={currentUser}
+      />
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(actionHistoryTarget)}
+        onClose={() => setActionHistoryTarget(null)}
+        entityType="user"
+        entityId={actionHistoryTarget?.id || null}
+        entityLabel={actionHistoryTarget?.name}
+        users={visibleUsersList}
       />
       
       <PermissionsModal

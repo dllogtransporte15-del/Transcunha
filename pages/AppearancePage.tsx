@@ -1,8 +1,10 @@
 
-import React from 'react';
+import React, { useState } from 'react';
 import Header from '../components/Header';
 import ImageUploader from '../components/ImageUploader';
-import { Moon, Sun, CheckCircle2, Sparkles, Monitor } from 'lucide-react';
+import { Moon, Sun, CheckCircle2, Sparkles, Monitor, History } from 'lucide-react';
+import type { User } from '../types';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface AppearancePageProps {
   currentLogo: string | null;
@@ -11,6 +13,7 @@ interface AppearancePageProps {
   onSaveTheme: (themeBase64: string) => void;
   themeMode?: 'dark' | 'light';
   onThemeModeChange?: (mode: 'dark' | 'light') => void;
+  users?: User[];
 }
 
 const AppearancePage: React.FC<AppearancePageProps> = ({ 
@@ -19,11 +22,23 @@ const AppearancePage: React.FC<AppearancePageProps> = ({
   currentTheme, 
   onSaveTheme,
   themeMode = 'dark',
-  onThemeModeChange
+  onThemeModeChange,
+  users = []
 }) => {
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+
   return (
     <>
-      <Header title="Gestão de Aparência" />
+      <Header title="Gestão de Aparência">
+        <button
+          type="button"
+          onClick={() => setIsHistoryOpen(true)}
+          className="p-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer"
+          title="Histórico de Ações"
+        >
+          <History className="w-4 h-4" />
+        </button>
+      </Header>
       <div className="space-y-8">
         {/* Escolha do Fundo: Escuro ou Claro */}
         <div className="p-6 rounded-2xl bg-white dark:bg-[#0b1328]/85 border border-slate-200 dark:border-slate-700/60 shadow-xl backdrop-blur-xl transition-all">
@@ -149,6 +164,15 @@ const AppearancePage: React.FC<AppearancePageProps> = ({
           maxSizeMB={5}
         />
       </div>
+
+      <RegistrationHistoryModal
+        isOpen={isHistoryOpen}
+        onClose={() => setIsHistoryOpen(false)}
+        entityType="appearance"
+        entityId="global"
+        entityLabel="Gestão de Aparência"
+        users={users}
+      />
     </>
   );
 };

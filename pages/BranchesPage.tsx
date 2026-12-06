@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Plus, Edit2, Trash2, Building2, MapPin } from 'lucide-react';
+import { Plus, Edit2, Trash2, Building2, MapPin, History } from 'lucide-react';
 import type { Branch, User, ProfilePermissions } from '../types';
 import { UserProfile } from '../types';
 import { isDeveloperUser } from '../auth';
 import BranchFormModal from '../components/BranchFormModal';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface BranchesPageProps {
   branches: Branch[];
@@ -11,6 +12,7 @@ interface BranchesPageProps {
   onDeleteBranch: (branchId: string) => void;
   currentUser: User | null;
   profilePermissions: ProfilePermissions;
+  users?: User[];
 }
 
 const BranchesPage: React.FC<BranchesPageProps> = ({ 
@@ -18,10 +20,12 @@ const BranchesPage: React.FC<BranchesPageProps> = ({
   onSaveBranch, 
   onDeleteBranch, 
   currentUser, 
-  profilePermissions 
+  profilePermissions,
+  users = []
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [branchToEdit, setBranchToEdit] = useState<Branch | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<Branch | null>(null);
 
   const canManage = currentUser?.profile === UserProfile.Admin || currentUser?.profile === UserProfile.GerenciadoraDeRisco || isDeveloperUser(currentUser);
   const canDelete = currentUser?.profile === UserProfile.Admin || isDeveloperUser(currentUser);
@@ -80,26 +84,36 @@ const BranchesPage: React.FC<BranchesPageProps> = ({
                 <div className="bg-primary/10 dark:bg-primary/20 p-3 rounded-xl group-hover:scale-110 transition-transform duration-300">
                   <Building2 className="w-6 h-6 text-primary" />
                 </div>
-                {canManage && (
-                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button
-                      onClick={() => handleEdit(branch)}
-                      className="p-2 text-gray-400 hover:text-primary dark:hover:text-primary-light transition-colors hover:bg-primary/5 rounded-lg"
-                      title="Editar"
-                    >
-                      <Edit2 className="w-4 h-4" />
-                    </button>
-                    {canDelete && (
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setHistoryTarget(branch)}
+                    className="p-2 text-gray-400 hover:text-amber-500 transition-colors hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg"
+                    title="Histórico de Ações"
+                  >
+                    <History className="w-4 h-4" />
+                  </button>
+                  {canManage && (
+                    <>
                       <button
-                        onClick={() => onDeleteBranch(branch.id)}
-                        className="p-2 text-gray-400 hover:text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg"
-                        title="Excluir"
+                        onClick={() => handleEdit(branch)}
+                        className="p-2 text-gray-400 hover:text-primary dark:hover:text-primary-light transition-colors hover:bg-primary/5 rounded-lg"
+                        title="Editar"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Edit2 className="w-4 h-4" />
                       </button>
-                    )}
-                  </div>
-                )}
+                      {canDelete && (
+                        <button
+                          onClick={() => onDeleteBranch(branch.id)}
+                          className="p-2 text-gray-400 hover:text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg"
+                          title="Excluir"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -125,6 +139,16 @@ const BranchesPage: React.FC<BranchesPageProps> = ({
         onClose={() => setIsModalOpen(false)}
         onSave={onSaveBranch}
         branchToEdit={branchToEdit}
+      />
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(historyTarget)}
+        onClose={() => setHistoryTarget(null)}
+        entityType="branch"
+        entityId={historyTarget?.id || null}
+        entityLabel={historyTarget?.name}
+        createdAt={historyTarget?.createdAt}
+        users={users}
       />
     </div>
   );

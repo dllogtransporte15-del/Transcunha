@@ -27,6 +27,58 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_06_v2_118_74',
+    version: 'v2.118.74',
+    date: '06/12/2026',
+    title: 'Marco Inicial de Criação no Histórico & Botão Somente Ícone',
+    summary: 'O modal de Histórico de Ações agora exibe automaticamente a data de criação antiga (createdAt) em Filiais, Tipos de Consulta GR e Expedidor/Recebedor, e todos os botões de histórico exibem apenas o ícone.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Marco Inicial Automático (createdAt)',
+        description: 'Itens antigos de Filiais, Tipos de Consulta GR e Expedidor/Recebedor passam a mostrar a data de criação original como marco inicial na linha do tempo do histórico.'
+      },
+      {
+        category: 'improvement',
+        title: 'Botão de Histórico Somente com Símbolo',
+        description: 'Removido o texto "Histórico" dos botões de histórico de ações nos cadastros e configurações, mantendo apenas o ícone.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_06_v2_118_73',
+    version: 'v2.118.73',
+    date: '06/12/2026',
+    title: 'Histórico de Ações em Todas as Telas de Configurações',
+    summary: 'Adicionado o Histórico de Ações (criação, edição e exclusão) nas telas de Gerenciar Usuários, Filiais, Aparência e Monitoramento do Sistema.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Histórico em Usuários, Filiais, Aparência e Monitoramento',
+        description: 'Cada tela do menu Configurações agora registra e exibe o histórico completo de alterações com data, hora e responsável.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_06_v2_118_72',
+    version: 'v2.118.72',
+    date: '06/12/2026',
+    title: 'Monitoramento de Acessos Corrigido & Histórico de Ações nos Cadastros',
+    summary: 'Corrigida a sincronização de acessos e histórico dos operadores no Monitoramento em Tempo Real e adicionado Histórico de Ações em todos os cadastros do sistema.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Monitoramento de Acessos dos Operadores',
+        description: 'Eliminada a condição de corrida que sobrescrevia logs entre operadores simultâneos, corrigido o fuso horário dos filtros/contadores e mantido o canal de presença estável durante a navegação entre telas.'
+      },
+      {
+        category: 'feature',
+        title: 'Histórico de Ações em Todos os Cadastros',
+        description: 'Adicionado o registro e visualização de histórico de criação, edição e exclusão (no mesmo padrão de Cargas) para Clientes, Proprietários, Motoristas, Veículos, Expedidor/Recebedor, Produtos e Tipos de Consulta GR.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_05_v2_118_71',
     version: 'v2.118.71',
     date: '05/12/2026',

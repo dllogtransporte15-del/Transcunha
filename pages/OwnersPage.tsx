@@ -7,6 +7,7 @@ import OwnerFilter, { OwnerFilters } from '../components/OwnerFilter';
 import type { Owner, User, ProfilePermissions, Vehicle, Driver, Shipment } from '../types';
 import { OwnerType } from '../types';
 import { can } from '../auth';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface OwnersPageProps {
   owners: Owner[];
@@ -17,11 +18,13 @@ interface OwnersPageProps {
   vehicles?: Vehicle[];
   drivers?: Driver[];
   shipments?: Shipment[];
+  users?: User[];
 }
 
-const OwnersPage: React.FC<OwnersPageProps> = ({ owners, setOwners, onSaveOwner, currentUser, profilePermissions, vehicles = [], drivers = [], shipments = [] }) => {
+const OwnersPage: React.FC<OwnersPageProps> = ({ owners, setOwners, onSaveOwner, currentUser, profilePermissions, vehicles = [], drivers = [], shipments = [], users = [] }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [ownerToEdit, setOwnerToEdit] = useState<Owner | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<Owner | null>(null);
   const [filters, setFilters] = useState<OwnerFilters>({
     id: '',
     name: '',
@@ -185,6 +188,16 @@ const OwnersPage: React.FC<OwnersPageProps> = ({ owners, setOwners, onSaveOwner,
         drivers={drivers}
         onEdit={canUpdate ? handleEditOwner : undefined} 
         onDelete={canDelete ? handleDeleteOwner : undefined} 
+        onShowActionHistory={setHistoryTarget}
+      />
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(historyTarget)}
+        onClose={() => setHistoryTarget(null)}
+        entityType="owner"
+        entityId={historyTarget?.id || null}
+        entityLabel={historyTarget?.name}
+        users={users}
       />
 
       <OwnerFormModal

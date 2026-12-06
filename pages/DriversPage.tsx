@@ -11,6 +11,7 @@ import { can } from '../auth';
 import { ShieldCheck } from 'lucide-react';
 import { RdoNacionalModal } from '../components/RdoNacionalModal';
 import { SigaGrModal } from '../components/SigaGrModal';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 
 // For reading XLS files
@@ -25,6 +26,7 @@ interface DriversPageProps {
   profilePermissions: ProfilePermissions;
   shipments: Shipment[];
   cargos: Cargo[];
+  users?: User[];
 }
 
 const DriversPage: React.FC<DriversPageProps> = ({ 
@@ -35,7 +37,8 @@ const DriversPage: React.FC<DriversPageProps> = ({
   currentUser, 
   profilePermissions,
   shipments,
-  cargos
+  cargos,
+  users = []
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
@@ -43,6 +46,7 @@ const DriversPage: React.FC<DriversPageProps> = ({
   const [isSigaModalOpen, setIsSigaModalOpen] = useState(false);
   const [driverToEdit, setDriverToEdit] = useState<Driver | null>(null);
   const [selectedDriverForHistory, setSelectedDriverForHistory] = useState<Driver | null>(null);
+  const [actionHistoryTarget, setActionHistoryTarget] = useState<Driver | null>(null);
 
   
   const [filters, setFilters] = useState<DriverFilters>({
@@ -347,8 +351,18 @@ const DriversPage: React.FC<DriversPageProps> = ({
           onEdit={canUpdate ? handleEditDriver : undefined} 
           onDelete={canDelete ? handleDeleteDriver : undefined} 
           onShowHistory={handleShowHistory}
+          onShowActionHistory={setActionHistoryTarget}
         />
       </div>
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(actionHistoryTarget)}
+        onClose={() => setActionHistoryTarget(null)}
+        entityType="driver"
+        entityId={actionHistoryTarget?.id || null}
+        entityLabel={actionHistoryTarget?.name}
+        users={users}
+      />
 
       <DriverFormModal 
         isOpen={isModalOpen} 

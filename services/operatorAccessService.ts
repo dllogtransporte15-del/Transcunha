@@ -95,7 +95,35 @@ class OperatorAccessService {
     } catch {}
   }
 
+  private mergeSnapshots(a: OperatorAccessSnapshot, b: OperatorAccessSnapshot): OperatorAccessSnapshot {
+    const logMap = new Map<string, OperatorAccessLog>();
+    for (const l of [...(a.logs || []), ...(b.logs || [])]) {
+      if (l && l.id && l.timestamp) {
+        logMap.set(l.id, l);
+      }
+    }
+    const mergedLogs = Array.from(logMap.values())
+      .sort((x, y) => new Date(y.timestamp).getTime() - new Date(x.timestamp).getTime())
+      .slice(0, MAX_ACCESS_LOGS);
+
+    const mergedLastSeen: Record<string, string> = { ...(a.lastSeenMap || {}) };
+    for (const [uid, ts] of Object.entries(b.lastSeenMap || {})) {
+      if (!ts) continue;
+      const existing = mergedLastSeen[uid];
+      if (!existing || new Date(ts).getTime() > new Date(existing).getTime()) {
+        mergedLastSeen[uid] = ts;
+      }
+    }
+
+    return {
+      logs: mergedLogs,
+      lastSeenMap: mergedLastSeen,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
   async fetchRemoteSnapshot(): Promise<OperatorAccessSnapshot> {
+    const local = this.getLocalSnapshot();
     try {
       const { data, error } = await supabase
         .from('profile_permissions')
@@ -105,18 +133,18 @@ class OperatorAccessService {
 
       if (!error && data?.permissions) {
         const remote = data.permissions as OperatorAccessSnapshot;
-        const snapshot: OperatorAccessSnapshot = {
+        const remoteSnap: OperatorAccessSnapshot = {
           logs: Array.isArray(remote.logs) ? remote.logs : [],
           lastSeenMap: remote.lastSeenMap && typeof remote.lastSeenMap === 'object' ? remote.lastSeenMap : {},
           updatedAt: remote.updatedAt,
         };
-        this.saveLocalSnapshot(snapshot);
-        return snapshot;
+        this.saveLocalSnapshot(remoteSnap);
+        return remoteSnap;
       }
     } catch (err) {
       console.warn('[OperatorAccessService] Erro ao buscar histórico remoto:', err);
     }
-    return this.getLocalSnapshot();
+    return local;
   }
 
   async recordAccessEvent(
@@ -125,19 +153,28 @@ class OperatorAccessService {
   ): Promise<void> {
     if (!isOperatorTrackable(user)) return;
 
+    const nowMs = Date.now();
+    const cooldownKey = `transcunha_last_session_log_${user.id}`;
+
     // Evita flood de session_restore em reloads rápidos (mínimo 15 minutos entre restaurações do mesmo usuário)
     if (event === 'session_restore') {
-      const nowMs = Date.now();
-      const prevMs = this.lastSessionLogTime[user.id] || 0;
+      let prevMs = this.lastSessionLogTime[user.id] || 0;
+      try {
+        const stored = Number(localStorage.getItem(cooldownKey) || 0);
+        if (stored > prevMs) prevMs = stored;
+      } catch {}
       if (nowMs - prevMs < 15 * 60 * 1000) {
+        await this.updateLastSeen(user.id);
         return;
       }
-      this.lastSessionLogTime[user.id] = nowMs;
     }
 
-    const nowIso = new Date().toISOString();
+    this.lastSessionLogTime[user.id] = nowMs;
+    try { localStorage.setItem(cooldownKey, String(nowMs)); } catch {}
+
+    const nowIso = new Date(nowMs).toISOString();
     const newEntry: OperatorAccessLog = {
-      id: `acc_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: `acc_${nowMs}_${Math.random().toString(36).substring(2, 6)}`,
       userId: user.id,
       userName: user.name || 'Operador',
       userEmail: user.email || '',
@@ -150,16 +187,11 @@ class OperatorAccessService {
 
     try {
       const current = await this.fetchRemoteSnapshot();
-      const updatedLogs = [newEntry, ...current.logs].slice(0, MAX_ACCESS_LOGS);
-      const updatedLastSeen = {
-        ...current.lastSeenMap,
-        [user.id]: nowIso,
-      };
-      const nextSnapshot: OperatorAccessSnapshot = {
-        logs: updatedLogs,
-        lastSeenMap: updatedLastSeen,
+      const nextSnapshot = this.mergeSnapshots(current, {
+        logs: [newEntry],
+        lastSeenMap: { [user.id]: nowIso },
         updatedAt: nowIso,
-      };
+      });
 
       this.saveLocalSnapshot(nextSnapshot);
 
@@ -184,14 +216,11 @@ class OperatorAccessService {
     try {
       const nowIso = new Date().toISOString();
       const current = await this.fetchRemoteSnapshot();
-      const nextSnapshot: OperatorAccessSnapshot = {
-        ...current,
-        lastSeenMap: {
-          ...current.lastSeenMap,
-          [userId]: nowIso,
-        },
+      const nextSnapshot = this.mergeSnapshots(current, {
+        logs: [],
+        lastSeenMap: { [userId]: nowIso },
         updatedAt: nowIso,
-      };
+      });
       this.saveLocalSnapshot(nextSnapshot);
       await supabase.from('profile_permissions').upsert({
         id: SUPABASE_OPERATOR_ACCESS_RECORD_ID,

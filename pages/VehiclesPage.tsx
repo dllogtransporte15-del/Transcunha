@@ -8,6 +8,7 @@ import ShipmentHistoryModal from '../components/ShipmentHistoryModal';
 import type { Vehicle, Owner, User, ProfilePermissions, Shipment, Cargo } from '../types';
 import { VehicleSetType, VehicleBodyType, DriverClassification } from '../types';
 import { can } from '../auth';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface VehiclesPageProps {
   vehicles: Vehicle[];
@@ -18,6 +19,7 @@ interface VehiclesPageProps {
   profilePermissions: ProfilePermissions;
   shipments: Shipment[];
   cargos: Cargo[];
+  users?: User[];
 }
 
 const VehiclesPage: React.FC<VehiclesPageProps> = ({ 
@@ -28,12 +30,14 @@ const VehiclesPage: React.FC<VehiclesPageProps> = ({
   currentUser, 
   profilePermissions,
   shipments,
-  cargos
+  cargos,
+  users = []
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [vehicleToEdit, setVehicleToEdit] = useState<Vehicle | null>(null);
   const [selectedVehicleForHistory, setSelectedVehicleForHistory] = useState<Vehicle | null>(null);
+  const [actionHistoryTarget, setActionHistoryTarget] = useState<Vehicle | null>(null);
   
   const [filters, setFilters] = useState<VehicleFilters>({
     id: '',
@@ -185,8 +189,18 @@ const VehiclesPage: React.FC<VehiclesPageProps> = ({
           onEdit={canUpdate ? handleEditVehicle : undefined} 
           onDelete={canDelete ? handleDeleteVehicle : undefined} 
           onShowHistory={handleShowHistory}
+          onShowActionHistory={setActionHistoryTarget}
         />
       </div>
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(actionHistoryTarget)}
+        onClose={() => setActionHistoryTarget(null)}
+        entityType="vehicle"
+        entityId={actionHistoryTarget?.id || null}
+        entityLabel={actionHistoryTarget?.plate}
+        users={users}
+      />
 
       <VehicleFormModal 
         isOpen={isModalOpen} 

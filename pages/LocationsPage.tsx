@@ -5,8 +5,9 @@ import { can } from '../auth';
 import { isDemoUser } from '../auth';
 import { 
   MapPin, Plus, Search, Edit2, Trash2, Building2, Phone, 
-  MessageSquare, ExternalLink, ShieldCheck, CheckCircle2, X, Check
+  MessageSquare, ExternalLink, ShieldCheck, CheckCircle2, X, Check, History
 } from 'lucide-react';
+import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
 interface LocationsPageProps {
   locations: ExpedidorRecebedor[];
@@ -14,6 +15,7 @@ interface LocationsPageProps {
   onDeleteLocation: (id: string) => Promise<void> | void;
   currentUser: User | null;
   profilePermissions: ProfilePermissions;
+  users?: User[];
 }
 
 export default function LocationsPage({
@@ -21,12 +23,14 @@ export default function LocationsPage({
   onSaveLocation,
   onDeleteLocation,
   currentUser,
-  profilePermissions
+  profilePermissions,
+  users = []
 }: LocationsPageProps) {
   const isDemo = isDemoUser(currentUser);
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLocation, setEditingLocation] = useState<ExpedidorRecebedor | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<ExpedidorRecebedor | null>(null);
 
   // Form State
   const [name, setName] = useState('');
@@ -311,6 +315,14 @@ export default function LocationsPage({
                       {/* Ações */}
                       <td className="py-3 px-4 text-center">
                         <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setHistoryTarget(loc)}
+                            className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors"
+                            title="Histórico de Ações"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                          </button>
                           {canUpdate && (
                             <button
                               type="button"
@@ -529,6 +541,16 @@ export default function LocationsPage({
           </div>
         </div>
       )}
+
+      <RegistrationHistoryModal
+        isOpen={Boolean(historyTarget)}
+        onClose={() => setHistoryTarget(null)}
+        entityType="location"
+        entityId={historyTarget?.id || null}
+        entityLabel={historyTarget?.name}
+        createdAt={historyTarget?.createdAt}
+        users={users}
+      />
 
     </div>
   );

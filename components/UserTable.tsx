@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import type { User, Client, Branch } from '../types';
 import { UserProfile } from '../types';
 import { WhatsAppIcon } from './icons';
-import { Building2, Smartphone, PhoneOff, Eye, Mail, Copy, Check } from 'lucide-react';
+import { Building2, Smartphone, PhoneOff, Eye, Mail, Copy, Check, History } from 'lucide-react';
 import { useToast } from '../hooks/useToast';
 import { isDemoUser } from '../auth';
 
@@ -14,6 +14,7 @@ interface UserTableProps {
   onEdit?: (user: User) => void;
   onDelete?: (userId: string) => void;
   onInspectUser?: (user: User) => void;
+  onShowActionHistory?: (user: User) => void;
   clients?: Client[];
   branches?: Branch[];
   showAppOptionColumn?: boolean;
@@ -27,6 +28,7 @@ const UserTable: React.FC<UserTableProps> = ({
   onEdit, 
   onDelete, 
   onInspectUser, 
+  onShowActionHistory,
   clients, 
   branches,
   showAppOptionColumn = false, 
@@ -335,6 +337,16 @@ Qualquer dúvida, estamos à disposição! 🚛💨`;
                         </a>
                       )}
 
+                      {onShowActionHistory && (
+                        <button
+                          type="button"
+                          onClick={() => onShowActionHistory(user)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300 dark:hover:bg-amber-900/60 border border-amber-200 dark:border-amber-800 transition-all cursor-pointer"
+                          title="Histórico de Ações"
+                        >
+                          <History className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {onInspectUser && (
                         <button
                           type="button"

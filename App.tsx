@@ -12,6 +12,7 @@ import { INITIAL_PERMISSIONS, can, isDemoUser, isDeveloperUser, isAdminUser, fil
 import { useToast } from './hooks/useToast';
 import { getExpedidoresRecebedores, saveExpedidorRecebedor, deleteExpedidorRecebedor, syncLocationsFromCargos } from './utils/locationStorage';
 import { operatorAccessService, OPERATOR_PRESENCE_CHANNEL, isOperatorTrackable } from './services/operatorAccessService';
+import { registrationHistoryService } from './services/registrationHistoryService';
 
 // Lazy-loaded Page Imports (Code Splitting for Optimal Performance)
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
@@ -301,8 +302,20 @@ const App: React.FC = () => {
   }, [cargos]);
 
   const handleSaveLocation = async (locData: ExpedidorRecebedor | Omit<ExpedidorRecebedor, 'id' | 'createdAt'>) => {
+    const isEdit = 'id' in locData && Boolean(locData.id);
     const updated = await saveExpedidorRecebedor(locData);
     setLocations(updated);
+    const targetLoc = isEdit
+      ? updated.find(l => l.id === (locData as ExpedidorRecebedor).id)
+      : updated[0];
+    if (targetLoc) {
+      void registrationHistoryService.recordAction(
+        'location',
+        targetLoc.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} expedidor/recebedor "${targetLoc.name || targetLoc.id}".`,
+        currentUser
+      );
+    }
     showToast("Expedidor/Recebedor salvo com sucesso!", 'success');
   };
 
@@ -315,8 +328,15 @@ const App: React.FC = () => {
       showToast('Perfil Gerenciadora de Risco não possui permissão para excluir registros.', 'warning');
       return;
     }
+    const existingLoc = locations.find(l => l.id === id);
     const updated = await deleteExpedidorRecebedor(id);
     setLocations(updated);
+    void registrationHistoryService.recordAction(
+      'location',
+      id,
+      `Excluiu expedidor/recebedor "${existingLoc?.name || id}".`,
+      currentUser
+    );
     showToast("Local removido com sucesso!", 'info');
   };
 
@@ -409,6 +429,7 @@ const App: React.FC = () => {
       return;
     }
     try {
+      const isEdit = 'id' in optionData && Boolean(optionData.id);
       const saved = await upsertRiskQueryOption(optionData);
       setRiskQueryOptions(prev => {
         const index = prev.findIndex(o => o.id === saved.id);
@@ -419,6 +440,12 @@ const App: React.FC = () => {
         }
         return [...prev, saved];
       });
+      void registrationHistoryService.recordAction(
+        'risk_query_type',
+        saved.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} modalidade de consulta GR "${saved.name || saved.id}".`,
+        currentUser
+      );
       showToast('Modalidade de consulta salva com sucesso!', 'success');
     } catch (err: any) {
       console.error('Error saving risk query option:', err);
@@ -437,8 +464,15 @@ const App: React.FC = () => {
       return;
     }
     try {
+      const existingOpt = riskQueryOptions.find(o => o.id === optionId);
       await deleteRiskQueryOption(optionId);
       setRiskQueryOptions(prev => prev.filter(o => o.id !== optionId));
+      void registrationHistoryService.recordAction(
+        'risk_query_type',
+        optionId,
+        `Excluiu modalidade de consulta GR "${existingOpt?.name || optionId}".`,
+        currentUser
+      );
       showToast('Modalidade de consulta excluída com sucesso!', 'success');
     } catch (err: any) {
       console.error('Error deleting risk query option:', err);
@@ -507,13 +541,19 @@ const App: React.FC = () => {
   }, [currentUser]);
 
   // Rastreamento de Presença em Tempo Real para Operadores Internos (Online / Tela Atual)
+  const operatorPresenceChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const operatorOnlineSinceRef = useRef<string>(new Date().toISOString());
+  const currentPathnameRef = useRef<string>(location.pathname);
+  currentPathnameRef.current = location.pathname;
+
   useEffect(() => {
     if (!isOperatorTrackable(currentUser)) return;
-    const onlineSince = new Date().toISOString();
+    operatorOnlineSinceRef.current = new Date().toISOString();
     const deviceType = operatorAccessService.getDeviceType();
     const channel = supabase.channel(OPERATOR_PRESENCE_CHANNEL, {
       config: { presence: { key: currentUser!.id } },
     });
+    operatorPresenceChannelRef.current = channel;
 
     const trackPayload = () => {
       void channel.track({
@@ -522,8 +562,8 @@ const App: React.FC = () => {
         email: currentUser!.email,
         profile: currentUser!.profile,
         branchId: currentUser!.branchId || currentUser!.filialId,
-        currentPage: location.pathname,
-        onlineSince,
+        currentPage: currentPathnameRef.current,
+        onlineSince: operatorOnlineSinceRef.current,
         lastActiveAt: new Date().toISOString(),
         deviceType,
       });
@@ -540,6 +580,7 @@ const App: React.FC = () => {
     channel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         trackPayload();
+        void operatorAccessService.recordAccessEvent(currentUser!, 'session_restore');
       }
     });
 
@@ -548,11 +589,37 @@ const App: React.FC = () => {
       void operatorAccessService.updateLastSeen(currentUser!.id);
     }, 3 * 60 * 1000);
 
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        trackPayload();
+        void operatorAccessService.recordAccessEvent(currentUser!, 'session_restore');
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      operatorPresenceChannelRef.current = null;
       void channel.untrack();
       void supabase.removeChannel(channel);
     };
+  }, [currentUser?.id]);
+
+  // Atualiza tela atual no canal de presença sem recriar a conexão
+  useEffect(() => {
+    if (!isOperatorTrackable(currentUser) || !operatorPresenceChannelRef.current) return;
+    void operatorPresenceChannelRef.current.track({
+      userId: currentUser!.id,
+      name: currentUser!.name,
+      email: currentUser!.email,
+      profile: currentUser!.profile,
+      branchId: currentUser!.branchId || currentUser!.filialId,
+      currentPage: location.pathname,
+      onlineSince: operatorOnlineSinceRef.current,
+      lastActiveAt: new Date().toISOString(),
+      deviceType: operatorAccessService.getDeviceType(),
+    });
   }, [currentUser?.id, location.pathname]);
 
   // Controle de PWA (Instalação)
@@ -1034,6 +1101,12 @@ const App: React.FC = () => {
     setProfilePermissions(newPermissions);
     try {
       await saveProfilePermissions(newPermissions);
+      void registrationHistoryService.recordAction(
+        'system_monitor',
+        'global',
+        'Atualizou configurações/permissões globais do sistema.',
+        currentUser
+      );
     } catch (err) {
       console.error('Erro ao salvar permissões:', err);
     }
@@ -1048,6 +1121,12 @@ const App: React.FC = () => {
     setCompanyLogo(logo || null);
     try {
       await saveAppSettings({ company_logo: logo || null });
+      void registrationHistoryService.recordAction(
+        'appearance',
+        'global',
+        logo ? 'Atualizou a logomarca da empresa.' : 'Removeu a logomarca da empresa.',
+        currentUser
+      );
     } catch (err) {
       console.error('Erro ao salvar logo no Supabase:', err);
     }
@@ -1062,6 +1141,12 @@ const App: React.FC = () => {
     setThemeImage(image || null);
     try {
       await saveAppSettings({ theme_image: image || null });
+      void registrationHistoryService.recordAction(
+        'appearance',
+        'global',
+        image ? 'Atualizou o tema de fundo personalizado.' : 'Removeu o tema de fundo personalizado.',
+        currentUser
+      );
     } catch (err) {
       console.error('Erro ao salvar tema no Supabase:', err);
     }
@@ -4058,7 +4143,14 @@ const App: React.FC = () => {
       setNextIds((prev: any) => ({ ...prev, client: prev.client + 1 }));
     }
     try { 
+      const isEdit = 'id' in clientData;
       await upsertClient(saved); 
+      void registrationHistoryService.recordAction(
+        'client',
+        saved.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} cliente "${saved.nomeFantasia || saved.razaoSocial || saved.id}".`,
+        currentUser
+      );
       showToast('Cliente salvo com sucesso!', 'success');
     } catch(err: any) { 
       console.error('Erro ao salvar cliente:', err); 
@@ -4076,8 +4168,15 @@ const App: React.FC = () => {
       return;
     }
     try {
+      const existingClient = clients.find(c => c.id === clientId);
       await deleteClient(clientId);
       setClients(prev => prev.filter(c => c.id !== clientId));
+      void registrationHistoryService.recordAction(
+        'client',
+        clientId,
+        `Excluiu cliente "${existingClient?.nomeFantasia || existingClient?.razaoSocial || clientId}".`,
+        currentUser
+      );
       showToast('Cliente excluído com sucesso.', 'success');
     } catch (err: any) {
       console.error('Erro ao excluir cliente:', err);
@@ -4187,7 +4286,16 @@ const App: React.FC = () => {
       setOwners(prev => [saved, ...prev]);
       setNextIds((prev: any) => ({ ...prev, owner: prev.owner + 1 }));
     }
-    try { await upsertOwner(saved); } catch(err) { console.error('Erro ao salvar proprietário:', err); }
+    try {
+      const isEdit = 'id' in ownerData;
+      await upsertOwner(saved);
+      void registrationHistoryService.recordAction(
+        'owner',
+        saved.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} proprietário "${saved.name || saved.id}".`,
+        currentUser
+      );
+    } catch(err) { console.error('Erro ao salvar proprietário:', err); }
   };
 
   const handleSaveDriver = async (driverData: Driver | Omit<Driver, 'id'>) => {
@@ -4206,7 +4314,14 @@ const App: React.FC = () => {
       setNextIds((prev: any) => ({ ...prev, driver: prev.driver + 1 }));
     }
     try { 
+      const isEdit = 'id' in driverData;
       await upsertDriver(saved); 
+      void registrationHistoryService.recordAction(
+        'driver',
+        saved.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} motorista "${saved.name || saved.id}".`,
+        currentUser
+      );
       showToast('Motorista salvo com sucesso!', 'success');
     } catch(err: any) { 
       console.error('Erro ao salvar motorista:', err); 
@@ -4230,7 +4345,14 @@ const App: React.FC = () => {
       setNextIds((prev: any) => ({ ...prev, vehicle: prev.vehicle + 1 }));
     }
     try { 
+      const isEdit = 'id' in vehicleData;
       await upsertVehicle(saved); 
+      void registrationHistoryService.recordAction(
+        'vehicle',
+        saved.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} veículo "${saved.plate || saved.id}".`,
+        currentUser
+      );
       showToast('Veículo salvo com sucesso!', 'success');
     } catch(err: any) { 
       console.error('Erro ao salvar veículo:', err); 
@@ -4254,7 +4376,14 @@ const App: React.FC = () => {
       setNextIds((prev: any) => ({ ...prev, product: prev.product + 1 }));
     }
     try { 
+      const isEdit = 'id' in productData;
       await upsertProduct(saved); 
+      void registrationHistoryService.recordAction(
+        'product',
+        saved.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} produto "${saved.name || saved.id}".`,
+        currentUser
+      );
       showToast('Produto salvo com sucesso!', 'success');
     } catch(err: any) { 
       console.error('Erro ao salvar produto:', err); 
@@ -4851,6 +4980,12 @@ const App: React.FC = () => {
     }
     try { 
       await upsertUser(saved);
+      void registrationHistoryService.recordAction(
+        'user',
+        saved.id,
+        `${isNewUser ? 'Cadastrou' : 'Atualizou'} usuário "${saved.name}" (${saved.profile}).`,
+        currentUser
+      );
 
       // Novo usuário interno: libera automaticamente a visualização de todas as cargas "Em andamento"
       const isInternalUser =
@@ -4911,6 +5046,12 @@ const App: React.FC = () => {
         try {
             await deleteUser(userId);
             setUsers(prev => prev.filter(u => u.id !== userId));
+            void registrationHistoryService.recordAction(
+              'user',
+              userId,
+              `Excluiu usuário "${targetToDelete?.name || userId}".`,
+              currentUser
+            );
             showToast("Usuário excluído com sucesso.", 'success');
         } catch (error) {
             console.error('Erro ao excluir usuário:', error);
@@ -4934,7 +5075,16 @@ const App: React.FC = () => {
       setBranches(prev => [saved, ...prev]);
       setNextIds((prev: any) => ({ ...prev, branch: prev.branch + 1 }));
     }
-    try { await upsertBranch(saved); } catch(err) { console.error('Erro ao salvar filial:', err); }
+    try {
+      const isEdit = 'id' in branchData;
+      await upsertBranch(saved);
+      void registrationHistoryService.recordAction(
+        'branch',
+        saved.id,
+        `${isEdit ? 'Atualizou' : 'Cadastrou'} filial "${saved.name || saved.id}".`,
+        currentUser
+      );
+    } catch(err) { console.error('Erro ao salvar filial:', err); }
     showToast('Filial salva com sucesso!', 'success');
   };
 
@@ -4947,8 +5097,15 @@ const App: React.FC = () => {
     if (!currentUser || (currentUser.profile !== UserProfile.Admin && !isDeveloperUser(currentUser))) return;
     if (confirm('Tem certeza que deseja excluir esta filial?')) {
       try {
+        const existingBranch = branches.find(b => b.id === branchId);
         await deleteBranch(branchId);
         setBranches(prev => prev.filter(b => b.id !== branchId));
+        void registrationHistoryService.recordAction(
+          'branch',
+          branchId,
+          `Excluiu filial "${existingBranch?.name || branchId}".`,
+          currentUser
+        );
         showToast('Filial excluída com sucesso.', 'success');
       } catch (err) {
         console.error('Erro ao excluir filial:', err);
@@ -5208,13 +5365,13 @@ const App: React.FC = () => {
         <Routes>
           <Route path="/" element={<DashboardPage cargos={cargos} shipments={visibleShipments} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} companyLogo={companyLogo} vehicles={vehicles} drivers={drivers} owners={owners} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdateAttachment={handleUpdateShipmentAttachment} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onUpdatePrice={handleUpdateShipmentPrice} onSwapCargo={handleSwapCargo} freightOffers={freightOffers} onSaveFreightOffer={handleSaveFreightOffer} onAcceptFreightOffer={handleAcceptFreightOffer} onConvertToCargo={(offer) => { setOfferToConvert(offer); setCurrentPage('loads'); }} onCreateShipment={handleCreateShipment} allShipments={shipments} riskQueryOptions={riskQueryOptions} realtimeStatus={realtimeStatus} lastSyncTime={lastSyncTime} onRefreshData={loadAllData} />} />
           <Route path="/dashboard" element={<Navigate to="/" replace />} />
-          <Route path="/clients" element={<ClientsPage clients={clients} setClients={setClients} onSaveClient={handleSaveClient} onDeleteClient={handleDeleteClient} onMergeClients={handleMergeClients} currentUser={currentUser} profilePermissions={profilePermissions} loadingOrderModels={loadingOrderModels} />} />
-          <Route path="/owners" element={<OwnersPage owners={owners} setOwners={setOwners} onSaveOwner={handleSaveOwner} currentUser={currentUser} profilePermissions={profilePermissions} vehicles={vehicles} drivers={drivers} shipments={shipments} />} />
-          <Route path="/drivers" element={<DriversPage drivers={drivers} setDrivers={setDrivers} onSaveDriver={handleSaveDriver} owners={owners} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} cargos={cargos} />} />
-          <Route path="/vehicles" element={<VehiclesPage vehicles={vehicles} setVehicles={setVehicles} onSaveVehicle={handleSaveVehicle} owners={owners} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} cargos={cargos} />} />
+          <Route path="/clients" element={<ClientsPage clients={clients} setClients={setClients} onSaveClient={handleSaveClient} onDeleteClient={handleDeleteClient} onMergeClients={handleMergeClients} currentUser={currentUser} profilePermissions={profilePermissions} loadingOrderModels={loadingOrderModels} users={visibleUsers} />} />
+          <Route path="/owners" element={<OwnersPage owners={owners} setOwners={setOwners} onSaveOwner={handleSaveOwner} currentUser={currentUser} profilePermissions={profilePermissions} vehicles={vehicles} drivers={drivers} shipments={shipments} users={visibleUsers} />} />
+          <Route path="/drivers" element={<DriversPage drivers={drivers} setDrivers={setDrivers} onSaveDriver={handleSaveDriver} owners={owners} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} cargos={cargos} users={visibleUsers} />} />
+          <Route path="/vehicles" element={<VehiclesPage vehicles={vehicles} setVehicles={setVehicles} onSaveVehicle={handleSaveVehicle} owners={owners} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} cargos={cargos} users={visibleUsers} />} />
           <Route path="/loads" element={<LoadsPage loads={activeLoads} setLoads={setCargos} clients={clients} products={products} locations={locations} onSaveLoad={handleSaveLoad} onBulkSaveLoads={handleBulkSaveLoads} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} onUpdatePrice={handleUpdateShipmentPrice} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} shipments={visibleShipments} allShipments={shipments} onDeleteLoad={handleDeleteCargo} onModalStateChange={setIsAnyModalOpen} companyLogo={companyLogo} vehicles={vehicles} drivers={drivers} owners={owners} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} offerToConvert={offerToConvert} setOfferToConvert={setOfferToConvert} onCreateShipment={handleCreateShipment} onSwapCargo={handleSwapCargo} />} />
-          <Route path="/locations" element={!can('read', currentUser, 'locations', profilePermissions) ? <Navigate to="/" replace /> : <LocationsPage locations={locations} onSaveLocation={handleSaveLocation} onDeleteLocation={handleDeleteLocation} currentUser={currentUser} profilePermissions={profilePermissions} />} />
-          <Route path="/products" element={<ProductsPage products={products} onSaveProduct={handleSaveProduct} onDeleteProduct={handleDeleteProduct} currentUser={currentUser} profilePermissions={profilePermissions} />} />
+          <Route path="/locations" element={!can('read', currentUser, 'locations', profilePermissions) ? <Navigate to="/" replace /> : <LocationsPage locations={locations} onSaveLocation={handleSaveLocation} onDeleteLocation={handleDeleteLocation} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
+          <Route path="/products" element={<ProductsPage products={products} onSaveProduct={handleSaveProduct} onDeleteProduct={handleDeleteProduct} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
           <Route path="/shipments" element={<ShipmentsPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onUpdatePrice={handleUpdateShipmentPrice} onConfirmCancel={handleConfirmCancelShipment} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onMarkArrival={handleMarkArrival} onTransferShipment={handleTransferShipment} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onUpdateScheduledDateTime={handleUpdateScheduledDateTime} onUpdateShipmentData={handleUpdateShipmentData} onDeleteAttachment={handleDeleteShipmentAttachment} onSwapCargo={handleSwapCargo} activeLocks={activeLocks} onModalStateChange={setIsAnyModalOpen} companyLogo={companyLogo} stays={stays} tickets={tickets} riskQueryOptions={riskQueryOptions} onBatchUpdateShipments={handleBatchUpdateShipments} onCreateShipment={handleCreateShipment} />} />
           <Route path="/operational-loads" element={<OperationalLoadsPage loads={inProgressLoads} clients={clients} products={products} drivers={drivers} owners={owners} vehicles={vehicles} onCreateShipment={handleCreateShipment} onSaveLoad={handleSaveLoad} onBulkSaveLoads={handleBulkSaveLoads} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} allShipments={shipments} users={visibleUsers} onDeleteLoad={handleDeleteCargo} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onRequestLoadOrder={handleRequestLoadOrder} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} riskQueryOptions={riskQueryOptions} onSwapCargo={handleSwapCargo} />} />
           <Route path="/operational-map" element={<OperationalMapPage cargos={cargos} shipments={shipments} clients={clients} products={products} drivers={drivers} owners={owners} vehicles={vehicles} onCreateShipment={handleCreateShipment} currentUser={currentUser} users={visibleUsers} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} />} />
@@ -5223,7 +5380,7 @@ const App: React.FC = () => {
           <Route path="/reports" element={!can('read', currentUser, 'reports', profilePermissions) ? <Navigate to="/" replace /> : <ReportsPage shipments={visibleShipments} embarcadores={visibleEmbarcadores} cargos={cargos} users={visibleUsers} currentUser={currentUser} clients={clients} branches={branches} stays={stays} companyLogo={companyLogo} onSaveUser={handleSaveUser} drivers={drivers} vehicles={vehicles} products={products} onUpdateAttachment={handleUpdateShipmentAttachment} onBatchUpdateShipments={handleBatchUpdateShipments} onUpdateShipmentData={handleUpdateShipmentData} />} />
           <Route path="/users-register" element={<UsersPage users={visibleUsers} setUsers={setUsers} onSaveUser={handleSaveUser} currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} clients={clients} onDeleteUser={handleDeleteUser} branches={branches} cargos={cargos} shipments={shipments} owners={owners} drivers={drivers} vehicles={vehicles} products={products} freightOffers={freightOffers} stays={stays} tickets={tickets} riskQueryOptions={riskQueryOptions} companyLogo={companyLogo} />} />
           <Route path="/corporate-email" element={!can('read', currentUser, 'corporate-email', profilePermissions) ? <Navigate to="/" replace /> : <CorporateEmailPage currentUser={currentUser} users={visibleUsers} companyLogo={companyLogo} clients={clients} branches={branches} profilePermissions={profilePermissions} />} />
-          <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onThemeModeChange={handleThemeModeChange} />} />
+          <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onThemeModeChange={handleThemeModeChange} users={visibleUsers} />} />
           <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} users={visibleUsers} branches={branches} />} />
           <Route path="/shipment-history" element={<ShipmentHistoryPage shipments={visibleShipments} cargos={cargos} drivers={drivers} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} vehicles={vehicles} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onUpdateAttachment={handleUpdateShipmentAttachment} stays={stays} riskQueryOptions={riskQueryOptions} onCreateShipment={handleCreateShipment} />} />
           <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} clients={clients} products={products} users={visibleUsers} currentUser={currentUser} shipments={shipments} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
@@ -5232,9 +5389,9 @@ const App: React.FC = () => {
           <Route path="/atua-reconciliation" element={!can('read', currentUser, 'atua-reconciliation', profilePermissions) ? <Navigate to="/" replace /> : <AtuaReconciliationPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} drivers={drivers} vehicles={vehicles} users={visibleUsers} branches={branches} stays={stays} companyLogo={companyLogo} />} />
           <Route path="/farol-atr" element={!isDeveloperUser(currentUser) ? <Navigate to="/" replace /> : <FarolAtrPage currentUser={currentUser} companyLogo={companyLogo} shipments={shipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={users} branches={branches} stays={stays} />} />
           <Route path="/tools-history" element={<ToolsHistoryPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
-          <Route path="/branches" element={<BranchesPage branches={branches} onSaveBranch={handleSaveBranch} onDeleteBranch={handleDeleteBranch} currentUser={currentUser} profilePermissions={profilePermissions} />} />
+          <Route path="/branches" element={<BranchesPage branches={branches} onSaveBranch={handleSaveBranch} onDeleteBranch={handleDeleteBranch} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
           <Route path="/risk-management" element={!can('read', currentUser, 'risk-management', profilePermissions) ? <Navigate to="/" replace /> : <RiskManagementPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={visibleUsers} currentUser={currentUser} companyLogo={companyLogo} riskQueryOptions={riskQueryOptions} onSaveRiskQueryOption={handleSaveRiskQueryOption} onDeleteRiskQueryOption={handleDeleteRiskQueryOption} onRestoreRiskQueryDefaults={handleRestoreRiskQueryDefaults} profilePermissions={profilePermissions} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onDeleteAttachment={handleDeleteShipmentAttachment} onModalStateChange={setIsAnyModalOpen} onSwapCargo={handleSwapCargo} />} />
-          <Route path="/risk-query-types" element={!can('read', currentUser, 'risk-query-types', profilePermissions) ? <Navigate to="/" replace /> : <RiskQueryTypesPage riskQueryOptions={riskQueryOptions} onSaveOption={handleSaveRiskQueryOption} onDeleteOption={handleDeleteRiskQueryOption} onRestoreDefaults={handleRestoreRiskQueryDefaults} currentUser={currentUser} profilePermissions={profilePermissions} />} />
+          <Route path="/risk-query-types" element={!can('read', currentUser, 'risk-query-types', profilePermissions) ? <Navigate to="/" replace /> : <RiskQueryTypesPage riskQueryOptions={riskQueryOptions} onSaveOption={handleSaveRiskQueryOption} onDeleteOption={handleDeleteRiskQueryOption} onRestoreDefaults={handleRestoreRiskQueryDefaults} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
           <Route path="/freight-offers-history" element={!can('read', currentUser, 'freight-offers-history', profilePermissions) ? <Navigate to="/" replace /> : <FreightOffersHistoryPage currentUser={currentUser} freightOffers={freightOffers} clients={clients} products={products} cargos={cargos} users={visibleUsers} onSaveFreightOffer={handleSaveFreightOffer} onDeleteFreightOffer={handleDeleteFreightOffer} onConvertToCargo={(offer) => { setOfferToConvert(offer); setCurrentPage('loads'); }} />} />
           <Route path="/whatsapp" element={<Navigate to="/messenger" replace />} />
           <Route path="/messenger" element={!can('read', currentUser, 'messenger', profilePermissions) ? <Navigate to="/" replace /> : <MessengerPage shipments={visibleShipments} cargos={cargos} clients={clients} drivers={drivers} users={visibleUsers} currentUser={currentUser} />} />
