@@ -12,6 +12,7 @@ interface EditPriceModalProps {
     newCompanyRate?: number;
     newCompanyTotal?: number;
     freightCalculationType?: FreightCalculationType;
+    preserveTotal?: boolean;
   }) => void;
   shipment: Shipment;
   currentUser: User;
@@ -24,6 +25,7 @@ const EditPriceModal: React.FC<EditPriceModalProps> = ({ isOpen, onClose, onSave
   const [pricePerTon, setPricePerTon] = useState(0);
   const [companyPricePerTon, setCompanyPricePerTon] = useState(0);
   const [companyTotalPrice, setCompanyTotalPrice] = useState(0);
+  const [lastEditedDriverField, setLastEditedDriverField] = useState<'rate' | 'total'>('rate');
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
@@ -40,7 +42,9 @@ const EditPriceModal: React.FC<EditPriceModalProps> = ({ isOpen, onClose, onSave
         : (shipment.driverFreightRateSnapshot || (ton > 0 ? shipment.driverFreightValue / ton : 0));
       const total = isFixed
         ? (shipment.driverFreightValue || 0)
-        : ((ton > 0 && perTon > 0) ? Number((perTon * ton).toFixed(2)) : shipment.driverFreightValue);
+        : (shipment.driverFreightValue > 0 ? shipment.driverFreightValue : ((ton > 0 && perTon > 0) ? Number((perTon * ton).toFixed(2)) : 0));
+
+      setLastEditedDriverField(isFixed || (ton > 0 && perTon > 0 && Math.abs(total - Number((perTon * ton).toFixed(2))) > 0.005) ? 'total' : 'rate');
 
       const companyRate = isFixed ? 0 : (shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0);
       const companyTotal = (shipment.realProfitData?.companyFreight && Number(shipment.realProfitData.companyFreight) > 0)
@@ -76,6 +80,7 @@ const EditPriceModal: React.FC<EditPriceModalProps> = ({ isOpen, onClose, onSave
   };
 
   const handleTotalPriceChange = (newTotal: number) => {
+    setLastEditedDriverField('total');
     setTotalPrice(newTotal);
     if (shipment && shipment.shipmentTonnage > 0) {
       setPricePerTon(Number((newTotal / shipment.shipmentTonnage).toFixed(2)));
@@ -83,6 +88,7 @@ const EditPriceModal: React.FC<EditPriceModalProps> = ({ isOpen, onClose, onSave
   };
 
   const handlePricePerTonChange = (newPerTon: number) => {
+    setLastEditedDriverField('rate');
     setPricePerTon(newPerTon);
     if (shipment && shipment.shipmentTonnage > 0) {
       setTotalPrice(Number((newPerTon * shipment.shipmentTonnage).toFixed(2)));
@@ -140,15 +146,19 @@ const EditPriceModal: React.FC<EditPriceModalProps> = ({ isOpen, onClose, onSave
       return;
     }
 
-    const computedTotal = (shipment && shipment.shipmentTonnage > 0 && pricePerTon > 0)
-      ? Number((pricePerTon * shipment.shipmentTonnage).toFixed(2))
-      : totalPrice;
+    const preserveTotal = lastEditedDriverField === 'total';
+    const computedTotal = preserveTotal
+      ? Number((totalPrice || 0).toFixed(2))
+      : ((shipment && shipment.shipmentTonnage > 0 && pricePerTon > 0)
+          ? Number((pricePerTon * shipment.shipmentTonnage).toFixed(2))
+          : totalPrice);
 
     onSave({ 
       newTotal: computedTotal, 
       newRate: pricePerTon > 0 ? pricePerTon : undefined, 
       newCompanyRate: canEditCompanyPrice ? companyPricePerTon : undefined,
       freightCalculationType: FreightCalculationType.PerTon,
+      preserveTotal,
     });
   };
 

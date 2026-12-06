@@ -9,6 +9,8 @@ import type {
   User 
 } from '../../types';
 import { filterVisibleUsers } from '../../auth';
+import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { 
   financialInvoiceService,
   subscribeToFinancialInvoices,
@@ -148,9 +150,7 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
   const [costCenterFilter, setCostCenterFilter] = useState<string>('all');
   const [userFilter, setUserFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [periodPreset, setPeriodPreset] = useState<
-    'today' | 'yesterday' | 'current_week' | 'current_month' | 'last_month' | 'current_year' | 'custom' | 'all'
-  >('today');
+  const [periodPreset, setPeriodPreset] = useState<StandardPeriodFilter>('hoje');
   const [dateBasis, setDateBasis] = useState<'issue' | 'due' | 'created'>('issue');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
@@ -1005,26 +1005,12 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
         return false;
       }
 
-      // 6. Período
-      if (periodPreset !== 'all') {
+      // 6. Período Padronizado
+      if (periodPreset !== 'todos') {
         const compDate = getInvoiceComparisonDate(inv, dateBasis);
-
-        if (periodPreset === 'today') {
-          if (compDate !== todayStr) return false;
-        } else if (periodPreset === 'yesterday') {
-          if (compDate !== yesterdayStr) return false;
-        } else if (periodPreset === 'current_week') {
-          if (!compDate || compDate < startOfWeekStr || compDate > endOfWeekStr) return false;
-        } else if (periodPreset === 'current_month') {
-          if (!compDate.startsWith(currentMonthPrefix)) return false;
-        } else if (periodPreset === 'last_month') {
-          if (!compDate.startsWith(lastMonthPrefix)) return false;
-        } else if (periodPreset === 'current_year') {
-          if (!compDate.startsWith(currentYearPrefix)) return false;
-        } else if (periodPreset === 'custom') {
-          if (customStartDate && compDate < customStartDate) return false;
-          if (customEndDate && compDate > customEndDate) return false;
-        }
+        const { startDate, endDate } = getStandardPeriodRange(periodPreset, customStartDate, customEndDate);
+        if (startDate && (!compDate || compDate < startDate)) return false;
+        if (endDate && (!compDate || compDate > endDate)) return false;
       }
 
       // 7. Filtro de Notas Repetidas / Duplicadas
@@ -1423,7 +1409,7 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
             <Filter className="w-3.5 h-3.5 text-blue-500" />
             Filtros & Rastreamento de Custos
           </span>
-          {(searchTerm || documentTypeFilter !== 'all' || natureFilter !== 'all' || costCenterFilter !== 'all' || userFilter !== 'all' || statusFilter !== 'all' || periodPreset !== 'today' || onlyDuplicatesFilter || dateBasis !== 'issue') && (
+          {(searchTerm || documentTypeFilter !== 'all' || natureFilter !== 'all' || costCenterFilter !== 'all' || userFilter !== 'all' || statusFilter !== 'all' || periodPreset !== 'hoje' || onlyDuplicatesFilter || dateBasis !== 'issue') && (
             <button
               type="button"
               onClick={() => {
@@ -1433,7 +1419,7 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
                 setCostCenterFilter('all');
                 setUserFilter('all');
                 setStatusFilter('all');
-                setPeriodPreset('today');
+                setPeriodPreset('hoje');
                 setDateBasis('issue');
                 setCustomStartDate('');
                 setCustomEndDate('');
@@ -1536,83 +1522,33 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
           </div>
         </div>
 
-        {/* Linha 2 de Filtros: Período Avançado */}
-        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-          <div className="flex items-center gap-1.5 font-bold text-slate-600 dark:text-slate-300 mr-0.5">
-            <Calendar className="w-3.5 h-3.5 text-blue-500" />
-            <span>Período:</span>
-          </div>
-
-          {[
-            { id: 'today' as const, label: 'Hoje (Notas do Dia)', count: todayCount },
-            { id: 'yesterday' as const, label: 'Ontem' },
-            { id: 'current_week' as const, label: 'Esta Semana' },
-            { id: 'current_month' as const, label: 'Mês Atual', count: currentMonthCount },
-            { id: 'last_month' as const, label: 'Mês Anterior' },
-            { id: 'current_year' as const, label: 'Ano Atual' },
-            { id: 'custom' as const, label: 'Personalizado...' },
-            { id: 'all' as const, label: 'Todo o Histórico', count: invoices.length },
-          ].map(preset => {
-            const isSelected = periodPreset === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => setPeriodPreset(preset.id)}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  isSelected
-                    ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-500/30'
-                    : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <span>{preset.label}</span>
-                {typeof preset.count === 'number' && (
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-300'
-                  }`}>
-                    {preset.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          {/* Seletor de Base de Data para o filtro */}
-          <div className="flex items-center gap-1 ml-1 pl-2 border-l border-slate-200 dark:border-slate-700">
-            <span className="text-[11px] text-slate-400 font-semibold hidden sm:inline">Data por:</span>
-            <select
-              value={dateBasis}
-              onChange={(e) => setDateBasis(e.target.value as any)}
-              className="px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
-              title="Escolha qual data do documento (NF ou Fatura) utilizar no filtro por período"
-            >
-              <option value="issue">📅 Data de Emissão</option>
-              <option value="due">⏰ Data de Vencimento</option>
-              <option value="created">📥 Data de Lançamento</option>
-            </select>
-          </div>
-
-          {/* Inputs de Data Personalizada */}
-          {periodPreset === 'custom' && (
-            <div className="flex items-center gap-2 ml-1 p-1 bg-blue-50/60 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-xl">
-              <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 pl-1">De:</span>
-              <input
-                type="date"
-                value={customStartDate}
-                onChange={(e) => setCustomStartDate(e.target.value)}
-                className="px-2 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-700 dark:text-slate-200"
-              />
-              <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300">Até:</span>
-              <input
-                type="date"
-                value={customEndDate}
-                onChange={(e) => setCustomEndDate(e.target.value)}
-                className="px-2 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-700 dark:text-slate-200"
-              />
-            </div>
-          )}
+        {/* Linha 2 de Filtros: Período Padronizado */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+          <PeriodFilterBar
+            variant="compact"
+            includeAll
+            value={periodPreset}
+            onChange={setPeriodPreset}
+            customStartDate={customStartDate}
+            customEndDate={customEndDate}
+            onCustomStartChange={setCustomStartDate}
+            onCustomEndChange={setCustomEndDate}
+            extraRight={
+              <div className="flex items-center gap-1 pl-2 border-l border-slate-200 dark:border-slate-700">
+                <span className="text-[11px] text-slate-400 font-semibold hidden sm:inline">Data por:</span>
+                <select
+                  value={dateBasis}
+                  onChange={(e) => setDateBasis(e.target.value as any)}
+                  className="px-2 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+                  title="Escolha qual data do documento (NF ou Fatura) utilizar no filtro por período"
+                >
+                  <option value="issue">📅 Data de Emissão</option>
+                  <option value="due">⏰ Data de Vencimento</option>
+                  <option value="created">📥 Data de Lançamento</option>
+                </select>
+              </div>
+            }
+          />
 
           {duplicateInvoicesMap.size > 0 && (
             <button
@@ -1643,29 +1579,29 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
             <div className="py-20 text-center">
               <Calendar className="w-12 h-12 text-blue-400 dark:text-blue-500 mx-auto mb-3 opacity-80" />
               <h3 className="text-base font-bold text-slate-700 dark:text-slate-200">
-                {periodPreset === 'today'
+                {periodPreset === 'hoje'
                   ? `Nenhum documento para hoje (${new Date().toLocaleDateString('pt-BR')})`
                   : 'Nenhum lançamento encontrado para os filtros'}
               </h3>
               <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-                {periodPreset === 'today'
+                {periodPreset === 'hoje'
                   ? 'Ainda não constam notas fiscais ou faturas para o dia de hoje. Você pode alternar para visualizar o mês ou o histórico completo abaixo.'
                   : 'Não há lançamentos de notas fiscais ou faturas correspondentes aos filtros selecionados. Tente ajustar o período ou centro de custo.'}
               </p>
               <div className="flex items-center justify-center gap-2 mt-4 flex-wrap">
-                {periodPreset !== 'all' && (
+                {periodPreset !== 'todos' && (
                   <button
                     type="button"
-                    onClick={() => setPeriodPreset('all')}
+                    onClick={() => setPeriodPreset('todos')}
                     className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl cursor-pointer transition-colors"
                   >
                     Ver Todo o Histórico ({invoices.length})
                   </button>
                 )}
-                {periodPreset !== 'current_month' && (
+                {periodPreset !== 'mes' && (
                   <button
                     type="button"
-                    onClick={() => setPeriodPreset('current_month')}
+                    onClick={() => setPeriodPreset('mes')}
                     className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl cursor-pointer transition-colors"
                   >
                     Ver Mês Atual ({currentMonthCount})

@@ -902,6 +902,10 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
         updatedDocs.issuer_cnpj = issuerCnpjDigits;
         hasShipmentChanges = true;
       }
+      if (extracted.manifestUser) {
+        updatedDocs.cte_manifest_user = extracted.manifestUser;
+        hasShipmentChanges = true;
+      }
       if (extracted.ciot) {
         patch.ciotNumber = extracted.ciot;
         patch.ciot = extracted.ciot;

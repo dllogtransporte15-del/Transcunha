@@ -6,7 +6,8 @@ import { isStayForShipment } from '../utils';
 export interface OperationalExpensesConfig {
   insuranceAcidenteRate: number; // 0.0125% -> 0.000125
   insuranceRouboRate: number;    // 0.0125% -> 0.000125
-  insuranceRcvPerLoad: number;   // R$ 5,00 por carga
+  insuranceRcvRate: number;      // 0.0125% -> 0.000125 (alíquota RCV para 2º Resultado)
+  insuranceRcvPerLoad: number;   // R$ 5,00 por carga (1º Resultado)
   patronalPfRate: number;        // 4% sobre (Frete Motorista - Pedágio) se PF (CPRB) -> 0.04
   ciotRate: number;              // 0.20% sobre frete do motorista -> 0.0020
   custoFixoRate: number;         // 0.35% sobre frete bruto -> 0.0035
@@ -17,6 +18,7 @@ export interface OperationalExpensesConfig {
 export const DEFAULT_EXPENSES_CONFIG: OperationalExpensesConfig = {
   insuranceAcidenteRate: 0.000125, // 0.0125%
   insuranceRouboRate: 0.000125,    // 0.0125%
+  insuranceRcvRate: 0.000125,      // 0.0125%
   insuranceRcvPerLoad: 5.00,       // R$ 5,00 por carga
   patronalPfRate: 0.04,            // 4% de INSS Patronal / CPRB sobre (Frete Motorista - Pedágio) se PF
   ciotRate: 0.0020,                // 0,20% sobre o Frete Motorista
@@ -33,6 +35,7 @@ export interface CalculatedOperationalExpenses {
   insuranceAcidente: number;
   insuranceRoubo: number;
   insuranceRcv: number;
+  insuranceRcvByRate: number;
   totalInsurance: number;
   icmsPercentage: number;
   icmsBruto: number;
@@ -303,6 +306,9 @@ export function calculateShipmentExpenses(
     ? Number((insuranceBaseValue * config.insuranceRouboRate).toFixed(2)) 
     : 0;
   const insuranceRcv = isComplementar ? 0 : config.insuranceRcvPerLoad;
+  const insuranceRcvByRate = (!isComplementar && insuranceBaseValue > 0)
+    ? Number((insuranceBaseValue * config.insuranceRcvRate).toFixed(2))
+    : 0;
   const totalInsurance = Number((insuranceAcidente + insuranceRoubo + insuranceRcv).toFixed(2));
 
   // 10. CIOT (0,20% s/ Frete Líquido do Motorista: deduz pedágio e, para TAC/PF, retenções de INSS e SEST/SENAT)
@@ -776,6 +782,7 @@ export function calculateShipmentExpenses(
     insuranceAcidente,
     insuranceRoubo,
     insuranceRcv,
+    insuranceRcvByRate,
     totalInsurance,
     icmsPercentage,
     icmsBruto,

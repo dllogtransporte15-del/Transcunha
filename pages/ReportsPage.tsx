@@ -20,7 +20,8 @@ import RealProfitReport from '../components/reports/RealProfitReport';
 import OthersReport from '../components/reports/OthersReport';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
 import { getAllToolStays, getToolStays, StayRecord } from '../utils/toolStorage';
-import { getShipmentCte, getShipmentEffectiveDate, getShipmentCteEmissionDate, getStayEffectiveDate, isCteApplicableForStatus, isStayForShipment, parseDateToYmd, hasCteAttached } from '../utils';
+import { getShipmentCte, getShipmentEffectiveDate, getShipmentCteEmissionDate, getStayEffectiveDate, isCteApplicableForStatus, isStayForShipment, parseDateToYmd, hasCteAttached, StandardPeriodFilter, getStandardPeriodRange } from '../utils';
+import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
 import { calculateShipmentExpenses } from '../utils/operationalExpensesCalculator';
 
 interface ReportsPageProps {
@@ -49,7 +50,8 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
   const [activeReport, setActiveReport] = useState<ActiveReport>(() => isEmbarcador ? 'embarcadores' : 'comercial');
   const [loadingStays, setLoadingStays] = useState(false);
   
-  // Date range defaults to current month
+  // Filtro de período padronizado (padrão: Mensal)
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0];
@@ -58,6 +60,15 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().split('T')[0];
   });
+
+  const handlePeriodChange = (next: StandardPeriodFilter) => {
+    setPeriodFilter(next);
+    if (next !== 'personalizado') {
+      const r = getStandardPeriodRange(next);
+      if (r.startDate) setStartDate(r.startDate);
+      if (r.endDate) setEndDate(r.endDate);
+    }
+  };
   
   const [filterStatus, setFilterStatus] = useState<string[]>([]);
   const [filterClient, setFilterClient] = useState<string[]>([]);
@@ -576,21 +587,24 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
         {/* Barra de Filtros para os Relatórios que utilizam filtros globais */}
         {activeReport !== 'lucro-real' && activeReport !== 'outros' && (
           <div className="pt-2.5 border-t border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-              <div className="flex items-center gap-1.5 bg-gray-50 dark:bg-gray-900/80 px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 shadow-inner text-xs">
-                <Calendar className="w-4 h-4 text-gray-500 dark:text-gray-400 ml-1" />
-                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="p-1 bg-transparent border-none text-xs focus:ring-0 outline-none font-semibold text-gray-800 dark:text-gray-100" title="Data Inicial" />
-                <span className="text-gray-400 dark:text-gray-500 font-medium">até</span>
-                <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="p-1 bg-transparent border-none text-xs focus:ring-0 outline-none font-semibold text-gray-800 dark:text-gray-100" title="Data Final" />
-              </div>
-              <button 
-                  onClick={() => setShowFilters(!showFilters)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all duration-200 shadow-xs text-xs font-bold cursor-pointer ${showFilters || activeFiltersCount > 0 ? 'bg-primary text-white shadow-md' : 'bg-gray-50 dark:bg-gray-700/60 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 hover:bg-gray-100'}`}
-              >
-                  <Filter className="w-3.5 h-3.5" />
-                  <span>Filtros Avançados {activeFiltersCount > 0 && <span className="ml-1 bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{activeFiltersCount}</span>}</span>
-              </button>
-            </div>
+            <PeriodFilterBar
+              variant="compact"
+              value={periodFilter}
+              onChange={handlePeriodChange}
+              customStartDate={startDate}
+              customEndDate={endDate}
+              onCustomStartChange={(d) => { setPeriodFilter('personalizado'); setStartDate(d); }}
+              onCustomEndChange={(d) => { setPeriodFilter('personalizado'); setEndDate(d); }}
+              startDate={startDate}
+              endDate={endDate}
+            />
+            <button 
+                onClick={() => setShowFilters(!showFilters)}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all duration-200 shadow-xs text-xs font-bold cursor-pointer ${showFilters || activeFiltersCount > 0 ? 'bg-primary text-white shadow-md' : 'bg-gray-50 dark:bg-gray-700/60 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-600 hover:bg-gray-100'}`}
+            >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Filtros Avançados {activeFiltersCount > 0 && <span className="ml-1 bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{activeFiltersCount}</span>}</span>
+            </button>
           </div>
         )}
 

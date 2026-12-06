@@ -2,7 +2,8 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { Shipment, Cargo, Client, ClientBranchCnpj, ShipmentStatus, User, Product, Owner, Vehicle, Branch } from '../../types';
-import { getShipmentCte, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente } from '../../utils';
+import { getShipmentCte, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { calculateRoadDistanceKm } from '../../utils/distance';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
@@ -594,7 +595,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
   // Filtros e busca (rolagem contínua por período, sem quebra de páginas)
   const [searchTerm, setSearchTerm] = useState('');
-  const [periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'week' | 'month' | 'current_cycle' | 'year' | 'custom'>('month');
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
   const [dateFilterBasis, setDateFilterBasis] = useState<'smart' | 'emission' | 'boarding'>('smart');
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
@@ -1465,59 +1466,20 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     });
   }, [shipmentsFiltered, cargoMap, clientMap, clientObjMap, userMap, fullUserMap, users, clientPaymentMethodOverrides, productMap, resolveTomadorClientName, branches]);
 
-  // Limites temporais calculados para filtro de período
+  // Limites temporais calculados para filtro de período padronizado
   const dateRangeBounds = useMemo(() => {
-    if (periodFilter === 'all') return { start: null, end: null };
-    const now = new Date();
-
-    if (periodFilter === 'today') {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
-      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
-      return { start, end };
+    const { startDate, endDate } = getStandardPeriodRange(periodFilter, customStartDate, customEndDate);
+    let start: number | null = null;
+    let end: number | null = null;
+    if (startDate) {
+      const [y, m, d] = startDate.split('-').map(Number);
+      start = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
     }
-    if (periodFilter === 'week') {
-      const dayOfWeek = now.getDay();
-      const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday, 0, 0, 0, 0);
-      const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59, 999);
-      return { start: monday.getTime(), end: sunday.getTime() };
+    if (endDate) {
+      const [y, m, d] = endDate.split('-').map(Number);
+      end = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
     }
-    if (periodFilter === 'current_cycle') {
-      // Ciclo Atual de Fechamento: do dia 25 do mês anterior até o fim do mês corrente
-      const prevMonthYear = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
-      const prevMonth = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
-      const start = new Date(prevMonthYear, prevMonth, 25, 0, 0, 0, 0).getTime();
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
-      return { start, end: lastDay };
-    }
-    if (periodFilter === 'month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
-      return { start: firstDay, end: lastDay };
-    }
-    if (periodFilter === 'year') {
-      const firstDay = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0).getTime();
-      const lastDay = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
-      return { start: firstDay, end: lastDay };
-    }
-    if (periodFilter === 'custom') {
-      let start: number | null = null;
-      let end: number | null = null;
-      if (customStartDate) {
-        const parts = customStartDate.split('-');
-        if (parts.length === 3) {
-          start = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 0, 0, 0, 0).getTime();
-        }
-      }
-      if (customEndDate) {
-        const parts = customEndDate.split('-');
-        if (parts.length === 3) {
-          end = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 23, 59, 59, 999).getTime();
-        }
-      }
-      return { start, end };
-    }
-    return { start: null, end: null };
+    return { start, end };
   }, [periodFilter, customStartDate, customEndDate]);
 
   // Avaliação temporal para contemplar emissão do CT-e e data de embarque
@@ -1856,7 +1818,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
   const activeColumnFiltersCount = useMemo(() => {
     let count = Object.values(columnFilters).filter(v => v !== undefined && v !== null && v.length > 0).length;
-    if (periodFilter !== 'all') count += 1;
+    if (periodFilter !== 'todos') count += 1;
     if (statusFilter !== 'all') count += 1;
     if (saldoFilter !== 'all') count += 1;
     return count;
@@ -1865,7 +1827,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   const handleClearAllFilters = () => {
     setColumnFilters({});
     setSortConfig({ key: 'cteHoras', direction: 'desc' });
-    setPeriodFilter('week');
+    setPeriodFilter('mes');
     setCustomStartDate('');
     setCustomEndDate('');
     setStatusFilter('all');
@@ -3363,13 +3325,13 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
             isDark ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300' : 'bg-white/20 border-white/40 text-white'
           }`}>
-            {periodFilter === 'week' && '📆 Semana Atual'}
-            {periodFilter === 'today' && '📅 Hoje'}
-            {periodFilter === 'current_cycle' && '⚡ Ciclo de Fechamento'}
-            {periodFilter === 'month' && '🗓️ Este Mês'}
-            {periodFilter === 'year' && '📊 Este Ano'}
-            {periodFilter === 'custom' && '⚙️ Personalizado'}
-            {periodFilter === 'all' && '🌐 Todos os Embarques'}
+            {periodFilter === 'semana' && '📆 Semana'}
+            {periodFilter === 'hoje' && '📅 Dia'}
+            {periodFilter === 'mes' && '🗓️ Mensal'}
+            {periodFilter === 'mes_anterior' && '⏮️ Mês Anterior'}
+            {periodFilter === 'ano' && '📊 Ano'}
+            {periodFilter === 'personalizado' && '⚙️ Personalizado'}
+            {periodFilter === 'todos' && '🌐 Todos'}
           </span>
         </div>
 
@@ -3632,186 +3594,29 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
               <span>{showFilterRow ? 'Filtros em Coluna' : 'Exibir Filtros'}</span>
             </button>
 
-            {/* SELETOR DE PERÍODO & CALENDÁRIO COM INÍCIO E FIM (CUSTOM DROPDOWN ELEGANTE) */}
-            <div className="relative" data-period-popover="true">
-              <button
-                type="button"
-                onClick={() => setShowDatePickerPopup(prev => !prev)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                  periodFilter !== 'all'
-                    ? 'border-indigo-500 bg-indigo-600/20 text-indigo-300 shadow-sm shadow-indigo-500/20 ring-1 ring-indigo-500/50'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-indigo-500 hover:text-indigo-400'
-                }`}
-              >
-                <Calendar className="w-3.5 h-3.5 text-indigo-400" />
-                <span>
-                  {periodFilter === 'all' && 'Período: Todos'}
-                  {periodFilter === 'today' && 'Hoje (Dia)'}
-                  {periodFilter === 'week' && 'Esta Semana'}
-                  {periodFilter === 'month' && 'Este Mês'}
-                  {periodFilter === 'current_cycle' && 'Ciclo Fechamento (25 a 31)'}
-                  {periodFilter === 'year' && 'Este Ano'}
-                  {periodFilter === 'custom' && (customStartDate || customEndDate ? `${customStartDate.split('-').reverse().join('/') || '...'} a ${customEndDate.split('-').reverse().join('/') || '...'}` : 'Personalizado')}
-                </span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform text-slate-400 ${showDatePickerPopup ? 'rotate-180 text-indigo-400' : ''}`} />
-              </button>
-
-              {/* POPUP DE SELEÇÃO DE PERÍODOS E CALENDÁRIO COM CORES REFINADAS DE ALTO CONTRASTE */}
-              {showDatePickerPopup && (
-                <div className="absolute top-full left-0 mt-2 z-50 p-3.5 bg-slate-900 border border-slate-700/90 rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.9)] w-84 space-y-3 text-xs text-slate-100 ring-1 ring-white/10 animate-in fade-in zoom-in-95">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-                    <div className="flex items-center gap-2 font-black text-indigo-400">
-                      <Calendar className="w-4 h-4" />
-                      <span className="text-xs uppercase tracking-wider">Filtro de Período</span>
-                    </div>
-                    <button 
-                      type="button" 
-                      onClick={() => setShowDatePickerPopup(false)} 
-                      className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Lista de Opções Pré-Definidas */}
-                  <div className="space-y-1">
-                    {[
-                      { val: 'all' as const, label: 'Período: Todos', icon: '🌐' },
-                      { val: 'today' as const, label: 'Hoje (Dia)', icon: '📅' },
-                      { val: 'week' as const, label: 'Esta Semana', icon: '📆' },
-                      { val: 'month' as const, label: 'Este Mês', icon: '🗓️' },
-                      { val: 'current_cycle' as const, label: 'Ciclo Fechamento (Virada + Mês)', icon: '🔄' },
-                      { val: 'year' as const, label: 'Este Ano', icon: '📊' },
-                      { val: 'custom' as const, label: 'Personalizado (Início / Fim)', icon: '⚙️' },
-                    ].map(opt => {
-                      const isSelected = periodFilter === opt.val;
-                      return (
-                        <button
-                          key={opt.val}
-                          type="button"
-                          onClick={() => {
-                            setPeriodFilter(opt.val);
-                            if (opt.val !== 'custom') {
-                              setShowDatePickerPopup(false);
-                            }
-                          }}
-                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                            isSelected
-                              ? 'bg-indigo-600 text-white font-bold shadow-md shadow-indigo-600/30'
-                              : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <span>{opt.icon}</span>
-                            <span>{opt.label}</span>
-                          </div>
-                          {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Base de Data para Filtragem */}
-                  <div className="pt-2.5 border-t border-slate-800 space-y-1.5">
-                    <span className="font-bold text-[10px] uppercase tracking-wider text-slate-400 block">
-                      Critério de Data
-                    </span>
-                    <div className="grid grid-cols-1 gap-1">
-                      {[
-                        { val: 'smart' as const, label: 'CT-e ou Embarque no Período (Recomendado)', desc: 'Inclui viagens com CT-e emitido ou agendadas no mês' },
-                        { val: 'emission' as const, label: 'Apenas Emissão do CT-e', desc: 'Considera estritamente a data de emissão fiscal' },
-                        { val: 'boarding' as const, label: 'Apenas Data de Embarque', desc: 'Considera a data agendada da viagem' },
-                      ].map(crit => (
-                        <button
-                          key={crit.val}
-                          type="button"
-                          onClick={() => setDateFilterBasis(crit.val)}
-                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] transition-colors cursor-pointer border ${
-                            dateFilterBasis === crit.val
-                              ? 'bg-indigo-950/60 border-indigo-500/80 text-indigo-200 font-bold'
-                              : 'bg-slate-950/40 border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <span>{crit.label}</span>
-                            {dateFilterBasis === crit.val && <Check className="w-3 h-3 text-indigo-400" />}
-                          </div>
-                          <span className="text-[9px] text-slate-400 block mt-0.5">{crit.desc}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Faixa Personalizada (Início e Fim) */}
-                  <div className={`pt-2.5 border-t border-slate-800 space-y-2.5 ${periodFilter === 'custom' ? 'block' : 'opacity-80'}`}>
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[10px] uppercase tracking-wider text-slate-400">
-                        Faixa de Datas (Início e Fim)
-                      </span>
-                      {periodFilter !== 'custom' && (
-                        <button
-                          type="button"
-                          onClick={() => setPeriodFilter('custom')}
-                          className="text-[10px] text-indigo-400 hover:underline cursor-pointer font-bold"
-                        >
-                          Ativar
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[10px] font-medium text-slate-400 block mb-1">Início:</label>
-                        <input
-                          type="date"
-                          value={customStartDate}
-                          onChange={(e) => { 
-                            setCustomStartDate(e.target.value); 
-                            setPeriodFilter('custom'); 
-                          }}
-                          className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] font-medium text-slate-400 block mb-1">Fim:</label>
-                        <input
-                          type="date"
-                          value={customEndDate}
-                          onChange={(e) => { 
-                            setCustomEndDate(e.target.value); 
-                            setPeriodFilter('custom'); 
-                          }}
-                          className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Ações do Popover */}
-                  <div className="pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2">
-                    <button 
-                      type="button" 
-                      onClick={() => { 
-                        setPeriodFilter('week'); 
-                        setCustomStartDate(''); 
-                        setCustomEndDate(''); 
-                        setDateFilterBasis('smart');
-                        setShowDatePickerPopup(false); 
-                      }} 
-                      className="px-3 py-1.5 rounded-lg text-slate-400 hover:text-rose-400 font-bold hover:bg-slate-800 transition-colors cursor-pointer"
-                    >
-                      Limpar
-                    </button>
-                    <button 
-                      type="button" 
-                      onClick={() => setShowDatePickerPopup(false)} 
-                      className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold shadow-md shadow-indigo-600/30 transition-all cursor-pointer active:scale-95"
-                    >
-                      Aplicar
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* SELETOR DE PERÍODO PADRONIZADO */}
+            <PeriodFilterBar
+              variant="compact"
+              includeAll
+              value={periodFilter}
+              onChange={setPeriodFilter}
+              customStartDate={customStartDate}
+              customEndDate={customEndDate}
+              onCustomStartChange={setCustomStartDate}
+              onCustomEndChange={setCustomEndDate}
+              extraRight={
+                <select
+                  value={dateFilterBasis}
+                  onChange={(e) => setDateFilterBasis(e.target.value as any)}
+                  className="px-2.5 py-1 rounded-xl text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none cursor-pointer font-semibold"
+                  title="Critério de Data"
+                >
+                  <option value="smart">CT-e ou Embarque</option>
+                  <option value="emission">Emissão CT-e</option>
+                  <option value="boarding">Data Embarque</option>
+                </select>
+              }
+            />
 
             <select
               value={statusFilter}

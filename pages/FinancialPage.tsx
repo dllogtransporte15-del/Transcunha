@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { Shipment, Cargo, Client, User, FinancialTransaction, BankAccount, FinancialTab, Branch, Product, Vehicle, Owner, FinancialInvoice } from '../types';
+import type { Shipment, Cargo, Client, User, FinancialTransaction, BankAccount, FinancialTab, Branch, Product, Vehicle, Owner, FinancialInvoice, ProfilePermissions, Page } from '../types';
 import type { StayRecord } from '../utils/toolStorage';
 import { FinancialTransactionStatus, ShipmentStatus } from '../types';
 import { 
@@ -17,7 +17,7 @@ import {
   ShieldAlert,
   Lock
 } from 'lucide-react';
-import { isDemoUser } from '../auth';
+import { isDemoUser, can, INITIAL_PERMISSIONS } from '../auth';
 import { useToast } from '../hooks/useToast';
 
 import { AccountsPayableTab } from '../components/financial/AccountsPayableTab';
@@ -36,7 +36,8 @@ import {
   calculateThirdResult, 
   buildShipmentControlSheet 
 } from '../utils/financialCalculations';
-import { isShipmentFaturado, getShipmentCte, isCteApplicableForStatus } from '../utils';
+import { isShipmentFaturado, getShipmentCte, isCteApplicableForStatus, getStandardPeriodRange, StandardPeriodFilter, getShipmentEffectiveDate, parseDateToYmd, toLocalYmd } from '../utils';
+import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
 import { getShipmentPixAdvanceAndBalance, isShipment100PercentAdvance } from '../utils/freightCalculation';
 import { taxTransactionService } from '../services/taxTransactionService';
 import { financialInvoiceService } from '../services/financialInvoiceService';
@@ -52,6 +53,7 @@ interface FinancialPageProps {
   vehicles?: Vehicle[];
   owners?: Owner[];
   stays?: StayRecord[];
+  profilePermissions?: ProfilePermissions;
 }
 
 const STORAGE_TRANSACTIONS_KEY = 'transcunha_financial_transactions';
@@ -70,6 +72,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
   vehicles = [],
   owners = [],
   stays = [],
+  profilePermissions = INITIAL_PERMISSIONS,
 }) => {
   const { showToast } = useToast();
   const isDemo = isDemoUser(_currentUser);
@@ -451,9 +454,30 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     };
   }, [isDemo, users, activeTab]);
 
+  // Filtro de período para os KPIs do cabeçalho (padrão: Mês Atual)
+  const [summaryPeriod, setSummaryPeriod] = useState<StandardPeriodFilter>('mes');
+  const [summaryCustomStart, setSummaryCustomStart] = useState<string>(() => {
+    const now = new Date();
+    return toLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
+  });
+  const [summaryCustomEnd, setSummaryCustomEnd] = useState<string>(() => toLocalYmd(new Date()));
+
+  const summaryDateRange = useMemo<{ startDate: string | null; endDate: string | null }>(() => {
+    return getStandardPeriodRange(summaryPeriod, summaryCustomStart, summaryCustomEnd);
+  }, [summaryPeriod, summaryCustomStart, summaryCustomEnd]);
+
   // High level Financial KPIs
   const summaryKpis = useMemo(() => {
     const totalBankBalance = bankAccounts.reduce((sum, a) => sum + (a.active ? a.currentBalance : 0), 0);
+
+    const isInSummaryRange = (dateStr?: string | null) => {
+      if (!summaryDateRange.startDate && !summaryDateRange.endDate) return true;
+      const ymd = dateStr ? (parseDateToYmd(dateStr) || String(dateStr).slice(0, 10)) : '';
+      if (!ymd) return false;
+      if (summaryDateRange.startDate && ymd < summaryDateRange.startDate) return false;
+      if (summaryDateRange.endDate && ymd > summaryDateRange.endDate) return false;
+      return true;
+    };
 
     const cargoMap = new Map(cargos.map(c => [c.id, c]));
     let cteReceivableOverrides: Record<string, string> = {};
@@ -464,14 +488,18 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
     // 1. A RECEBER: Todo Frete Empresa faturado (CT-e emitido e não cancelado/recebido) + lançamentos manuais a receber
     let billedCompanyFreightReceivable = 0;
+    let receivedCompanyFreight = 0;
     // 2. A PAGAR (parte 1): Todos os Fretes Motorista dos embarques faturados (não cancelados)
     let driverFreightPayable = 0;
+    let driverFreightPaid = 0;
 
     for (const s of shipments) {
       if (s.status === ShipmentStatus.Cancelado) continue;
       const cteVal = getShipmentCte(s);
       const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
       if (!hasCte && !isShipmentFaturado(s)) continue;
+      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
+      if (!isInSummaryRange(sDate)) continue;
 
       const cargo = cargoMap.get(s.cargoId);
       const ton = Number(s.shipmentTonnage) || 0;
@@ -487,6 +515,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
       if (!isReceivablePaid) {
         billedCompanyFreightReceivable += companyFreightTotal;
+      } else {
+        receivedCompanyFreight += companyFreightTotal;
       }
 
       const driverRate = s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0;
@@ -537,54 +567,136 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       }
 
       driverFreightPayable += remainingDriverPayable;
+      driverFreightPaid += Math.max(0, Number((driverFreightTotal - remainingDriverPayable).toFixed(2)));
     }
 
     const manualReceivables = transactions
-      .filter(t => t.type === 'receivable' && !t.id.startsWith('tx_rec_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && t.status !== FinancialTransactionStatus.Recebido)
+      .filter(t => t.type === 'receivable' && !t.id.startsWith('tx_rec_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && t.status !== FinancialTransactionStatus.Recebido && isInSummaryRange(t.dueDate || t.paymentDate || t.createdAt))
+      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+    const manualReceived = transactions
+      .filter(t => t.type === 'receivable' && !t.id.startsWith('tx_rec_ship_') && (t.status === FinancialTransactionStatus.Pago || t.status === FinancialTransactionStatus.Recebido) && isInSummaryRange(t.paymentDate || t.dueDate || t.createdAt))
       .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     const pendingReceivables = billedCompanyFreightReceivable + manualReceivables;
+    const totalReceived = receivedCompanyFreight + manualReceived;
 
     // 2. A PAGAR (parte 2): Todas as demais contas do Contas a Pagar (lançamentos avulsos/tributos, Notas Fiscais e Folha de Pagamento)
     const manualAndTaxPayables = transactions
-      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && !t.receiptFileUrl)
+      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && !t.receiptFileUrl && isInSummaryRange(t.dueDate || t.paymentDate || t.createdAt))
+      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+    const manualAndTaxPaid = transactions
+      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && (t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl)) && isInSummaryRange(t.paymentDate || t.dueDate || t.createdAt))
       .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     const pendingInvoicesPayable = invoices
-      .filter(inv => inv.status !== 'Pago' && inv.status !== 'Cancelado' && !(inv as any).receiptFileUrl)
+      .filter(inv => inv.status !== 'Pago' && inv.status !== 'Cancelado' && !(inv as any).receiptFileUrl && isInSummaryRange(inv.dueDate || inv.issueDate || inv.createdAt))
+      .reduce((sum, inv) => sum + (Number(inv.payableAmount ?? inv.totalAmount) || 0), 0);
+
+    const paidInvoices = invoices
+      .filter(inv => inv.status !== 'Cancelado' && (inv.status === 'Pago' || Boolean((inv as any).receiptFileUrl)) && isInSummaryRange((inv as any).paymentDate || inv.dueDate || inv.issueDate || inv.createdAt))
       .reduce((sum, inv) => sum + (Number(inv.payableAmount ?? inv.totalAmount) || 0), 0);
 
     let payrollPayable = 0;
+    let payrollPaid = 0;
     try {
-      const sumRecordValues = (key: string) => {
+      const readJson = (key: string, fallback: any) => {
         const raw = localStorage.getItem(key);
-        if (!raw) return 0;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed.reduce((acc, item) => acc + (Number(item?.amount ?? item?.value) || 0), 0);
-        }
-        if (parsed && typeof parsed === 'object') {
-          return Object.values(parsed).reduce((acc: number, v: any) => acc + (Number(v) || 0), 0);
-        }
-        return 0;
+        return raw ? JSON.parse(raw) : fallback;
       };
-      payrollPayable += sumRecordValues('transcunha_payroll_salaries');
-      payrollPayable += sumRecordValues('transcunha_payroll_commissions');
-      payrollPayable += sumRecordValues('transcunha_payroll_taxes');
-      payrollPayable += sumRecordValues('transcunha_payroll_advance_items_v1');
+
+      const excludedUsers = new Set<string>(readJson('transcunha_payroll_excluded_users', []));
+      const payrollDocs: Record<string, any> = readJson('transcunha_payroll_docs_v2', {});
+      const startYm = summaryDateRange.startDate ? summaryDateRange.startDate.slice(0, 7) : null;
+      const endYm = summaryDateRange.endDate ? summaryDateRange.endDate.slice(0, 7) : null;
+      const refMonthKey = endYm || toLocalYmd(new Date()).slice(0, 7);
+
+      const isMonthInRange = (mk?: string) => {
+        if (!mk) return !startYm && !endYm;
+        if (startYm && mk < startYm) return false;
+        if (endYm && mk > endYm) return false;
+        return true;
+      };
+
+      const isUserPayrollPaid = (userId: string, monthKey: string) => {
+        const doc = payrollDocs[`${userId}_${monthKey}`];
+        if (monthKey === '2026-09' && doc?.isPaid !== false) return true;
+        return Boolean(doc?.isPaid || doc?.isCompleted || doc?.receiptFileUrl);
+      };
+
+      const accumulateUserMap = (key: string) => {
+        const parsed = readJson(key, {});
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        for (const [userId, v] of Object.entries(parsed)) {
+          if (excludedUsers.has(userId)) continue;
+          const val = Number(v) || 0;
+          if (isUserPayrollPaid(userId, refMonthKey)) {
+            payrollPaid += val;
+          } else {
+            payrollPayable += val;
+          }
+        }
+      };
+
+      accumulateUserMap('transcunha_payroll_salaries');
+      accumulateUserMap('transcunha_payroll_commissions');
+      accumulateUserMap('transcunha_payroll_taxes');
+
+      const advanceItems = readJson('transcunha_payroll_advance_items_v1', []);
+      if (Array.isArray(advanceItems)) {
+        for (const item of advanceItems) {
+          if (!item) continue;
+          if (item.userId && excludedUsers.has(item.userId)) continue;
+
+          if (item.receiptFileUrl) {
+            const mk = item.startMonthKey || (item.issueDate ? String(item.issueDate).slice(0, 7) : refMonthKey);
+            if (isMonthInRange(mk) || isInSummaryRange(item.issueDate)) {
+              payrollPaid += Number(item.amount ?? item.value) || 0;
+            }
+            continue;
+          }
+
+          if (Array.isArray(item.installments) && item.installments.length > 0) {
+            for (const inst of item.installments) {
+              if (!inst) continue;
+              const mk = inst.monthKey || item.startMonthKey || refMonthKey;
+              if (!isMonthInRange(mk)) continue;
+              const val = Number(inst.amount) || 0;
+              if (inst.isSettled || (item.userId && isUserPayrollPaid(item.userId, mk))) {
+                payrollPaid += val;
+              } else {
+                payrollPayable += val;
+              }
+            }
+          } else {
+            const mk = item.startMonthKey || (item.issueDate ? String(item.issueDate).slice(0, 7) : refMonthKey);
+            if (!isMonthInRange(mk)) continue;
+            const val = Number(item.amount ?? item.value) || 0;
+            if (item.userId && isUserPayrollPaid(item.userId, mk)) {
+              payrollPaid += val;
+            } else {
+              payrollPayable += val;
+            }
+          }
+        }
+      }
     } catch {}
 
     const pendingPayables = driverFreightPayable + manualAndTaxPayables + pendingInvoicesPayable + payrollPayable;
+    const totalPaid = driverFreightPaid + manualAndTaxPaid + paidInvoices + payrollPaid;
 
     const projectedCashBalance = totalBankBalance + pendingReceivables - pendingPayables;
 
     return {
       totalBankBalance,
       pendingReceivables,
+      totalReceived,
       pendingPayables,
+      totalPaid,
       projectedCashBalance
     };
-  }, [bankAccounts, transactions, shipments, cargos, invoices]);
+  }, [bankAccounts, transactions, shipments, cargos, invoices, summaryDateRange]);
 
   // Calculations for 1st, 2nd, and 3rd Results + Control Shipments
   const firstLevelResult = useMemo(() => {
@@ -603,8 +715,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     return buildShipmentControlSheet(effectiveShipments, effectiveCargos, effectiveClients);
   }, [effectiveShipments, effectiveCargos, effectiveClients]);
 
-  // Tab definitions
-  const tabsConfig: { id: FinancialTab; label: string; icon: React.ElementType; badge?: string; group?: string }[] = [
+  // Tab definitions filtered by granular user/profile permissions
+  const allTabsConfig: { id: FinancialTab; label: string; icon: React.ElementType; badge?: string; group?: string }[] = [
     { id: 'payables', label: 'Contas a Pagar', icon: ArrowDownCircle },
     { id: 'receivables', label: 'Contas a Receber', icon: ArrowUpCircle },
     { id: 'ofx', label: 'Conciliação Bancária OFX', icon: FileSpreadsheet, badge: 'OFX' },
@@ -615,6 +727,20 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     { id: 'control-fiscal', label: 'Controladoria Fiscal', icon: ShieldCheck, badge: 'Apólices & Docs', group: 'Controladoria' },
     { id: 'control-banking', label: 'Controladoria Bancária', icon: Landmark, group: 'Controladoria' }
   ];
+
+  const tabsConfig = useMemo(() => {
+    if (!_currentUser) return allTabsConfig;
+    return allTabsConfig.filter(tab => {
+      const pageKey = `financial-${tab.id}` as Page;
+      return can('read', _currentUser, pageKey, profilePermissions);
+    });
+  }, [_currentUser, profilePermissions]);
+
+  useEffect(() => {
+    if (tabsConfig.length > 0 && !tabsConfig.some(t => t.id === activeTab)) {
+      handleTabChange(tabsConfig[0].id);
+    }
+  }, [tabsConfig, activeTab]);
 
   return (
     <div className="space-y-6">
@@ -640,31 +766,106 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             </div>
           </div>
 
-          {/* Quick Realtime KPI Badges */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white/5 border border-white/10 rounded-2xl p-3 backdrop-blur-md">
-            <div className="px-3 py-1.5">
-              <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">Saldo Bancário</span>
-              <span className="text-base sm:text-lg font-black text-emerald-400">
+          {/* Quick Realtime Interactive KPI Badges + Filtro de Período */}
+          <div className="flex flex-col gap-2">
+            <PeriodFilterBar
+              variant="dark"
+              includeAll
+              value={summaryPeriod}
+              onChange={setSummaryPeriod}
+              customStartDate={summaryCustomStart}
+              customEndDate={summaryCustomEnd}
+              onCustomStartChange={setSummaryCustomStart}
+              onCustomEndChange={setSummaryCustomEnd}
+              startDate={summaryDateRange.startDate}
+              endDate={summaryDateRange.endDate}
+            />
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-white/5 border border-white/10 rounded-2xl p-2 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => handleTabChange('control-banking')}
+              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
+              title="Abrir Controladoria Bancária"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                Saldo Bancário
+              </span>
+              <span className="text-base sm:text-lg font-black text-emerald-400 block mt-0.5">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalBankBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
-            </div>
-            <div className="px-3 py-1.5 border-l border-white/10">
-              <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">A Receber</span>
-              <span className="text-base sm:text-lg font-black text-sky-400">
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('receivables')}
+              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Abrir Contas a Receber"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-sky-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                A Receber
+              </span>
+              <span className="text-base sm:text-lg font-black text-sky-400 block mt-0.5">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
-            </div>
-            <div className="px-3 py-1.5 border-l border-white/10">
-              <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">A Pagar</span>
-              <span className="text-base sm:text-lg font-black text-rose-400">
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('receivables')}
+              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Ver Títulos Recebidos em Contas a Receber"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-teal-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
+                Recebido
+              </span>
+              <span className="text-base sm:text-lg font-black text-teal-400 block mt-0.5">
+                {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalReceived.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('payables')}
+              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Abrir Contas a Pagar"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-rose-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                A Pagar
+              </span>
+              <span className="text-base sm:text-lg font-black text-rose-400 block mt-0.5">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingPayables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
-            </div>
-            <div className="px-3 py-1.5 border-l border-white/10">
-              <span className="text-[11px] font-semibold text-slate-400 block uppercase tracking-wider">Saldo Projetado</span>
-              <span className="text-base sm:text-lg font-black text-amber-400">
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('payables')}
+              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Ver Títulos Pagos em Contas a Pagar"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-orange-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />
+                Pago
+              </span>
+              <span className="text-base sm:text-lg font-black text-orange-400 block mt-0.5">
+                {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalPaid.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('result-3')}
+              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Abrir 3º Resultado Financeiro"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                Saldo Projetado
+              </span>
+              <span className="text-base sm:text-lg font-black text-amber-400 block mt-0.5">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.projectedCashBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
+            </button>
             </div>
           </div>
         </div>
@@ -784,6 +985,9 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             shipments={effectiveShipments}
             cargos={effectiveCargos}
             transactions={effectiveTransactions}
+            users={effectiveUsers}
+            branches={effectiveBranches}
+            stays={effectiveStays}
           />
         )}
 

@@ -839,6 +839,7 @@ export function normalizeWeightTonnage(raw: number | string | undefined | null):
 }
 
 export type FinancialPeriodFilter = 'hoje' | 'semana' | 'mes' | 'ano';
+export type StandardPeriodFilter = 'todos' | 'ano' | 'hoje' | 'semana' | 'mes' | 'mes_anterior' | 'personalizado';
 
 export interface FinancialDateRange {
   startDate: string; // Formato YYYY-MM-DD
@@ -888,6 +889,45 @@ export function getFinancialPeriodRange(filter: FinancialPeriodFilter, refDate: 
       const lastDay = new Date(y, 11, 31);
       return { startDate: toLocalYmd(firstDay), endDate: toLocalYmd(lastDay) };
     }
+  }
+}
+
+/**
+ * Retorna o intervalo padrão de datas para qualquer filtro de período padronizado do sistema:
+ * - "todos": { startDate: null, endDate: null }
+ * - "ano": 1º de janeiro a 31 de dezembro do ano corrente
+ * - "hoje": estritamente o dia atual (YYYY-MM-DD a YYYY-MM-DD)
+ * - "semana": Domingo a Sábado da semana corrente
+ * - "mes": 1º ao último dia do mês corrente
+ * - "mes_anterior": 1º ao último dia do mês anterior
+ * - "personalizado": { startDate: customStart || null, endDate: customEnd || null }
+ */
+export function getStandardPeriodRange(
+  filter: StandardPeriodFilter,
+  customStart?: string | null,
+  customEnd?: string | null,
+  refDate: Date = new Date()
+): { startDate: string | null; endDate: string | null } {
+  const y = refDate.getFullYear();
+  const m = refDate.getMonth();
+  switch (filter) {
+    case 'todos':
+      return { startDate: null, endDate: null };
+    case 'mes_anterior':
+      return {
+        startDate: toLocalYmd(new Date(y, m - 1, 1)),
+        endDate: toLocalYmd(new Date(y, m, 0)),
+      };
+    case 'personalizado':
+      return {
+        startDate: customStart || null,
+        endDate: customEnd || null,
+      };
+    case 'hoje':
+    case 'semana':
+    case 'mes':
+    case 'ano':
+      return getFinancialPeriodRange(filter, refDate);
   }
 }
 

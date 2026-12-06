@@ -45,8 +45,11 @@ import {
   getShipmentCteEmissionDate as getUtilsCteEmissionDate,
   isStayForShipment, 
   normalizeWeightTonnage,
-  hasCteAttached
+  hasCteAttached,
+  StandardPeriodFilter,
+  getStandardPeriodRange
 } from '../utils';
+import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
 import { extractCteNumberFromStay, type StayRecord } from '../utils/toolStorage';
 import { calculateShipmentExpenses, DEFAULT_EXPENSES_CONFIG } from '../utils/operationalExpensesCalculator';
 import { addPdfLogo } from '../utils/pdfGenerator';
@@ -485,8 +488,20 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
 
   // Filtros
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('todos');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
+  const handlePeriodChange = (next: StandardPeriodFilter) => {
+    setPeriodFilter(next);
+    if (next === 'todos') {
+      setStartDate('');
+      setEndDate('');
+    } else if (next !== 'personalizado') {
+      const r = getStandardPeriodRange(next);
+      setStartDate(r.startDate || '');
+      setEndDate(r.endDate || '');
+    }
+  };
   const [tolerance, setTolerance] = useState<number>(0.50); // Tolerância padrão de centavos R$ 0,50
   const [rateTolerance, setRateTolerance] = useState<number>(0.10); // Tolerância padrão de tarifa R$ 0,10 / ton
   const [weightTolerance, setWeightTolerance] = useState<number>(0.05); // Tolerância de peso padrão 0.05 t
@@ -560,21 +575,33 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
           .eq('id', SUPABASE_ATUA_CLOSURES_ID)
           .maybeSingle();
 
-        if (!error && data?.permissions && Array.isArray((data.permissions as any).closureHistory) && isMounted) {
-          const remoteList = (data.permissions as any).closureHistory as ReconciliationClosureRecord[];
-          setClosureHistory(prev => {
-            const merged = new Map<string, ReconciliationClosureRecord>();
-            [...remoteList, ...prev].forEach(rec => {
-              if (rec?.id) merged.set(rec.id, rec);
+        if (!error && data?.permissions && isMounted) {
+          const remotePerms = data.permissions as any;
+          if (Array.isArray(remotePerms.closureHistory)) {
+            const remoteList = remotePerms.closureHistory as ReconciliationClosureRecord[];
+            setClosureHistory(prev => {
+              const merged = new Map<string, ReconciliationClosureRecord>();
+              [...remoteList, ...prev].forEach(rec => {
+                if (rec?.id) merged.set(rec.id, rec);
+              });
+              const sorted = Array.from(merged.values()).sort(
+                (a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime()
+              );
+              try {
+                localStorage.setItem('atua_reconciliation_closures_v1', JSON.stringify(sorted));
+              } catch {}
+              return sorted;
             });
-            const sorted = Array.from(merged.values()).sort(
-              (a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime()
-            );
-            try {
-              localStorage.setItem('atua_reconciliation_closures_v1', JSON.stringify(sorted));
-            } catch {}
-            return sorted;
-          });
+          }
+          if (remotePerms.manualOverrides && typeof remotePerms.manualOverrides === 'object') {
+            setManualOverrides(prev => {
+              const merged = { ...(remotePerms.manualOverrides as Record<string, ReconciliationManualOverride>), ...prev };
+              try {
+                localStorage.setItem('atua_reconciliation_manual_overrides_v1', JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
+          }
         }
       } catch (err) {
         console.warn('Erro ao carregar histórico de fechamentos do Supabase:', err);
@@ -593,6 +620,20 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
     } catch (err) {
       console.warn('Erro ao salvar ajustes manuais no localStorage:', err);
     }
+    supabase
+      .from('profile_permissions')
+      .upsert({
+        id: SUPABASE_ATUA_CLOSURES_ID,
+        permissions: {
+          closureHistory,
+          manualOverrides: next,
+          updatedAt: new Date().toISOString(),
+          updatedBy: currentUser?.name || 'Operador'
+        }
+      })
+      .then(({ error }) => {
+        if (error) console.warn('Erro ao persistir ajustes manuais no Supabase:', error);
+      });
   };
 
   const handleReplicateField = (
@@ -2257,20 +2298,20 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       if (fields.companyFreight) {
         if (fields.companyFreight.target === 'atua') {
           atua.companyFreight = fields.companyFreight.value;
-          atua.companyRatePerTon = !item.isComplementary && atua.weight > 0 ? Number((atua.companyFreight / atua.weight).toFixed(2)) : 0;
+          atua.companyRatePerTon = trans.companyRatePerTon;
         } else {
           trans.companyFreight = fields.companyFreight.value;
-          trans.companyRatePerTon = !item.isComplementary && trans.weight > 0 ? Number((trans.companyFreight / trans.weight).toFixed(2)) : 0;
+          trans.companyRatePerTon = atua.companyRatePerTon;
         }
       }
 
       if (fields.driverFreight) {
         if (fields.driverFreight.target === 'atua') {
           atua.driverFreight = fields.driverFreight.value;
-          atua.driverRatePerTon = !item.isComplementary && atua.weight > 0 ? Number((atua.driverFreight / atua.weight).toFixed(2)) : 0;
+          atua.driverRatePerTon = trans.driverRatePerTon;
         } else {
           trans.driverFreight = fields.driverFreight.value;
-          trans.driverRatePerTon = !item.isComplementary && trans.weight > 0 ? Number((trans.driverFreight / trans.weight).toFixed(2)) : 0;
+          trans.driverRatePerTon = atua.driverRatePerTon;
         }
       }
 
@@ -2305,26 +2346,26 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
         Math.abs((trans.companyFreight - effectiveToll) - atua.companyFreight) <= tolerance ||
         Math.abs((trans.companyFreight + effectiveToll) - atua.companyFreight) <= tolerance
       );
-      const isCompanyFreightDivergent = Math.abs(rawDeltaComp) > tolerance && !isCompTollRec;
-      const deltaCompanyFreight = isCompTollRec ? 0 : rawDeltaComp;
+      const isCompanyFreightDivergent = !fields.companyFreight && Math.abs(rawDeltaComp) > tolerance && !isCompTollRec;
+      const deltaCompanyFreight = (fields.companyFreight || isCompTollRec) ? 0 : rawDeltaComp;
 
       const rawDeltaCompRate = Number((trans.companyRatePerTon - atua.companyRatePerTon).toFixed(2));
       const isCompRateTollRec = isCompTollRec || (tollPerTon > 0 && Math.abs(Math.abs(rawDeltaCompRate) - tollPerTon) <= rateTolerance);
-      const isCompanyRateDivergent = !item.isComplementary && Math.abs(rawDeltaCompRate) > rateTolerance && !isCompRateTollRec;
-      const deltaCompanyRate = (item.isComplementary || isCompRateTollRec) ? 0 : rawDeltaCompRate;
+      const isCompanyRateDivergent = !fields.companyFreight && !item.isComplementary && Math.abs(rawDeltaCompRate) > rateTolerance && !isCompRateTollRec;
+      const deltaCompanyRate = (fields.companyFreight || item.isComplementary || isCompRateTollRec) ? 0 : rawDeltaCompRate;
 
       const rawDeltaDriv = Number((trans.driverFreight - atua.driverFreight).toFixed(2));
       const isDrivTollRec = effectiveToll > 0 && (
         Math.abs((trans.driverFreight - effectiveToll) - atua.driverFreight) <= tolerance ||
         Math.abs((trans.driverFreight + effectiveToll) - atua.driverFreight) <= tolerance
       );
-      const isDriverFreightDivergent = Math.abs(rawDeltaDriv) > tolerance && !isDrivTollRec;
-      const deltaDriverFreight = isDrivTollRec ? 0 : rawDeltaDriv;
+      const isDriverFreightDivergent = !fields.driverFreight && Math.abs(rawDeltaDriv) > tolerance && !isDrivTollRec;
+      const deltaDriverFreight = (fields.driverFreight || isDrivTollRec) ? 0 : rawDeltaDriv;
 
       const rawDeltaDrivRate = Number((trans.driverRatePerTon - atua.driverRatePerTon).toFixed(2));
       const isDrivRateTollRec = isDrivTollRec || (tollPerTon > 0 && Math.abs(Math.abs(rawDeltaDrivRate) - tollPerTon) <= rateTolerance);
-      const isDriverRateDivergent = !item.isComplementary && Math.abs(rawDeltaDrivRate) > rateTolerance && !isDrivRateTollRec;
-      const deltaDriverRate = (item.isComplementary || isDrivRateTollRec) ? 0 : rawDeltaDrivRate;
+      const isDriverRateDivergent = !fields.driverFreight && !item.isComplementary && Math.abs(rawDeltaDrivRate) > rateTolerance && !isDrivRateTollRec;
+      const deltaDriverRate = (fields.driverFreight || item.isComplementary || isDrivRateTollRec) ? 0 : rawDeltaDrivRate;
 
       const rawDeltaWeight = Number((trans.weight - atua.weight).toFixed(2));
       const isWeightDivergent = !item.isComplementary && Math.abs(rawDeltaWeight) > weightTolerance;
@@ -3172,26 +3213,19 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             />
           </div>
 
-          {/* Filtro por Período */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-semibold">
-              <Calendar className="w-4 h-4 text-indigo-500" />
-              <span>Período:</span>
-            </div>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
-            />
-            <span className="text-xs text-slate-400">até</span>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
-            />
-          </div>
+          {/* Filtro por Período Padronizado */}
+          <PeriodFilterBar
+            variant="compact"
+            includeAll
+            value={periodFilter}
+            onChange={handlePeriodChange}
+            customStartDate={startDate}
+            customEndDate={endDate}
+            onCustomStartChange={(d) => { setPeriodFilter('personalizado'); setStartDate(d); }}
+            onCustomEndChange={(d) => { setPeriodFilter('personalizado'); setEndDate(d); }}
+            startDate={startDate || null}
+            endDate={endDate || null}
+          />
 
           {/* Tolerâncias Configuráveis */}
           <div className="flex flex-wrap items-center gap-3">
@@ -3935,7 +3969,7 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                             ? '✓ Frete Total Conciliado'
                                             : '✓ Confere'}
                                   </p>
-                                  {item.transcunha && item.atua && (item.isCompanyFreightDivergent || item.manualOverride?.fields?.companyFreight) && (
+                                  {item.transcunha && item.atua && (item.isCompanyFreightDivergent || item.isCompanyRateDivergent || item.manualOverride?.fields?.companyFreight) && (
                                     <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
                                       <button
                                         type="button"
@@ -3995,7 +4029,7 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                             ? '✓ Frete Total Conciliado'
                                             : '✓ Confere'}
                                   </p>
-                                  {item.transcunha && item.atua && (item.isDriverFreightDivergent || item.manualOverride?.fields?.driverFreight) && (
+                                  {item.transcunha && item.atua && (item.isDriverFreightDivergent || item.isDriverRateDivergent || item.manualOverride?.fields?.driverFreight) && (
                                     <div className="flex flex-wrap gap-1 mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
                                       <button
                                         type="button"

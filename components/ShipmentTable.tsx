@@ -1354,6 +1354,14 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
                               Emissão: {cteDate}
                             </span>
                           )}
+                          {((shipment.documents as any)?.cte_manifest_user || (shipment as any)?.cteManifestUser) && (
+                            <span
+                              className="text-[10px] text-indigo-600 dark:text-indigo-300 font-semibold pl-1 truncate max-w-[190px]"
+                              title={`Usuário manifestador do CT-e: ${(shipment.documents as any)?.cte_manifest_user || (shipment as any)?.cteManifestUser}`}
+                            >
+                              Manifestador: {(shipment.documents as any)?.cte_manifest_user || (shipment as any)?.cteManifestUser}
+                            </span>
+                          )}
                         </div>
                       );
                     }
@@ -1895,6 +1903,14 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
                             {cteDate && (
                               <span className="text-[10px] text-gray-500 dark:text-gray-400 font-medium pl-0.5">
                                 {cteDate}
+                              </span>
+                            )}
+                            {((shipment.documents as any)?.cte_manifest_user || (shipment as any)?.cteManifestUser) && (
+                              <span
+                                className="text-[9.5px] text-indigo-600 dark:text-indigo-300 font-semibold pl-0.5 truncate max-w-[155px]"
+                                title={`Usuário manifestador do CT-e: ${(shipment.documents as any)?.cte_manifest_user || (shipment as any)?.cteManifestUser}`}
+                              >
+                                {(shipment.documents as any)?.cte_manifest_user || (shipment as any)?.cteManifestUser}
                               </span>
                             )}
                           </div>

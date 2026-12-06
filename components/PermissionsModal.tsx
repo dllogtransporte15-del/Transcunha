@@ -27,7 +27,17 @@ const PAGE_NAMES: Record<Page, string> = {
   'shipments': 'Embarques',
   'shipment-history': 'Histórico de Embarques',
   'load-history': 'Histórico de Cargas',
-  'financial': 'Financeiro',
+  'financial': 'Financeiro (Acesso Geral)',
+  'financial-payables': 'Financeiro: Contas a Pagar',
+  'financial-receivables': 'Financeiro: Contas a Receber',
+  'financial-invoices': 'Financeiro: Notas Fiscais',
+  'financial-ofx': 'Financeiro: Conciliação Bancária OFX',
+  'financial-result-1': 'Financeiro: 1º Resultado Financeiro',
+  'financial-result-2': 'Financeiro: 2º Resultado Financeiro',
+  'financial-result-3': 'Financeiro: 3º Resultado Financeiro',
+  'financial-control-shipments': 'Controladoria: Planilha Embarque',
+  'financial-control-banking': 'Controladoria: Controladoria Bancária',
+  'financial-control-fiscal': 'Controladoria: Controladoria Fiscal',
   'reports': 'Relatórios',
   'operational-loads': 'Cargas (Operacional)',
   'operational-map': 'Mapa Operacional',
@@ -57,17 +67,35 @@ const PAGE_NAMES: Record<Page, string> = {
 const CATEGORIES = [
   { name: 'Painel Principal', pages: ['dashboard'] as Page[] },
   { name: 'Operacional', pages: ['loads', 'shipments', 'operational-map', 'shipment-history', 'load-history', 'operational-loads', 'risk-management'] as Page[] },
-  { name: 'Financeiro', pages: ['financial', 'commissions'] as Page[] },
+  {
+    name: 'Financeiro & Controladoria',
+    pages: [
+      'financial',
+      'financial-payables',
+      'financial-receivables',
+      'financial-invoices',
+      'financial-ofx',
+      'financial-result-1',
+      'financial-result-2',
+      'financial-result-3',
+      'financial-control-shipments',
+      'financial-control-banking',
+      'financial-control-fiscal',
+      'commissions',
+    ] as Page[],
+  },
   { name: 'Relatórios', pages: ['reports'] as Page[] },
-  { name: 'Cadastros', pages: ['clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'locations', 'products', 'users-register', 'branches', 'risk-query-types'] as Page[] },
-  { name: 'Configurações', pages: ['appearance'] as Page[] },
-  { name: 'Ferramentas', pages: ['layover-calculator', 'freight-quote', 'atua-reconciliation', 'ai-assistant', 'freight-offers-history', 'tools-history', 'system-monitor', 'messenger'] as Page[] }
+  { name: 'Cadastros', pages: ['clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'locations', 'products', 'risk-query-types'] as Page[] },
+  { name: 'Ferramentas', pages: ['corporate-email', 'layover-calculator', 'freight-quote', 'atua-reconciliation', 'farol-atr', 'messenger', 'whatsapp', 'ai-assistant', 'tools-history', 'freight-offers-history'] as Page[] },
+  { name: 'Configurações', pages: ['users-register', 'branches', 'appearance', 'system-monitor'] as Page[] }
 ];
 
 const READ_ONLY_PAGES = [
   'dashboard', 'reports', 'appearance', 'ai-assistant', 
   'operational-map', 'shipment-history', 'load-history', 
-  'tools-history', 'freight-offers-history', 'system-monitor'
+  'tools-history', 'freight-offers-history', 'system-monitor',
+  'corporate-email', 'farol-atr',
+  'financial-result-1', 'financial-result-2', 'financial-result-3', 'financial-control-fiscal'
 ] as Page[];
 
 const PERMISSION_NAMES: Record<keyof CrudPermissions, string> = {
@@ -100,13 +128,25 @@ const PermissionsModal: React.FC<PermissionsModalProps> = ({
     if (mode === 'user' && selectedUserId) {
       const user = users.find(u => u.id === selectedUserId);
       if (user) {
-        if (user.customPermissions) {
-          setEditableUserPermissions(JSON.parse(JSON.stringify(user.customPermissions)));
-        } else {
-          // If no custom permissions, populate with their profile's permissions as a starting point
-          const profilePerms = permissions[user.profile] || {};
-          setEditableUserPermissions(JSON.parse(JSON.stringify(profilePerms)));
+        const basePerms = user.customPermissions
+          ? JSON.parse(JSON.stringify(user.customPermissions))
+          : JSON.parse(JSON.stringify(permissions[user.profile] || {}));
+
+        // Pre-popula sub-janelas do Financeiro com a permissão geral 'financial' caso ainda não tenham regra específica
+        const finFallback = basePerms['financial'];
+        if (finFallback) {
+          const finSubPages: Page[] = [
+            'financial-payables', 'financial-receivables', 'financial-invoices', 'financial-ofx',
+            'financial-result-1', 'financial-result-2', 'financial-result-3',
+            'financial-control-shipments', 'financial-control-banking', 'financial-control-fiscal'
+          ];
+          finSubPages.forEach(sp => {
+            if (!basePerms[sp]) {
+              basePerms[sp] = { ...finFallback };
+            }
+          });
         }
+        setEditableUserPermissions(basePerms);
       }
     }
   }, [selectedUserId, mode, users, permissions]);

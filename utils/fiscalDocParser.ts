@@ -25,6 +25,7 @@ export interface DetailedDocumentData {
   naturezaOperacao?: string;
   ciot?: string;
   protocoloAutorizacao?: string;
+  manifestUser?: string;
 
   // Cláusula 3.5: Base de Cálculo do Saldo de Frete (PF / PJ)
   calculoSaldoFrete?: FreightBalanceCalculation;
@@ -1423,6 +1424,17 @@ function parseDetailedText(text: string, declaredDocType: string = ''): Detailed
       razaoSocial: cleanEmit || (resolvedEmitCnpj?.replace(/\D/g, '').startsWith('36203306') ? 'TRANSCUNHA TRANSPORTES E LOGISTICA LTDA' : undefined),
       cnpjCpf: resolvedEmitCnpj
     };
+  }
+
+  // Usuário manifestador do CT-e (ex: "USO EXCLUSIVO DO EMISSOR DO CT-E ... Usuario: SAMANTHA CRISTINA FERREIRA DIAS;")
+  const mManifestUser =
+    text.match(/USO\s+EXCLUSIVO\s+DO\s+EMISSOR[\s\S]{0,200}?Usu[aá]rio\s*:\s*([A-ZÀ-Úa-zà-ú0-9\s.'-]{3,80}?)(?:;|\r?\n|$)/i) ||
+    text.match(/Usu[aá]rio\s*:\s*([A-ZÀ-Ú0-9\s.'-]{3,80}?)(?:;|\r?\n|$)/i);
+  if (mManifestUser?.[1]) {
+    const cleanedUser = mManifestUser[1].replace(/\s+/g, ' ').trim();
+    if (cleanedUser.length >= 3) {
+      res.manifestUser = cleanedUser;
+    }
   }
 
   const mRem = text.match(/REMETENTE[:\s]*([A-ZÀ-Ú0-9\s.,&/-]{4,50})/i);

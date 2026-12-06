@@ -188,8 +188,11 @@ export const can = (
 ): boolean => {
   if (!user) return false;
 
-  // Farol ATR: acesso exclusivo ao perfil Desenvolvedor
+  // Farol ATR: se houver permissão customizada explícita no usuário, respeita; caso contrário, exclusivo Desenvolvedor
   if (page === 'farol-atr') {
+    if (user.customPermissions && user.customPermissions['farol-atr']) {
+      return Boolean(user.customPermissions['farol-atr'][action]);
+    }
     return isDeveloperUser(user);
   }
   
@@ -210,7 +213,7 @@ export const can = (
     Boolean(user.email && (user.email.toLowerCase().includes('samanta') || user.email.toLowerCase().includes('samantha')));
 
   if (isGerenciadora) {
-    if (page === 'financial' || page === 'reports') return false;
+    if (page === 'financial' || page.startsWith('financial-') || page === 'reports') return false;
     if (action === 'delete') return false;
     if (user.customPermissions && user.customPermissions[page]) {
       return Boolean(user.customPermissions[page]![action]);
@@ -221,7 +224,12 @@ export const can = (
   // Explicitly block 'reports' for 'Fiscal' profile as requested, overriding DB
   if (user.profile === UserProfile.Fiscal && page === 'reports') return false;
 
-  // E-mail Corporativo: liberado para todos os usuários internos, exceto perfil Embarcador (e externos)
+  // Check User-specific custom permissions first
+  if (user.customPermissions && user.customPermissions[page]) {
+    return user.customPermissions[page]![action];
+  }
+
+  // E-mail Corporativo: se não houver regra customizada no usuário, liberado para internos (exceto Embarcador)
   if (page === 'corporate-email') {
     if (user.profile === UserProfile.Embarcador || (user.profile as string) === 'Embarcador') {
       return false;
@@ -232,9 +240,16 @@ export const can = (
     return false;
   }
 
-  // Check User-specific custom permissions first
-  if (user.customPermissions && user.customPermissions[page]) {
-    return user.customPermissions[page]![action];
+  // Sub-janelas do Financeiro: se não houver regra específica para a sub-aba, herda da permissão geral 'financial'
+  if (page.startsWith('financial-')) {
+    if (user.customPermissions && user.customPermissions['financial']) {
+      return user.customPermissions['financial']![action];
+    }
+    const userProfilePermissions = permissions[user.profile];
+    const specificPerms = userProfilePermissions?.[page] ?? INITIAL_PERMISSIONS[user.profile]?.[page];
+    if (specificPerms) return specificPerms[action];
+    const baseFinPerms = userProfilePermissions?.['financial'] ?? INITIAL_PERMISSIONS[user.profile]?.['financial'];
+    return baseFinPerms ? baseFinPerms[action] : false;
   }
 
   const userProfilePermissions = permissions[user.profile];

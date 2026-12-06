@@ -25,7 +25,8 @@ import { OptimizedShipmentsBoard, KanbanColumnConfig } from '../components/Optim
 import FreightOfferModal from '../components/FreightOfferModal';
 import FreightOffersList from '../components/FreightOffersList';
 import DriverOrderRequestsList from '../components/DriverOrderRequestsList';
-import { getMatchedCargo, getShipmentEffectiveDate, hasCteAttached, findCargoById, findProductForCargo, checkRequiresRiskManagement } from '../utils';
+import { getMatchedCargo, getShipmentEffectiveDate, hasCteAttached, findCargoById, findProductForCargo, checkRequiresRiskManagement, StandardPeriodFilter, getStandardPeriodRange } from '../utils';
+import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
 
 import ShipmentHistoryModal from '../components/ShipmentHistoryModal';
 import NewShipmentModal from '../components/NewShipmentModal';
@@ -296,89 +297,39 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   const [offerForNewShipment, setOfferForNewShipment] = React.useState<FreightOffer | null>(null);
   const [selectedClientForBranchesHistory, setSelectedClientForBranchesHistory] = useState<Client | null>(null);
 
-  // Filtro de Período e Calendário para os Relatórios do Dashboard (Padrão: Mês Atual dos Efetivados)
-  const [periodFilter, setPeriodFilter] = useState<'month' | 'today' | 'week' | 'year' | 'custom' | 'all'>('month');
+  // Filtro de Período Padronizado para os Relatórios do Dashboard (Padrão: Mensal)
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
-  const [showDatePickerPopup, setShowDatePickerPopup] = useState<boolean>(false);
-  const datePickerPopoverRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!showDatePickerPopup) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (datePickerPopoverRef.current && !datePickerPopoverRef.current.contains(e.target as Node)) {
-        setShowDatePickerPopup(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowDatePickerPopup(false);
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [showDatePickerPopup]);
 
   const dateRangeBounds = useMemo(() => {
-    if (periodFilter === 'all') return { start: null, end: null };
-    const now = new Date();
-
-    if (periodFilter === 'today') {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
-      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
-      return { start, end };
+    const { startDate, endDate } = getStandardPeriodRange(periodFilter, customStartDate, customEndDate);
+    let start: number | null = null;
+    let end: number | null = null;
+    if (startDate) {
+      const [y, m, d] = startDate.split('-').map(Number);
+      start = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
     }
-    if (periodFilter === 'week') {
-      const dayOfWeek = now.getDay();
-      const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday, 0, 0, 0, 0);
-      const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59, 999);
-      return { start: monday.getTime(), end: sunday.getTime() };
+    if (endDate) {
+      const [y, m, d] = endDate.split('-').map(Number);
+      end = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
     }
-    if (periodFilter === 'month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
-      return { start: firstDay, end: lastDay };
-    }
-    if (periodFilter === 'year') {
-      const firstDay = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0).getTime();
-      const lastDay = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
-      return { start: firstDay, end: lastDay };
-    }
-    if (periodFilter === 'custom') {
-      let start: number | null = null;
-      let end: number | null = null;
-      if (customStartDate) {
-        const parts = customStartDate.split('-');
-        if (parts.length === 3) {
-          start = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 0, 0, 0, 0).getTime();
-        }
-      }
-      if (customEndDate) {
-        const parts = customEndDate.split('-');
-        if (parts.length === 3) {
-          end = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 23, 59, 59, 999).getTime();
-        }
-      }
-      return { start, end };
-    }
-    return { start: null, end: null };
+    return { start, end };
   }, [periodFilter, customStartDate, customEndDate]);
 
   const periodLabel = useMemo(() => {
-    if (periodFilter === 'month') return 'Mês Atual';
-    if (periodFilter === 'today') return 'Hoje';
-    if (periodFilter === 'week') return 'Esta Semana';
-    if (periodFilter === 'year') return 'Este Ano';
-    if (periodFilter === 'custom') {
+    if (periodFilter === 'mes') return 'Mensal';
+    if (periodFilter === 'mes_anterior') return 'Mês Anterior';
+    if (periodFilter === 'hoje') return 'Dia';
+    if (periodFilter === 'semana') return 'Semana';
+    if (periodFilter === 'ano') return 'Ano';
+    if (periodFilter === 'personalizado') {
       if (customStartDate && customEndDate) {
         return `${customStartDate.split('-').reverse().join('/')} a ${customEndDate.split('-').reverse().join('/')}`;
       }
-      return 'Período Personalizado';
+      return 'Personalizado';
     }
-    return 'Todos os Períodos';
+    return 'Todos';
   }, [periodFilter, customStartDate, customEndDate]);
 
   const isShipmentEffectiveAndInPeriod = useCallback((s: Shipment): boolean => {
@@ -908,161 +859,16 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   }, [isViewSelectorOpen]);
 
   const renderPeriodSelector = () => {
-    const periodOptions = [
-      { id: 'month', label: 'Este Mês', badge: 'Padrão' },
-      { id: 'week', label: 'Esta Semana' },
-      { id: 'today', label: 'Hoje' },
-      { id: 'year', label: 'Este Ano' },
-      { id: 'custom', label: 'Personalizado...' },
-      { id: 'all', label: 'Todos os Períodos' },
-    ];
-
     return (
-      <div className="relative inline-block text-left" ref={datePickerPopoverRef}>
-        <button
-          type="button"
-          onClick={() => setShowDatePickerPopup(prev => !prev)}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 border shadow-sm ${
-            periodFilter === 'month'
-              ? 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-700 hover:border-primary/50 dark:hover:border-blue-500'
-              : 'bg-primary/10 text-primary dark:bg-blue-900/30 dark:text-blue-300 border-primary/30 dark:border-blue-700 hover:bg-primary/15'
-          }`}
-          title="Filtrar período das métricas e relatórios do Dashboard"
-          aria-expanded={showDatePickerPopup}
-        >
-          <Calendar className="w-4 h-4 text-primary dark:text-blue-400 shrink-0" />
-          <span className="truncate max-w-[170px] sm:max-w-[220px]">
-            {periodFilter === 'month' ? 'Período: Este Mês' : `Período: ${periodLabel}`}
-          </span>
-          <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${showDatePickerPopup ? 'rotate-180' : ''}`} />
-        </button>
-
-        {showDatePickerPopup && (
-          <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white dark:bg-gray-800 shadow-2xl ring-1 ring-black/10 dark:ring-white/10 z-50 p-3 border border-gray-100 dark:border-gray-700 backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-150">
-            <div className="flex items-center justify-between pb-2 mb-2 border-b border-gray-100 dark:border-gray-700">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-primary dark:text-blue-400" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300">
-                  Filtrar por Período
-                </h4>
-              </div>
-              <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-                Apenas Efetivados
-              </span>
-            </div>
-
-            <p className="text-[11px] text-gray-500 dark:text-gray-400 mb-3 leading-relaxed">
-              Exibe apenas embarques efetivados (com CT-e ou carregamento concluído) dentro do período selecionado.
-            </p>
-
-            <div className="grid grid-cols-2 gap-1.5 mb-3">
-              {periodOptions.map(opt => {
-                const isActive = periodFilter === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setPeriodFilter(opt.id as any);
-                      if (opt.id !== 'custom') {
-                        setShowDatePickerPopup(false);
-                      }
-                    }}
-                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all ${
-                      isActive
-                        ? 'bg-primary text-white shadow-sm'
-                        : 'bg-gray-50 dark:bg-gray-700/60 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
-                    }`}
-                  >
-                    <span className="truncate">{opt.label}</span>
-                    {opt.badge && !isActive && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300 ml-1 font-bold">
-                        {opt.badge}
-                      </span>
-                    )}
-                    {isActive && <Check className="w-3.5 h-3.5 shrink-0 ml-1" />}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Custom Date Range Inputs */}
-            {periodFilter === 'custom' && (
-              <div className="p-3 bg-gray-50 dark:bg-gray-700/40 rounded-xl border border-gray-200/80 dark:border-gray-600/60 mb-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-gray-700 dark:text-gray-300">
-                    Definir Intervalo:
-                  </span>
-                  {(customStartDate || customEndDate) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomStartDate('');
-                        setCustomEndDate('');
-                      }}
-                      className="text-[10px] text-gray-400 hover:text-red-500 transition-colors"
-                    >
-                      Limpar datas
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-0.5">
-                      Data Inicial
-                    </label>
-                    <input
-                      type="date"
-                      value={customStartDate}
-                      onChange={(e) => setCustomStartDate(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-800 dark:text-gray-200 focus:ring-2 focus:ring-primary focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-0.5">
-                      Data Final
-                    </label>
-                    <input
-                      type="date"
-                      value={customEndDate}
-                      onChange={(e) => setCustomEndDate(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-800 dark:text-gray-200 focus:ring-2 focus:ring-primary focus:outline-none"
-                    />
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowDatePickerPopup(false)}
-                  disabled={!customStartDate && !customEndDate}
-                  className="w-full mt-2 py-1.5 text-xs font-semibold bg-primary hover:bg-primary-hover text-white rounded-lg transition-all disabled:opacity-50"
-                >
-                  Aplicar Período
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-700 text-[11px]">
-              <span className="text-gray-500 dark:text-gray-400">
-                Ativo: <strong className="text-gray-700 dark:text-gray-200">{periodLabel}</strong>
-              </span>
-              {periodFilter !== 'month' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPeriodFilter('month');
-                    setCustomStartDate('');
-                    setCustomEndDate('');
-                    setShowDatePickerPopup(false);
-                  }}
-                  className="text-primary dark:text-blue-400 hover:underline font-medium"
-                >
-                  Restaurar Mês Atual
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+      <PeriodFilterBar
+        includeAll
+        value={periodFilter}
+        onChange={setPeriodFilter}
+        customStartDate={customStartDate}
+        customEndDate={customEndDate}
+        onCustomStartChange={setCustomStartDate}
+        onCustomEndChange={setCustomEndDate}
+      />
     );
   };
 

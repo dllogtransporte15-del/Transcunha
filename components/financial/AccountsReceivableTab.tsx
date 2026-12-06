@@ -8,6 +8,8 @@ import type {
 } from '../../types';
 import { FinancialTransactionStatus, ShipmentStatus } from '../../types';
 import { isDemoUser } from '../../auth';
+import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { 
   Plus, 
   Search, 
@@ -99,7 +101,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const [cteSearchNumber, setCteSearchNumber] = useState('');
 
   // Filtro de Período
-  const [periodPreset, setPeriodPreset] = useState<'all' | 'current_month' | 'last_month' | 'custom'>('all');
+  const [periodPreset, setPeriodPreset] = useState<StandardPeriodFilter>('todos');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
@@ -274,20 +276,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
   };
 
-  // Filtro de Período
+  // Filtro de Período Padronizado
   const matchesPeriod = (dateStr: string) => {
-    if (periodPreset === 'all') return true;
-    if (periodPreset === 'current_month') {
-      return dateStr.startsWith(currentMonthPrefix);
-    }
-    if (periodPreset === 'last_month') {
-      return dateStr.startsWith(lastMonthPrefix);
-    }
-    if (periodPreset === 'custom') {
-      if (customStartDate && dateStr < customStartDate) return false;
-      if (customEndDate && dateStr > customEndDate) return false;
-      return true;
-    }
+    const { startDate, endDate } = getStandardPeriodRange(periodPreset, customStartDate, customEndDate);
+    if (startDate && dateStr < startDate) return false;
+    if (endDate && dateStr > endDate) return false;
     return true;
   };
 
@@ -713,10 +706,18 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         </button>
       </div>
 
-      {/* 2. CARDS DE KPIS */}
+      {/* 2. CARDS DE KPIS INTERATIVOS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total a Receber */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+        <div
+          onClick={() => setStatusFilter(prev => prev === 'Pendente' ? 'all' : 'Pendente')}
+          className={`bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
+            statusFilter === 'Pendente'
+              ? 'border-sky-500 ring-2 ring-sky-500/30 shadow-md'
+              : 'border-slate-200 dark:border-slate-700 shadow-sm'
+          }`}
+          title="Clique para filtrar apenas títulos pendentes"
+        >
           <div>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-sky-500" />
@@ -726,7 +727,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
               {formatBrl(kpiPending)}
             </div>
             <span className="text-[11px] text-slate-400 mt-0.5 block">
-              Faturamentos aguardando recebimento
+              {statusFilter === 'Pendente' ? 'Filtro ativo (clique p/ limpar)' : 'Clique para filtrar pendentes'}
             </span>
           </div>
           <div className="p-3.5 bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 rounded-2xl">
@@ -735,7 +736,15 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         </div>
 
         {/* Total Recebido */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+        <div
+          onClick={() => setStatusFilter(prev => prev === 'Recebido' ? 'all' : 'Recebido')}
+          className={`bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
+            statusFilter === 'Recebido'
+              ? 'border-emerald-500 ring-2 ring-emerald-500/30 shadow-md'
+              : 'border-slate-200 dark:border-slate-700 shadow-sm'
+          }`}
+          title="Clique para filtrar apenas títulos recebidos"
+        >
           <div>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
@@ -745,7 +754,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
               {formatBrl(kpiReceived)}
             </div>
             <span className="text-[11px] text-slate-400 mt-0.5 block">
-              Faturamento liquidado
+              {statusFilter === 'Recebido' ? 'Filtro ativo (clique p/ limpar)' : 'Clique para filtrar recebidos'}
             </span>
           </div>
           <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-2xl">
@@ -754,7 +763,15 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         </div>
 
         {/* Vencidos */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+        <div
+          onClick={() => setStatusFilter(prev => prev === 'Atrasado' ? 'all' : 'Atrasado')}
+          className={`bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
+            statusFilter === 'Atrasado'
+              ? 'border-rose-500 ring-2 ring-rose-500/30 shadow-md'
+              : 'border-slate-200 dark:border-slate-700 shadow-sm'
+          }`}
+          title="Clique para filtrar apenas títulos vencidos"
+        >
           <div>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 text-rose-500" />
@@ -764,7 +781,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
               {formatBrl(kpiOverdue)}
             </div>
             <span className="text-[11px] text-slate-400 mt-0.5 block">
-              Cobranças vencidas
+              {statusFilter === 'Atrasado' ? 'Filtro ativo (clique p/ limpar)' : 'Clique para filtrar vencidos'}
             </span>
           </div>
           <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-2xl">
@@ -773,12 +790,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         </div>
 
         {/* Composição */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
+        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Composição da Carteira
             </span>
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+            <span className="text-xs font-black text-slate-800 dark:text-slate-100">
               {formatBrl(kpiTotal)}
             </span>
           </div>
@@ -798,11 +815,34 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
               <span className="font-bold">{formatBrl(subtotalManuals)}</span>
             </div>
           </div>
+          {kpiTotal > 0 && (
+            <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-700">
+              <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden flex">
+                <div
+                  className="bg-emerald-500 h-full transition-all duration-500"
+                  style={{ width: `${Math.min(100, Math.round((kpiReceived / kpiTotal) * 100))}%` }}
+                />
+              </div>
+              <span className="text-[10px] text-slate-400 mt-1 block text-right">
+                {Math.min(100, Math.round((kpiReceived / kpiTotal) * 100))}% liquidado
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* 3. BARRA DE FILTROS AVANÇADOS */}
       <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+        <PeriodFilterBar
+          variant="compact"
+          includeAll
+          value={periodPreset}
+          onChange={setPeriodPreset}
+          customStartDate={customStartDate}
+          customEndDate={customEndDate}
+          onCustomStartChange={setCustomStartDate}
+          onCustomEndChange={setCustomEndDate}
+        />
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           {/* Busca por texto */}
           <div className="relative flex-1">
@@ -860,20 +900,6 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
               </select>
             </div>
 
-            {/* Filtro por Período */}
-            <div className="relative">
-              <select
-                value={periodPreset}
-                onChange={(e) => setPeriodPreset(e.target.value as any)}
-                className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none cursor-pointer"
-              >
-                <option value="all">📅 Todo o Período</option>
-                <option value="current_month">Mês Atual</option>
-                <option value="last_month">Mês Anterior</option>
-                <option value="custom">Personalizado...</option>
-              </select>
-            </div>
-
             {/* Botão de Exportar */}
             <button
               onClick={handleExportCsv}
@@ -885,34 +911,6 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             </button>
           </div>
         </div>
-
-        {/* Inputs de Período Personalizado */}
-        {periodPreset === 'custom' && (
-          <div className="flex items-center gap-3 pt-2 border-t border-slate-100 dark:border-slate-700/60 text-xs">
-            <span className="font-semibold text-slate-600 dark:text-slate-400">De:</span>
-            <input
-              type="date"
-              value={customStartDate}
-              onChange={(e) => setCustomStartDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
-            />
-            <span className="font-semibold text-slate-600 dark:text-slate-400">Até:</span>
-            <input
-              type="date"
-              value={customEndDate}
-              onChange={(e) => setCustomEndDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
-            />
-            {(customStartDate || customEndDate) && (
-              <button
-                onClick={() => { setCustomStartDate(''); setCustomEndDate(''); }}
-                className="text-xs text-rose-500 hover:underline cursor-pointer"
-              >
-                Limpar datas
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* 4. TABELA PRINCIPAL DE CONTAS A RECEBER */}

@@ -25,7 +25,8 @@ import {
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import MultiSelectDropdown from '../MultiSelectDropdown';
-import { getShipmentCte, getShipmentEffectiveDate, isCteApplicableForStatus, isStayForShipment, hasCteAttached } from '../../utils';
+import { getShipmentCte, getShipmentEffectiveDate, isCteApplicableForStatus, isStayForShipment, hasCteAttached, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { addPdfLogo } from '../../utils/pdfGenerator';
 import type { StayRecord } from '../../utils/toolStorage';
@@ -127,41 +128,23 @@ export const OthersReport: React.FC<OthersReportProps> = ({
     selectedCategories.length > 0
   );
 
-  const handleSetPeriodPreset = (preset: 'today' | 'this_month' | 'last_month' | 'last_30_days' | 'this_year' | 'clear') => {
-    const now = new Date();
-    if (preset === 'today') {
-      const todayStr = now.toISOString().split('T')[0];
-      setStartDate(todayStr);
-      setEndDate(todayStr);
-    } else if (preset === 'this_month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
-      setStartDate(firstDay);
-      setEndDate(lastDay);
-    } else if (preset === 'last_month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().split('T')[0];
-      const lastDay = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().split('T')[0];
-      setStartDate(firstDay);
-      setEndDate(lastDay);
-    } else if (preset === 'last_30_days') {
-      const past = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-      const todayStr = now.toISOString().split('T')[0];
-      setStartDate(past);
-      setEndDate(todayStr);
-    } else if (preset === 'this_year') {
-      const firstDay = new Date(now.getFullYear(), 0, 1).toISOString().split('T')[0];
-      const lastDay = new Date(now.getFullYear(), 11, 31).toISOString().split('T')[0];
-      setStartDate(firstDay);
-      setEndDate(lastDay);
-    } else if (preset === 'clear') {
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('todos');
+  const handlePeriodChange = (next: StandardPeriodFilter) => {
+    setPeriodFilter(next);
+    if (next === 'todos') {
       setStartDate('');
       setEndDate('');
+    } else if (next !== 'personalizado') {
+      const r = getStandardPeriodRange(next);
+      setStartDate(r.startDate || '');
+      setEndDate(r.endDate || '');
     }
   };
 
   const handleClearAllFilters = () => {
     setSearchTerm('');
     setCteFilter('');
+    setPeriodFilter('todos');
     setStartDate('');
     setEndDate('');
     setSelectedBranches([]);
@@ -792,46 +775,20 @@ export const OthersReport: React.FC<OthersReportProps> = ({
               </div>
             </div>
 
-            {/* Linha 2: Atalhos Rápidos de Período & Limpar Filtros */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-gray-100/80 dark:border-gray-700/40">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mr-1">Atalhos:</span>
-                <button
-                  type="button"
-                  onClick={() => handleSetPeriodPreset('today')}
-                  className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700/80 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer"
-                >
-                  Hoje
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetPeriodPreset('this_month')}
-                  className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700/80 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer"
-                >
-                  Este Mês
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetPeriodPreset('last_month')}
-                  className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700/80 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer"
-                >
-                  Mês Anterior
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetPeriodPreset('last_30_days')}
-                  className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700/80 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer"
-                >
-                  Últimos 30 dias
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetPeriodPreset('this_year')}
-                  className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-700/80 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 transition-colors cursor-pointer"
-                >
-                  Ano Atual
-                </button>
-              </div>
+            {/* Linha 2: Filtro de Período Padronizado & Limpar Filtros */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100/80 dark:border-gray-700/40">
+              <PeriodFilterBar
+                variant="compact"
+                includeAll
+                value={periodFilter}
+                onChange={handlePeriodChange}
+                customStartDate={startDate}
+                customEndDate={endDate}
+                onCustomStartChange={(d) => { setPeriodFilter('personalizado'); setStartDate(d); }}
+                onCustomEndChange={(d) => { setPeriodFilter('personalizado'); setEndDate(d); }}
+                startDate={startDate || null}
+                endDate={endDate || null}
+              />
 
               {hasActiveFilters && (
                 <button

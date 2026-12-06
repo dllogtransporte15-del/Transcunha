@@ -1,241 +1,1022 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import type { SecondLevelFinancialResult } from '../../utils/financialCalculations';
-import { calculateFirstResult, calculateSecondResult } from '../../utils/financialCalculations';
-import type { Shipment, Cargo, FinancialTransaction } from '../../types';
-import { ShipmentStatus } from '../../types';
-import { getFinancialPeriodRange, getShipmentEffectiveDate, parseDateToYmd, FinancialPeriodFilter } from '../../utils';
-import { Briefcase, Building, PieChart, TrendingUp, Layers, Users } from 'lucide-react';
+import type { Shipment, Cargo, FinancialTransaction, User, Branch } from '../../types';
+import { ShipmentStatus, UserProfile, RISK_QUERY_COST_MAP } from '../../types';
+import type { StayRecord } from '../../utils/toolStorage';
+import {
+  getFinancialPeriodRange,
+  getShipmentEffectiveDate,
+  parseDateToYmd,
+  toLocalYmd,
+  getShipmentCte,
+  isCteApplicableForStatus,
+  isStayForShipment,
+  StandardPeriodFilter,
+  getStandardPeriodRange,
+} from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
+import {
+  calculateTacTaxDeductions,
+  calculateAdvanceAndBalance,
+  getShipmentPixAdvanceAndBalance,
+  isShipmentPixPayment,
+} from '../../utils/freightCalculation';
+import { resolveTranscunhaBranch } from './ControlShipmentsTab';
+import {
+  fetchSecondResultConfig,
+  saveSecondResultConfig,
+  getLocalSecondResultConfig,
+  type SecondResultPersistedConfig,
+} from '../../services/secondResultService';
+import {
+  Calendar,
+  TrendingUp,
+  ArrowDown,
+  Shield,
+  ShieldAlert,
+  DollarSign,
+  Receipt,
+  CheckCircle2,
+  Save,
+  AlertTriangle,
+  Users,
+  Award,
+  FileText,
+  Sparkles,
+} from 'lucide-react';
+
+type ExtendedPeriodFilter = StandardPeriodFilter;
 
 interface SecondResultTabProps {
   data: SecondLevelFinancialResult;
   shipments?: Shipment[];
   cargos?: Cargo[];
   transactions?: FinancialTransaction[];
+  users?: User[];
+  branches?: Branch[];
+  stays?: StayRecord[];
 }
 
-export const SecondResultTab: React.FC<SecondResultTabProps> = ({ 
-  data,
+export const SecondResultTab: React.FC<SecondResultTabProps> = ({
   shipments = [],
   cargos = [],
-  transactions = []
+  users = [],
+  branches = [],
+  stays = [],
 }) => {
-  const [periodFilter, setPeriodFilter] = useState<FinancialPeriodFilter>('mes');
+  const [periodFilter, setPeriodFilter] = useState<ExtendedPeriodFilter>('mes');
+  const [customStartDate, setCustomStartDate] = useState<string>(() => {
+    const now = new Date();
+    return toLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
+  });
+  const [customEndDate, setCustomEndDate] = useState<string>(() => toLocalYmd(new Date()));
 
-  const formatCurrency = (val: number) => {
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
-  };
+  const [persistedConfig, setPersistedConfig] = useState<SecondResultPersistedConfig>(() =>
+    getLocalSecondResultConfig()
+  );
+  const [editingSeguroAmbiental, setEditingSeguroAmbiental] = useState<string>('630.00');
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
-  // Recalcula dinamicamente com base no período selecionado caso embarques estejam disponíveis
-  const currentResult = useMemo(() => {
-    if (!shipments || shipments.length === 0) return data;
-    const { startDate, endDate } = getFinancialPeriodRange(periodFilter);
+  useEffect(() => {
+    let mounted = true;
+    fetchSecondResultConfig().then(cfg => {
+      if (mounted) setPersistedConfig(cfg);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
-    const validShipments = shipments.filter(s => {
-      if (s.status === ShipmentStatus.Cancelado) return false;
-      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
+  const formatCurrency = (val: number) =>
+    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
+
+  // Intervalo de datas e competência (YYYY-MM)
+  const { startDate, endDate, monthKey, prevMonthKey } = useMemo(() => {
+    const now = new Date();
+    const range = getStandardPeriodRange(periodFilter, customStartDate, customEndDate, now);
+    const start = range.startDate || toLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
+    const end = range.endDate || toLocalYmd(now);
+
+    const refYmd = start || toLocalYmd(now);
+    const [yStr, mStr] = refYmd.split('-');
+    const yNum = Number(yStr) || now.getFullYear();
+    const mNum = Number(mStr) || now.getMonth() + 1;
+    const mKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+    const prevDate = new Date(yNum, mNum - 2, 1);
+    const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+    return { startDate: start, endDate: end, monthKey: mKey, prevMonthKey: prevKey };
+  }, [periodFilter, customStartDate, customEndDate]);
+
+  // Sincroniza input de Seguro Ambiental ao trocar de mês
+  useEffect(() => {
+    const val =
+      persistedConfig.seguroAmbientalByMonth[monthKey] ??
+      persistedConfig.defaultSeguroAmbiental ??
+      630;
+    setEditingSeguroAmbiental(val.toFixed(2));
+  }, [monthKey, persistedConfig]);
+
+  // Cálculos completos das Etapas 1 e 2 em cascata
+  const calc = useMemo(() => {
+    const cargoMap = new Map(cargos.map(c => [c.id, c]));
+
+    const resolveCteUf = (s: Shipment, cargo?: Cargo): 'GO' | 'PR' | 'SP' | 'MG' => {
+      const docs: any = s.documents || {};
+      const rawKey = String(
+        docs.cte_access_key || docs.accessKey || docs.chave_acesso || docs.chaveCte || docs.cteKey || ''
+      ).replace(/\D/g, '');
+      const keyCnpj = rawKey.length === 44 ? rawKey.substring(6, 20) : '';
+      const rawIssuerCnpj = String(
+        docs.cte_issuer_cnpj ||
+          docs.issuer_cnpj ||
+          docs.emitente_cnpj ||
+          docs.cte_data?.emitente?.cnpj ||
+          docs.emitente?.cnpj ||
+          keyCnpj ||
+          ''
+      ).replace(/\D/g, '');
+
+      if (rawIssuerCnpj === '36203306000435') return 'GO';
+      if (rawIssuerCnpj === '36203306000273') return 'SP';
+      if (rawIssuerCnpj === '36203306000354') return 'PR';
+      if (rawIssuerCnpj === '36203306000192') return 'MG';
+
+      return resolveTranscunhaBranch(s, cargo, undefined, branches).uf;
+    };
+
+    const allShipmentsInRange = shipments.filter(s => {
+      const sDate =
+        getShipmentEffectiveDate(s) ||
+        (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) ||
+        s.createdAt?.split('T')[0];
       if (!sDate) return false;
       return sDate >= startDate && sDate <= endDate;
     });
 
-    const validTransactions = (transactions || []).filter(t => {
-      if (t.status === 'Cancelado') return false;
-      const tDate = t.paymentDate || t.dueDate || t.createdAt?.split('T')[0];
-      if (!tDate) return false;
-      return tDate >= startDate && tDate <= endDate;
-    });
+    const validShipments = allShipmentsInRange.filter(s => s.status !== ShipmentStatus.Cancelado);
 
-    const first = calculateFirstResult(validShipments, cargos || []);
-    return calculateSecondResult(first, validTransactions);
-  }, [data, shipments, cargos, transactions, periodFilter]);
+    let faturamentoBruto = 0;
+    let debitoPisCofins = 0;
+    let creditoPisCofinsPeriodo = 0;
 
-  const personnelPercent = currentResult.totalGrossRevenue > 0 ? (currentResult.personnelExpenses / currentResult.totalGrossRevenue) * 100 : 0;
-  const operationalPercent = currentResult.totalGrossRevenue > 0 ? (currentResult.operationalExpenses / currentResult.totalGrossRevenue) * 100 : 0;
-  const adminPercent = currentResult.totalGrossRevenue > 0 ? (currentResult.administrativeExpenses / currentResult.totalGrossRevenue) * 100 : 0;
+    let inssPatronalTotal = 0;
+    let inssSestSenatPfTotal = 0;
+    let adiantamentoLiquidoTotal = 0;
+    let saldoLiquidoTotal = 0;
+
+    let icmsMgBruto = 0;
+    let icmsSpBruto = 0;
+    let icmsGoBruto = 0;
+    let icmsPrBruto = 0;
+
+    // Etapa 2 — Despesas Operacionais Reais
+    let pedagioTotal = 0;
+    let seguroRcvTotal = 0;
+    let seguroAcidenteTotal = 0;
+    let seguroRouboTotal = 0;
+    let ciotTotal = 0;
+    let grTotal = 0;
+    let bonusPorVeiculoTotal = 0;
+    let prejuizoTotal = 0;
+
+    let comissaoAgencias = 0;
+    let comissaoComercial = 0;
+    let comissaoUnidade = 0;
+    let comissaoEmbarcador = 0;
+    let comissaoCliente = 0;
+    let comissaoVendedorExplicit = 0;
+    let loadedVehiclesCount = 0;
+
+    for (const s of validShipments) {
+      const cargo = cargoMap.get(s.cargoId);
+      const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
+
+      const sStays = (stays || []).filter(stay => isStayForShipment(stay, s));
+      const demurrageRev = sStays.reduce((sum, st) => sum + (st.approvedValue || 0), 0);
+      const demurragePaid = sStays.reduce((sum, st) => sum + (st.driverPaidValue || 0), 0);
+
+      const cteVal = getShipmentCte(s);
+      const hasCte = Boolean(
+        cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status)
+      );
+
+      // Pedágio sanitizado
+      const rawToll = Number(
+        s.tollValue ??
+          (s.realProfitData as any)?.tollValue ??
+          (s.documents as any)?.toll_value ??
+          (s.documents as any)?.pedagio ??
+          0
+      );
+      const safeToll = !isNaN(rawToll) && rawToll > 0 && rawToll <= 25000 ? rawToll : 0;
+
+      if (!hasCte) continue;
+
+      loadedVehiclesCount += 1;
+      pedagioTotal += safeToll;
+
+      const baseFreightBruto =
+        exp.companyFreight ||
+        (s.companyFreightRateSnapshot
+          ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0)
+          : s.driverFreightValue * 1.15);
+      const freightBruto = baseFreightBruto + demurrageRev;
+      faturamentoBruto += freightBruto;
+
+      // PIS / COFINS Débito & Crédito
+      debitoPisCofins += Number(exp.impostoFederal || freightBruto * 0.0365) + Number(exp.stayFederalTaxTotal || 0);
+      const autoOrRealCredit =
+        s.realProfitData?.generatedCredit ?? (s.documents as any)?.generated_credit;
+      const creditVal =
+        autoOrRealCredit !== undefined && Number(autoOrRealCredit) > 0
+          ? Number(autoOrRealCredit)
+          : Number(exp.generatedCredit || 0);
+      creditoPisCofinsPeriodo += creditVal;
+
+      // INSS Patronal
+      inssPatronalTotal += Number(exp.inssPatronal || 0);
+
+      // INSS + SEST/SENAT PF
+      const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
+      const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+      if (isPf) {
+        const driverVal = exp.driverFreight || Number(s.driverFreightValue || 0);
+        const tac = calculateTacTaxDeductions(driverVal, safeToll);
+        inssSestSenatPfTotal += Number(tac.inss || 0) + Number(tac.sestSenat || 0);
+      }
+
+      // Adiantamento e Saldo Líquidos depositados na conta do motorista (SEM pedágio, INSS e SEST/SENAT)
+      if (isShipmentPixPayment(s)) {
+        const { advancePix, balancePix } = getShipmentPixAdvanceAndBalance(s, cargo);
+        adiantamentoLiquidoTotal += advancePix;
+        saldoLiquidoTotal += balancePix;
+      } else {
+        const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
+        const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+        const driverVal = Number(s.driverFreightValue || 0) > 0 ? Number(s.driverFreightValue) : rate * ton;
+        const advPct = s.advancePercentage !== undefined && s.advancePercentage !== null ? Number(s.advancePercentage) : 70;
+        const advBal = calculateAdvanceAndBalance({
+          driverFreightValue: driverVal,
+          driverFreightRate: rate,
+          tonnage: ton,
+          tollValue: safeToll,
+          advancePercentage: advPct,
+          driverFreightType: isPf ? 'PF' : 'PJ',
+        });
+        const netAdv = s.advanceValue !== undefined && s.advanceValue !== null ? Number(s.advanceValue) : advBal.advanceInAccountValue;
+        const netBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null ? Number(s.netBalanceValue) : advBal.balanceToReceiveValue;
+        adiantamentoLiquidoTotal += Math.max(0, netAdv);
+        saldoLiquidoTotal += Math.max(0, netBal);
+      }
+
+      // ICMS por UF (Bruto)
+      const icmsVal = Number(exp.icms || s.icmsValue || 0) + Number(exp.stayIcmsTotal || 0);
+      const uf = resolveCteUf(s, cargo);
+      if (uf === 'GO') icmsGoBruto += icmsVal;
+      else if (uf === 'PR') icmsPrBruto += icmsVal;
+      else if (uf === 'SP') icmsSpBruto += icmsVal;
+      else icmsMgBruto += icmsVal;
+
+      // Seguros Desvinculados (RCV 0,0125%, Acidente, Roubo)
+      seguroRcvTotal += Number(exp.insuranceRcvByRate || 0);
+      seguroAcidenteTotal += Number(exp.insuranceAcidente || 0);
+      seguroRouboTotal += Number(exp.insuranceRoubo || 0);
+
+      // CIOT
+      ciotTotal += Number(exp.ciot || 0);
+
+      // Bônus por Veículo (usina)
+      const rawExtras = Array.isArray(s.driverExtraPayments) ? s.driverExtraPayments : [];
+      for (const extra of rawExtras) {
+        if (/b[oô]nus|usina/i.test(String(extra.reason || ''))) {
+          bonusPorVeiculoTotal += Number(extra.amount || 0);
+        }
+      }
+
+      // Prejuízo
+      const netProfitWithStay = Number((exp.netProfit + (demurrageRev - demurragePaid)).toFixed(2));
+      const isNegativeNetProfit = netProfitWithStay < -0.01;
+      const lossFromNet = isNegativeNetProfit ? Math.abs(netProfitWithStay) : 0;
+      const explicitAddCost = Number(
+        s.additionalCostValue ?? s.additionalCost?.value ?? (s.documents as any)?.additional_cost?.value ?? 0
+      );
+      if (explicitAddCost > 0 || isNegativeNetProfit) {
+        prejuizoTotal +=
+          explicitAddCost > 0 && isNegativeNetProfit
+            ? Math.max(explicitAddCost, lossFromNet)
+            : isNegativeNetProfit
+            ? lossFromNet
+            : explicitAddCost;
+      }
+
+      // Comissões (Agência + Embarcador + Cliente + Vendedor + Unidade)
+      const requesterUser = users.find(u => u.id === s.embarcadorId || u.id === s.createdById);
+      const isAgenciadorRequester =
+        requesterUser?.profile === UserProfile.Agenciador ||
+        (requesterUser?.profile as string) === 'Agenciador';
+
+      const isShipperCommEnabled = Boolean(
+        s.shipperCommissionEnabled === true ||
+          (s.documents as any)?.shipper_commission_enabled === true ||
+          s.realProfitData?.shipperCommissionEnabled === true
+      );
+      const shipperCommRate =
+        s.shipperCommissionRatePerTon !== undefined && s.shipperCommissionRatePerTon !== null
+          ? Number(s.shipperCommissionRatePerTon)
+          : (s.documents as any)?.shipper_commission_rate_per_ton !== undefined &&
+            (s.documents as any)?.shipper_commission_rate_per_ton !== null
+          ? Number((s.documents as any).shipper_commission_rate_per_ton)
+          : s.realProfitData?.shipperCommissionRatePerTon !== undefined &&
+            s.realProfitData?.shipperCommissionRatePerTon !== null
+          ? Number(s.realProfitData.shipperCommissionRatePerTon)
+          : requesterUser?.shipperCommissionRatePerTon || 0;
+      const tonnageVal = s.shipmentTonnage || cargo?.totalVolume || 0;
+      const shipperCommissionVal =
+        isShipperCommEnabled && shipperCommRate > 0 && tonnageVal > 0
+          ? Number((shipperCommRate * tonnageVal).toFixed(2))
+          : isShipperCommEnabled && s.shipperCommissionValue !== undefined && s.shipperCommissionValue !== null
+          ? Number(s.shipperCommissionValue)
+          : isShipperCommEnabled &&
+            s.realProfitData?.shipperCommission !== undefined &&
+            s.realProfitData?.shipperCommission !== null
+          ? Number(s.realProfitData.shipperCommission)
+          : exp.shipperCommission || 0;
+
+      const isAgencyCommEnabled = Boolean(
+        s.agencyCommissionEnabled !== undefined
+          ? s.agencyCommissionEnabled
+          : (s.documents as any)?.agency_commission_enabled !== undefined
+          ? Boolean((s.documents as any).agency_commission_enabled)
+          : isAgenciadorRequester
+      );
+      const effectiveAgencyPercentage =
+        s.agencyCommissionPercentage ?? requesterUser?.agencyCommissionPercentage ?? 30;
+      const opProfitBeforeAgency = Math.max(0, netProfitWithStay - shipperCommissionVal);
+      const agencyCommissionVal =
+        isAgencyCommEnabled && opProfitBeforeAgency > 0
+          ? Number((opProfitBeforeAgency * (effectiveAgencyPercentage / 100)).toFixed(2))
+          : isAgencyCommEnabled && s.agencyCommissionValue !== undefined && s.agencyCommissionValue !== null
+          ? Number(s.agencyCommissionValue)
+          : exp.agencyCommission || 0;
+
+      comissaoAgencias += agencyCommissionVal;
+      comissaoComercial += exp.comissaoComercial || s.commercialCommission || 0;
+      comissaoUnidade += freightBruto * 0.0035;
+      comissaoEmbarcador += shipperCommissionVal;
+      comissaoCliente += s.realProfitData?.commission || 0;
+      comissaoVendedorExplicit += exp.salespersonCommission || 0;
+    }
+
+    // GR (Consultas GR no período, alinhado ao 1º Resultado e Gerenciadora de Risco)
+    for (const s of allShipmentsInRange) {
+      const hasRiskInfo =
+        Boolean(s.riskQueryType) ||
+        Boolean(s.riskReleaseCode) ||
+        (s.riskQueryCost !== undefined && s.riskQueryCost !== null && Number(s.riskQueryCost) > 0);
+      if (!hasRiskInfo) continue;
+
+      let queryCost = 0;
+      if (s.riskQueryCost !== undefined && s.riskQueryCost !== null && Number(s.riskQueryCost) > 0) {
+        queryCost = Number(s.riskQueryCost);
+      } else if (s.riskQueryType && s.riskQueryType !== 'Pendente de Definição') {
+        const qType = String(s.riskQueryType).trim();
+        queryCost = RISK_QUERY_COST_MAP[qType] ?? RISK_QUERY_COST_MAP[qType.toLowerCase()] ?? 0;
+      } else if (s.riskReleaseCode) {
+        queryCost = 6.5;
+      }
+      grTotal += queryCost;
+    }
+
+    // Comissão Embarcador por Veículo (FELIPE MIGUEL DE PAULA EDUARDO - R$ 3,00/caminhão) + Demais por Veículo
+    const normalizePersonName = (val?: string) =>
+      String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+    const isEmbarcadorVehicleUser = (u: User) =>
+      u.profile === UserProfile.Embarcador || normalizePersonName(u.name).includes('FELIPE MIGUEL DE PAULA EDUARDO');
+
+    const embarcadorVehicleRate = users
+      .filter(u => u.active !== false && isEmbarcadorVehicleUser(u))
+      .reduce((sum, u) => {
+        const val = Number(u.vehicleCommissionValue || 0);
+        if (val > 0) return sum + val;
+        if (normalizePersonName(u.name).includes('FELIPE MIGUEL DE PAULA EDUARDO')) return sum + 3.0;
+        return sum;
+      }, 0) || 3.0;
+    const comissaoEmbarcadorPorVeiculo = Number((loadedVehiclesCount * embarcadorVehicleRate).toFixed(2));
+
+    const unitVehicleCommissionRate = users
+      .filter(u => u.active !== false && !isEmbarcadorVehicleUser(u) && u.vehicleCommissionValue !== undefined && Number(u.vehicleCommissionValue) > 0)
+      .reduce((sum, u) => sum + Number(u.vehicleCommissionValue || 0), 0);
+    const comissaoPorVeiculoTotal =
+      unitVehicleCommissionRate > 0
+        ? Number((loadedVehiclesCount * unitVehicleCommissionRate).toFixed(2))
+        : comissaoVendedorExplicit;
+
+    const totalComissoes =
+      comissaoAgencias +
+      comissaoComercial +
+      comissaoUnidade +
+      comissaoEmbarcador +
+      comissaoEmbarcadorPorVeiculo +
+      comissaoCliente +
+      comissaoPorVeiculoTotal;
+
+    // Apuração PIS/COFINS com sobra de crédito do mês anterior
+    const sobraMesAnterior =
+      periodFilter === 'mes' || periodFilter === 'mes_anterior'
+        ? Number(persistedConfig.pisCofinsCreditCarryoverByMonth[prevMonthKey] || 0)
+        : 0;
+    const creditoPisCofinsTotal = creditoPisCofinsPeriodo + sobraMesAnterior;
+    const pisCofinsAPagar = Math.max(0, Number((debitoPisCofins - creditoPisCofinsTotal).toFixed(2)));
+    const sobraCreditoProximoMes = Math.max(0, Number((creditoPisCofinsTotal - debitoPisCofins).toFixed(2)));
+
+    // ICMS Líquido com 20% de desconto (Bruto * 0.80)
+    const icmsMgLiquido = Number((icmsMgBruto * 0.8).toFixed(2));
+    const icmsSpLiquido = Number((icmsSpBruto * 0.8).toFixed(2));
+    const icmsGoLiquido = Number((icmsGoBruto * 0.8).toFixed(2));
+    const icmsPrLiquido = Number((icmsPrBruto * 0.8).toFixed(2));
+    const totalIcmsBruto = icmsMgBruto + icmsSpBruto + icmsGoBruto + icmsPrBruto;
+    const totalIcmsLiquido = icmsMgLiquido + icmsSpLiquido + icmsGoLiquido + icmsPrLiquido;
+
+    // ETAPA 1: Lucro Bruto Depois dos Impostos
+    const lucroBrutoDepoisImpostos =
+      faturamentoBruto -
+      pisCofinsAPagar -
+      inssPatronalTotal -
+      inssSestSenatPfTotal -
+      adiantamentoLiquidoTotal -
+      saldoLiquidoTotal -
+      totalIcmsLiquido;
+
+    // Seguro Ambiental (fixo mensal R$ 630,00 editável)
+    const seguroAmbiental =
+      persistedConfig.seguroAmbientalByMonth[monthKey] ??
+      persistedConfig.defaultSeguroAmbiental ??
+      630;
+
+    // ETAPA 2: Despesas Operacionais Reais -> Lucro Operacional Bruto Real
+    const totalDespesasOperacionais =
+      pedagioTotal +
+      seguroRcvTotal +
+      seguroAcidenteTotal +
+      seguroRouboTotal +
+      seguroAmbiental +
+      ciotTotal +
+      grTotal +
+      bonusPorVeiculoTotal +
+      prejuizoTotal +
+      totalComissoes;
+
+    const lucroOperacionalBrutoReal = lucroBrutoDepoisImpostos - totalDespesasOperacionais;
+    const margemOperacionalRealPercent =
+      faturamentoBruto > 0 ? (lucroOperacionalBrutoReal / faturamentoBruto) * 100 : 0;
+
+    return {
+      loadedVehiclesCount,
+      faturamentoBruto,
+      debitoPisCofins,
+      creditoPisCofinsPeriodo,
+      sobraMesAnterior,
+      creditoPisCofinsTotal,
+      pisCofinsAPagar,
+      sobraCreditoProximoMes,
+      inssPatronalTotal,
+      inssSestSenatPfTotal,
+      adiantamentoLiquidoTotal,
+      saldoLiquidoTotal,
+      icmsMgBruto,
+      icmsMgLiquido,
+      icmsSpBruto,
+      icmsSpLiquido,
+      icmsGoBruto,
+      icmsGoLiquido,
+      icmsPrBruto,
+      icmsPrLiquido,
+      totalIcmsBruto,
+      totalIcmsLiquido,
+      lucroBrutoDepoisImpostos,
+      pedagioTotal,
+      seguroRcvTotal,
+      seguroAcidenteTotal,
+      seguroRouboTotal,
+      seguroAmbiental,
+      ciotTotal,
+      grTotal,
+      bonusPorVeiculoTotal,
+      prejuizoTotal,
+      totalComissoes,
+      totalDespesasOperacionais,
+      lucroOperacionalBrutoReal,
+      margemOperacionalRealPercent,
+    };
+  }, [shipments, cargos, users, branches, stays, startDate, endDate, periodFilter, monthKey, prevMonthKey, persistedConfig]);
+
+  const handleSaveSeguroAmbiental = async () => {
+    setIsSavingConfig(true);
+    try {
+      const parsed = Math.max(0, Number(String(editingSeguroAmbiental).replace(',', '.')) || 0);
+      const next: SecondResultPersistedConfig = {
+        ...persistedConfig,
+        seguroAmbientalByMonth: {
+          ...persistedConfig.seguroAmbientalByMonth,
+          [monthKey]: parsed,
+        },
+      };
+      setPersistedConfig(next);
+      await saveSecondResultConfig(next);
+      setSaveFeedback(`Seguro Ambiental (${monthKey}) salvo!`);
+      setTimeout(() => setSaveFeedback(null), 3000);
+    } finally {
+      setIsSavingConfig(false);
+    }
+  };
+
+  const handleSavePisCarryover = async () => {
+    setIsSavingConfig(true);
+    try {
+      const next: SecondResultPersistedConfig = {
+        ...persistedConfig,
+        pisCofinsCreditCarryoverByMonth: {
+          ...persistedConfig.pisCofinsCreditCarryoverByMonth,
+          [monthKey]: calc.sobraCreditoProximoMes,
+        },
+      };
+      setPersistedConfig(next);
+      await saveSecondResultConfig(next);
+      setSaveFeedback(`Sobra de crédito PIS/COFINS de ${monthKey} gravada para o próximo mês!`);
+      setTimeout(() => setSaveFeedback(null), 3500);
+    } finally {
+      setIsSavingConfig(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 rounded-3xl text-white shadow-xl">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Banner Principal */}
+      <div className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-indigo-800/40 p-6 rounded-3xl text-white shadow-xl">
+        <div className="absolute -top-20 -right-20 w-72 h-72 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <span className="text-xs uppercase font-bold tracking-widest text-indigo-300">
-              Visão Gerencial & Centros de Custo
+              Cascata em 2 Etapas • Impostos + Despesas Operacionais Reais
             </span>
             <h2 className="text-2xl font-black mt-1">2º Resultado Financeiro</h2>
             <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-              Resultado Operacional Gerencial obtido após a dedução dos custos fixos, folha de pessoal, encargos e despesas administrativas por centro de custo.
+              Etapa 1 apura o <strong>Lucro Bruto Depois dos Impostos</strong> (PIS/COFINS com crédito acumulado, encargos, adiantamento/saldo líquidos e ICMS com 20% de desconto). Etapa 2 deduz seguros desvinculados e despesas operacionais reais.
             </p>
           </div>
           <div className="text-right bg-white/10 backdrop-blur-md px-5 py-3.5 rounded-2xl border border-white/10 shrink-0">
-            <span className="text-xs text-indigo-200 font-semibold block">Margem Operacional</span>
-            <span className="text-3xl font-black text-indigo-300">{currentResult.operatingMarginPercent.toFixed(1)}%</span>
-            <span className="text-xs text-white/70 block mt-0.5">{formatCurrency(currentResult.operatingResult)}</span>
+            <span className="text-xs text-indigo-200 font-semibold block">
+              Lucro Operacional Bruto Real (2ª Etapa)
+            </span>
+            <span
+              className={`text-3xl font-black ${
+                calc.lucroOperacionalBrutoReal >= 0 ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {formatCurrency(calc.lucroOperacionalBrutoReal)}
+            </span>
+            <span className="text-xs text-white/75 block mt-0.5">
+              Margem: {calc.margemOperacionalRealPercent.toFixed(2)}% • {calc.loadedVehiclesCount} veículos
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Barra de Filtros de Período: Hoje, Semana Atual, Mês Atual, Ano Atual */}
-      <div className="flex items-center gap-2 bg-white dark:bg-slate-800 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">Filtros:</span>
-        {[
-          { id: 'hoje', label: 'Hoje' },
-          { id: 'semana', label: 'Semana Atual' },
-          { id: 'mes', label: 'Mês Atual' },
-          { id: 'ano', label: 'Ano Atual' },
-        ].map(f => (
-          <button
-            key={f.id}
-            onClick={() => setPeriodFilter(f.id as FinancialPeriodFilter)}
-            className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-150 cursor-pointer ${
-              periodFilter === f.id
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
+      {/* Barra de Filtros de Período */}
+      <PeriodFilterBar
+        value={periodFilter}
+        onChange={setPeriodFilter}
+        customStartDate={customStartDate}
+        customEndDate={customEndDate}
+        onCustomStartChange={setCustomStartDate}
+        onCustomEndChange={setCustomEndDate}
+        startDate={startDate}
+        endDate={endDate}
+      />
+
+      {saveFeedback && (
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          {saveFeedback}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ETAPA 1 — LUCRO BRUTO DEPOIS DOS IMPOSTOS                             */}
+      {/* ===================================================================== */}
+      <div className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+              Etapa 1
+            </span>
+            <h3 className="text-lg font-black text-slate-900 dark:text-white mt-1.5">
+              Apuração Fiscal, Encargos e Pagamentos Líquidos
+            </h3>
+          </div>
+          <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 px-4 py-2.5 rounded-2xl text-right">
+            <span className="text-[10px] uppercase font-bold text-blue-600 dark:text-blue-400 block">
+              (+) Faturamento Bruto (Todas Filiais)
+            </span>
+            <span className="text-xl font-black text-blue-900 dark:text-blue-100">
+              {formatCurrency(calc.faturamentoBruto)}
+            </span>
+          </div>
+        </div>
+
+        {/* Bloco 1.1 — PIS / COFINS */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Receipt className="w-4 h-4 text-indigo-500" />
+              PIS / COFINS (Débito vs Crédito + Sobra Acumulada)
+            </h4>
+            {calc.sobraMesAnterior > 0 && (
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                + Sobra mês anterior ({prevMonthKey}): {formatCurrency(calc.sobraMesAnterior)}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Débito PIS/COFINS</span>
+              <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-0.5 block">
+                {formatCurrency(calc.debitoPisCofins)}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                Crédito PIS/COFINS {calc.sobraMesAnterior > 0 ? '(Período + Anterior)' : ''}
+              </span>
+              <span className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5 block">
+                {formatCurrency(calc.creditoPisCofinsTotal)}
+              </span>
+              {calc.sobraMesAnterior > 0 && (
+                <span className="text-[10px] text-slate-400 block">
+                  Período: {formatCurrency(calc.creditoPisCofinsPeriodo)}
+                </span>
+              )}
+            </div>
+            <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900">
+              <span className="text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 block">
+                (-) PIS/COFINS a Pagar
+              </span>
+              <span className="text-base font-black text-rose-700 dark:text-rose-300 mt-0.5 block">
+                {formatCurrency(calc.pisCofinsAPagar)}
+              </span>
+            </div>
+            <div
+              className={`p-3 rounded-xl border ${
+                calc.sobraCreditoProximoMes > 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700'
+                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300 block">
+                Sobra de Crédito p/ Próximo Mês
+              </span>
+              <span className="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5 block">
+                {formatCurrency(calc.sobraCreditoProximoMes)}
+              </span>
+              {calc.sobraCreditoProximoMes > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSavePisCarryover}
+                  disabled={isSavingConfig}
+                  className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-3 h-3" />
+                  Salvar p/ próximo mês
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bloco 1.2 — Encargos e Pagamentos Líquidos aos Motoristas */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">(-) INSS Patronal</span>
+            <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.inssPatronalTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Total acumulado no período</span>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">
+              (-) INSS + SEST/SENAT PF
+            </span>
+            <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.inssSestSenatPfTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Retenções TAC / Pessoa Física</span>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">
+              (-) Adiantamento Líquido
+            </span>
+            <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.adiantamentoLiquidoTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">
+              Depositado em conta (sem pedágio, INSS e SEST/SENAT)
+            </span>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">(-) Saldo Líquido</span>
+            <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.saldoLiquidoTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">
+              Depositado em conta (sem pedágio, INSS e SEST/SENAT)
+            </span>
+          </div>
+        </div>
+
+        {/* Bloco 1.3 — ICMS por UF (Bruto vs Líquido c/ 20% Desconto) */}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-3">
+          <h4 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+            <FileText className="w-4 h-4 text-amber-500" />
+            ICMS por UF (Bruto Informativo vs Líquido a Pagar c/ 20% Desconto)
+          </h4>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {[
+              { label: 'ICMS - MG', bruto: calc.icmsMgBruto, liquido: calc.icmsMgLiquido },
+              { label: 'ICMS - SP', bruto: calc.icmsSpBruto, liquido: calc.icmsSpLiquido },
+              { label: 'ICMS - GO', bruto: calc.icmsGoBruto, liquido: calc.icmsGoLiquido },
+              { label: 'ICMS - PR', bruto: calc.icmsPrBruto, liquido: calc.icmsPrLiquido },
+            ].map(ufItem => (
+              <div
+                key={ufItem.label}
+                className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5"
+              >
+                <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 block">
+                  {ufItem.label}
+                </span>
+                <div>
+                  <span className="text-[9.5px] uppercase text-slate-400 block">Bruto Total (Info)</span>
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    {formatCurrency(ufItem.bruto)}
+                  </span>
+                </div>
+                <div className="pt-1 border-t border-slate-100 dark:border-slate-700">
+                  <span className="text-[9.5px] uppercase font-bold text-rose-500 block">
+                    c/ 20% Desc. (A Pagar)
+                  </span>
+                  <span className="text-sm font-black text-rose-600 dark:text-rose-400">
+                    {formatCurrency(ufItem.liquido)}
+                  </span>
+                </div>
+              </div>
+            ))}
+
+            <div className="p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1.5">
+              <span className="text-[11px] font-black text-rose-800 dark:text-rose-200 block">
+                Total ICMS (Todas UFs)
+              </span>
+              <div>
+                <span className="text-[9.5px] uppercase text-slate-500 dark:text-slate-400 block">
+                  Total ICMS Bruto (Info)
+                </span>
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  {formatCurrency(calc.totalIcmsBruto)}
+                </span>
+              </div>
+              <div className="pt-1 border-t border-rose-200/70 dark:border-rose-800">
+                <span className="text-[9.5px] uppercase font-bold text-rose-600 dark:text-rose-400 block">
+                  (-) Total Líquido c/ 20%
+                </span>
+                <span className="text-base font-black text-rose-700 dark:text-rose-300">
+                  {formatCurrency(calc.totalIcmsLiquido)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Card Destaque Subtotal 1 */}
+        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-700 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-100 block">
+              Subtotal Etapa 1
+            </span>
+            <h4 className="text-lg font-black">Lucro Bruto Depois dos Impostos</h4>
+            <p className="text-xs text-indigo-100/85 mt-0.5">
+              Faturamento Bruto − PIS/COFINS a Pagar − INSS Patronal − INSS/SEST-SENAT PF − Adiantamento Líquido − Saldo Líquido − Total ICMS Líquido c/ 20%
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            <span className="text-2xl sm:text-3xl font-black">
+              {formatCurrency(calc.lucroBrutoDepoisImpostos)}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Centros de Custo Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-          <span className="text-xs font-semibold text-slate-400 uppercase">Margem de Contribuição</span>
-          <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 mt-1">
-            {formatCurrency(currentResult.contributionMargin)}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">
-            Base vinda do 1º Resultado
-          </span>
-        </div>
-
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-          <span className="text-xs font-semibold text-slate-400 uppercase">Pessoal & Encargos</span>
-          <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1">
-            {formatCurrency(currentResult.personnelExpenses)}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">
-            {personnelPercent.toFixed(1)}% da receita bruta
-          </span>
-        </div>
-
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-          <span className="text-xs font-semibold text-slate-400 uppercase">Despesas Operacionais / Filiais</span>
-          <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">
-            {formatCurrency(currentResult.operationalExpenses)}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">
-            {operationalPercent.toFixed(1)}% da receita bruta
-          </span>
-        </div>
-
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-          <span className="text-xs font-semibold text-slate-400 uppercase">Despesas Administrativas</span>
-          <div className="text-2xl font-extrabold text-purple-600 dark:text-purple-400 mt-1">
-            {formatCurrency(currentResult.administrativeExpenses)}
-          </div>
-          <span className="text-xs text-slate-500 mt-1 block">
-            {adminPercent.toFixed(1)}% da receita bruta
-          </span>
+      {/* Seta Visual Cascata */}
+      <div className="flex justify-center">
+        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+          <ArrowDown className="w-4 h-4" />
+          Deduzindo Despesas Operacionais Reais (Etapa 2)
         </div>
       </div>
 
-      {/* DRE Gerencial Table */}
-      <div className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-slate-200 dark:border-slate-700">
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            Demonstração do 2º Resultado (Gerencial)
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Dedução dos custos e centros de custos da empresa a partir da margem operacional.
-          </p>
+      {/* ===================================================================== */}
+      {/* ETAPA 2 — LUCRO OPERACIONAL BRUTO REAL                                */}
+      {/* ===================================================================== */}
+      <div className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-3">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+              Etapa 2
+            </span>
+            <h3 className="text-lg font-black text-slate-900 dark:text-white mt-1.5">
+              Despesas Operacionais Reais & Seguros Desvinculados
+            </h3>
+          </div>
+          <div className="text-right">
+            <span className="text-[10px] uppercase font-bold text-slate-400 block">
+              Total Despesas Operacionais (Etapa 2)
+            </span>
+            <span className="text-lg font-black text-rose-600 dark:text-rose-400">
+              - {formatCurrency(calc.totalDespesasOperacionais)}
+            </span>
+          </div>
         </div>
 
-        <div className="divide-y divide-slate-100 dark:divide-slate-700">
-          {/* Base: 1º Resultado */}
-          <div className="p-4 flex items-center justify-between bg-emerald-50/40 dark:bg-emerald-950/20">
-            <div className="flex items-center gap-3">
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-              <span className="font-bold text-emerald-950 dark:text-emerald-200 text-sm">
-                (+) Margem de Contribuição Operacional (1º Resultado)
-              </span>
-            </div>
-            <div className="flex items-center gap-6">
-              <span className="text-xs text-emerald-700 font-semibold">{currentResult.contributionMarginPercent.toFixed(1)}%</span>
-              <span className="font-black text-emerald-700 dark:text-emerald-300 text-base w-36 text-right">
-                {formatCurrency(currentResult.contributionMargin)}
-              </span>
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {/* 1. Pedágio */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 block">(-) Pedágio</span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.pedagioTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Total acumulado</span>
           </div>
 
-          {/* Despesas Pessoal */}
-          <div className="p-4 flex items-center justify-between">
-            <div className="flex items-center gap-3 pl-4">
-              <span className="text-rose-500 font-bold text-sm">(-)</span>
-              <div>
-                <span className="text-slate-700 dark:text-slate-300 text-sm font-medium">Centro de Custo: Recursos Humanos e Pessoal</span>
-                <span className="block text-xs text-slate-400">Salários de expedição, comercial, encargos trabalhistas, benefícios</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-6">
-              <span className="text-xs text-rose-500 font-medium">{personnelPercent.toFixed(1)}%</span>
-              <span className="font-bold text-rose-600 text-sm w-36 text-right">
-                - {formatCurrency(currentResult.personnelExpenses)}
-              </span>
-            </div>
+          {/* 2. Seguro RCV (0,0125%) */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <Shield className="w-3 h-3 text-blue-500" />
+              (-) Seguro RCV
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.seguroRcvTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Alíquota 0,0125%</span>
           </div>
 
-          {/* Despesas Operacionais */}
-          <div className="p-4 flex items-center justify-between">
-            <div className="flex items-center gap-3 pl-4">
-              <span className="text-rose-500 font-bold text-sm">(-)</span>
-              <div>
-                <span className="text-slate-700 dark:text-slate-300 text-sm font-medium">Centro de Custo: Operações, Filiais e Logística</span>
-                <span className="block text-xs text-slate-400">Rastreamento, seguros de carga, vistorias, suprimentos</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-6">
-              <span className="text-xs text-rose-500 font-medium">{operationalPercent.toFixed(1)}%</span>
-              <span className="font-bold text-rose-600 text-sm w-36 text-right">
-                - {formatCurrency(currentResult.operationalExpenses)}
-              </span>
-            </div>
+          {/* 3. Seguro Acidente */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <Shield className="w-3 h-3 text-amber-500" />
+              (-) Seguro Acidente
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.seguroAcidenteTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Desvinculado (0,0125%)</span>
           </div>
 
-          {/* Despesas Administrativas */}
-          <div className="p-4 flex items-center justify-between">
-            <div className="flex items-center gap-3 pl-4">
-              <span className="text-rose-500 font-bold text-sm">(-)</span>
-              <div>
-                <span className="text-slate-700 dark:text-slate-300 text-sm font-medium">Centro de Custo: Administrativo, TI e Geral</span>
-                <span className="block text-xs text-slate-400">Aluguéis, internet, telecom, sistemas em nuvem, contabilidade</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-6">
-              <span className="text-xs text-rose-500 font-medium">{adminPercent.toFixed(1)}%</span>
-              <span className="font-bold text-rose-600 text-sm w-36 text-right">
-                - {formatCurrency(currentResult.administrativeExpenses)}
-              </span>
-            </div>
+          {/* 4. Seguro Roubo */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <Shield className="w-3 h-3 text-rose-500" />
+              (-) Seguro Roubo
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.seguroRouboTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Desvinculado (0,0125%)</span>
           </div>
 
-          {/* 2º Resultado Final */}
-          <div className="p-5 flex items-center justify-between bg-indigo-50/80 dark:bg-indigo-950/40">
-            <div className="flex items-center gap-3">
-              <div className="w-3.5 h-3.5 rounded-full bg-indigo-600 flex items-center justify-center text-white text-[9px] font-bold">✓</div>
-              <div>
-                <span className="font-black text-indigo-950 dark:text-indigo-100 text-base">(=) 2º RESULTADO: Resultado Operacional Gerencial</span>
-                <span className="block text-xs text-indigo-700 dark:text-indigo-300 mt-0.5">Lucro operacional antes de impostos sobre o lucro e resultado financeiro</span>
-              </div>
+          {/* 5. Seguro Ambiental (Editável, padrão R$ 630,00) */}
+          <div className="p-3.5 rounded-2xl bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60">
+            <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+              <Sparkles className="w-3 h-3" />
+              (-) Seguro Ambiental (Fixo)
+            </span>
+            <div className="flex items-center gap-1.5 mt-1">
+              <input
+                type="number"
+                step="0.01"
+                value={editingSeguroAmbiental}
+                onChange={e => setEditingSeguroAmbiental(e.target.value)}
+                className="w-24 px-2 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-xs font-black text-rose-600 dark:text-rose-400"
+              />
+              <button
+                type="button"
+                onClick={handleSaveSeguroAmbiental}
+                disabled={isSavingConfig}
+                className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                title="Salvar valor mensal do Seguro Ambiental"
+              >
+                <Save className="w-3 h-3" />
+              </button>
             </div>
-            <div className="flex items-center gap-6">
-              <span className="text-sm font-black text-indigo-700 dark:text-indigo-300 px-3 py-1 bg-indigo-100 dark:bg-indigo-900/60 rounded-full">
-                {currentResult.operatingMarginPercent.toFixed(1)}%
-              </span>
-              <span className="font-black text-indigo-700 dark:text-indigo-300 text-xl w-36 text-right">
-                {formatCurrency(currentResult.operatingResult)}
-              </span>
-            </div>
+            <span className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80 block mt-0.5">
+              Comp.: {monthKey} (padrão R$ 630,00)
+            </span>
+          </div>
+
+          {/* 6. CIOT */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <DollarSign className="w-3 h-3 text-indigo-500" />
+              (-) CIOT
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.ciotTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Total acumulado</span>
+          </div>
+
+          {/* 7. GR */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <ShieldAlert className="w-3 h-3 text-orange-500" />
+              (-) GR (Gerenc. Risco)
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.grTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Consultas no período</span>
+          </div>
+
+          {/* 8. Bônus por Veículo */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <Award className="w-3 h-3 text-purple-500" />
+              (-) Bônus por Veículo
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.bonusPorVeiculoTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Bônus operacional / usina</span>
+          </div>
+
+          {/* 9. Prejuízo */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3 text-rose-500" />
+              (-) Prejuízo
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.prejuizoTotal)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">Prejuízos acumulados</span>
+          </div>
+
+          {/* 10. Total Comissões */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
+            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+              <Users className="w-3 h-3 text-cyan-500" />
+              (-) Total Comissões
+            </span>
+            <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
+              {formatCurrency(calc.totalComissoes)}
+            </span>
+            <span className="text-[10px] text-slate-400 block">
+              Agência + Embarc. + Cliente + Vend. + Veículo
+            </span>
+          </div>
+        </div>
+
+        {/* Card Destaque Final */}
+        <div
+          className={`p-5 rounded-2xl text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            calc.lucroOperacionalBrutoReal >= 0
+              ? 'bg-gradient-to-r from-emerald-600 to-teal-700'
+              : 'bg-gradient-to-r from-rose-600 to-red-700'
+          }`}
+        >
+          <div>
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/80 block">
+              Resultado Final — 2ª Etapa
+            </span>
+            <h4 className="text-lg font-black flex items-center gap-2">
+              <TrendingUp className="w-5 h-5" />
+              Lucro Operacional Bruto Real (2ª Etapa)
+            </h4>
+            <p className="text-xs text-white/85 mt-0.5">
+              Lucro Bruto Depois dos Impostos − (Pedágio + Seguro RCV + Acidente + Roubo + Ambiental + CIOT + GR + Bônus + Prejuízo + Total Comissões)
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            <span className="text-3xl font-black block">
+              {formatCurrency(calc.lucroOperacionalBrutoReal)}
+            </span>
+            <span className="text-xs font-bold text-white/85">
+              Margem Operacional Real: {calc.margemOperacionalRealPercent.toFixed(2)}%
+            </span>
           </div>
         </div>
       </div>

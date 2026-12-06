@@ -580,21 +580,29 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
             const file = e.dataTransfer.files?.[0];
             if (file) handleFileUpload(file);
           }}
-          className={`border-2 border-dashed rounded-3xl p-12 text-center transition-all bg-white dark:bg-slate-900 ${
+          className={`relative overflow-hidden border-2 border-dashed rounded-3xl p-10 sm:p-12 text-center transition-all duration-200 bg-white dark:bg-slate-900 shadow-sm ${
             isDragging 
-              ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/20' 
-              : 'border-slate-300 dark:border-slate-800 hover:border-blue-400'
+              ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/20 scale-[1.01] shadow-lg' 
+              : 'border-slate-300 dark:border-slate-700 hover:border-blue-400 hover:shadow-md'
           }`}
         >
-          <div className="w-16 h-16 mx-auto mb-4 bg-blue-50 dark:bg-blue-950/50 rounded-2xl flex items-center justify-center text-blue-600 dark:text-blue-400 shadow-sm">
+          <div className="w-16 h-16 mx-auto mb-4 bg-gradient-to-tr from-blue-600 to-indigo-500 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-blue-600/25">
             <UploadCloud className="w-8 h-8" />
           </div>
           <h3 className="text-xl font-black text-slate-900 dark:text-white mb-2">
             Importar Extrato Bancário (.OFX)
           </h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto mb-6">
-            Arraste seu arquivo .OFX emitido pelo Internet Banking da empresa (Sicredi, Itaú, Bradesco) para iniciar a Conciliação Comparativa com trava de auditoria.
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto mb-4">
+            Arraste seu arquivo .OFX emitido pelo Internet Banking da empresa para iniciar a Conciliação Comparativa com trava de auditoria.
           </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-6">
+            {['Sicredi', 'Itaú', 'Bradesco', 'Banco do Brasil', 'Sicoob'].map(bank => (
+              <span key={bank} className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                {bank}
+              </span>
+            ))}
+          </div>
 
           <input
             ref={fileInputRef}
@@ -606,10 +614,25 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
 
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="px-8 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-black shadow-lg shadow-blue-600/25 transition-all cursor-pointer active:scale-95"
+            className="px-8 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-sm font-black shadow-lg shadow-blue-600/25 transition-all cursor-pointer active:scale-95"
           >
             Selecionar Arquivo OFX
           </button>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl mx-auto mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 text-left">
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+              <span className="text-[10px] font-black uppercase text-blue-600 dark:text-blue-400 block">1. Upload OFX</span>
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Leitura instantânea do extrato bancário</span>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+              <span className="text-[10px] font-black uppercase text-indigo-600 dark:text-indigo-400 block">2. Cruzamento Inteligente</span>
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Sugestões por valor e dias úteis</span>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+              <span className="text-[10px] font-black uppercase text-emerald-600 dark:text-emerald-400 block">3. Baixa Auditada</span>
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">Conciliação com trava de segurança</span>
+            </div>
+          </div>
         </div>
       ) : (
         <>

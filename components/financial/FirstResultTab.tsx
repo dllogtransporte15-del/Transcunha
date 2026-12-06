@@ -41,13 +41,14 @@ import { resolveTranscunhaBranch } from './ControlShipmentsTab';
 import { 
   getShipmentEffectiveDate, 
   parseDateToYmd, 
-  getFinancialPeriodRange, 
+  getStandardPeriodRange, 
   toLocalYmd, 
-  FinancialPeriodFilter, 
+  StandardPeriodFilter, 
   getShipmentCte, 
   isCteApplicableForStatus,
   isStayForShipment
 } from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
 
 const STORAGE_CARD_LABELS_KEY = 'transcunha_first_result_card_labels_v1';
 
@@ -164,17 +165,11 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       </span>
     );
   };
-  // Controles de Período e Data (Início e Fim)
-  const [periodMode, setPeriodMode] = useState<'diario' | 'mensal' | 'anual'>('diario');
-  const [selectedDate, setSelectedDate] = useState<string>(() => toLocalYmd(new Date()));
-  const [quickFilter, setQuickFilter] = useState<FinancialPeriodFilter>('mes');
-  const [isCustomRange, setIsCustomRange] = useState<boolean>(false);
-  const [customStartDate, setCustomStartDate] = useState<string>(() => getFinancialPeriodRange('mes', new Date()).startDate);
-  const [customEndDate, setCustomEndDate] = useState<string>(() => getFinancialPeriodRange('mes', new Date()).endDate);
-  const [taxQuickFilter, setTaxQuickFilter] = useState<FinancialPeriodFilter>('mes');
-  const [taxUseCustomRange, setTaxUseCustomRange] = useState<boolean>(false);
+  // Controle Unificado de Período
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
+  const [customStartDate, setCustomStartDate] = useState<string>(() => getStandardPeriodRange('mes').startDate || toLocalYmd(new Date()));
+  const [customEndDate, setCustomEndDate] = useState<string>(() => getStandardPeriodRange('mes').endDate || toLocalYmd(new Date()));
   const [showDetailedDre, setShowDetailedDre] = useState(false);
-  const [isFiltering, setIsFiltering] = useState(false);
 
   // Formatação de valores monetários e percentuais
   const formatCurrency = (val: number) => {
@@ -344,50 +339,27 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     const valid = shipments.filter(s => s.status !== ShipmentStatus.Cancelado);
     if (!valid.length) return [];
 
-    let startDate: string;
-    let endDate: string;
-
-    if (isCustomRange && customStartDate && customEndDate) {
-      startDate = customStartDate <= customEndDate ? customStartDate : customEndDate;
-      endDate = customStartDate <= customEndDate ? customEndDate : customStartDate;
-    } else {
-      let refDate = new Date();
-      if (selectedDate) {
-        const [year, month, day] = selectedDate.split('-').map(Number);
-        if (year && month && day) {
-          refDate = new Date(year, month - 1, day);
-        }
-      }
-      const range = getFinancialPeriodRange(quickFilter, refDate);
-      startDate = range.startDate;
-      endDate = range.endDate;
-    }
+    const r = getStandardPeriodRange(periodFilter, customStartDate, customEndDate);
+    const today = toLocalYmd(new Date());
+    const startDate = r.startDate || today;
+    const endDate = r.endDate || today;
 
     return valid.filter(s => {
       const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
       if (!sDate) return false;
       return sDate >= startDate && sDate <= endDate;
     });
-  }, [shipments, selectedDate, quickFilter, isCustomRange, customStartDate, customEndDate]);
+  }, [shipments, periodFilter, customStartDate, customEndDate]);
 
-  // Intervalo de datas ativo para a seção de Impostos / Custos / Descontos (inclui GR)
+  // Intervalo de datas ativo para a seção de Impostos / Custos / Descontos (unificado com o filtro principal)
   const taxDateRange = useMemo(() => {
-    if (taxUseCustomRange && customStartDate && customEndDate) {
-      return {
-        startDate: customStartDate <= customEndDate ? customStartDate : customEndDate,
-        endDate: customStartDate <= customEndDate ? customEndDate : customStartDate,
-      };
-    }
-
-    let refDate = new Date();
-    if (selectedDate) {
-      const [year, month, day] = selectedDate.split('-').map(Number);
-      if (year && month && day) {
-        refDate = new Date(year, month - 1, day);
-      }
-    }
-    return getFinancialPeriodRange(taxQuickFilter, refDate);
-  }, [selectedDate, taxQuickFilter, taxUseCustomRange, customStartDate, customEndDate]);
+    const r = getStandardPeriodRange(periodFilter, customStartDate, customEndDate);
+    const today = toLocalYmd(new Date());
+    return {
+      startDate: r.startDate || today,
+      endDate: r.endDate || today,
+    };
+  }, [periodFilter, customStartDate, customEndDate]);
 
   // Filtragem específica para a seção de Impostos / Custos / Descontos
   const taxFilteredShipments = useMemo(() => {
@@ -419,6 +391,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
   // Agregações financeiras completas
   const calculated = useMemo(() => {
+    const clientObjMap = new Map((clients || []).map(c => [c.id, c]));
     let faturamentoMatriz = 0;
     let faturamentoAgSP = 0;
     let faturamentoAgGO = 0;
@@ -670,7 +643,17 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         comissaoUnidade += (freightBruto * 0.0035);
         comissaoEmbarcador += shipperCommissionVal;
         comissaoCliente += (s.realProfitData?.commission || 0);
-        comissaoVendedorExplicit += exp.salespersonCommission || 0;
+
+        // Comissão Vendedor (mesma regra de "Relatórios - Vendedores" / ExternalSalespersonReport)
+        const parentClient = cargo?.clientId ? clientObjMap.get(cargo.clientId) : undefined;
+        const spName = cargo?.salespersonName || parentClient?.salespersonName;
+        const spRate = (cargo?.salespersonCommissionPerTon !== undefined && cargo.salespersonCommissionPerTon > 0)
+          ? cargo.salespersonCommissionPerTon
+          : (parentClient?.salespersonCommissionPerTon || 0);
+        const spCommission = (spName && spRate > 0)
+          ? Number(((s.shipmentTonnage || 0) * spRate).toFixed(2))
+          : (exp.salespersonCommission || 0);
+        comissaoVendedorExplicit += spCommission;
 
         const driverVal = exp.driverFreight || (s.driverFreightValue || 0);
         totalDriverFreights += driverVal;
@@ -828,17 +811,36 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
                                in2277Total + outrosCustosTotal +
                                extraDriverAddTotal + extraStayTaxTotal + extraOtherDeductionsTotal;
 
-    // Comissão Vendedor (Base por Veículo Carregado): soma dos valores unitários configurados nos usuários * veículos carregados
+    // Comissão Embarcador por veículo (ex: FELIPE MIGUEL DE PAULA EDUARDO - R$ 3,00 por caminhão carregado)
+    const normalizePersonName = (val?: string) =>
+      String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+    const isEmbarcadorVehicleUser = (u: User) =>
+      u.profile === UserProfile.Embarcador || normalizePersonName(u.name).includes('FELIPE MIGUEL DE PAULA EDUARDO');
+
+    const felipeUser = users.find(u => u.active !== false && normalizePersonName(u.name).includes('FELIPE MIGUEL DE PAULA EDUARDO'));
+    const embarcadorVehicleRate = users
+      .filter(u => u.active !== false && isEmbarcadorVehicleUser(u))
+      .reduce((sum, u) => {
+        const val = Number(u.vehicleCommissionValue || 0);
+        if (val > 0) return sum + val;
+        if (normalizePersonName(u.name).includes('FELIPE MIGUEL DE PAULA EDUARDO')) return sum + 3.0;
+        return sum;
+      }, 0) || (felipeUser ? 3.0 : 3.0);
+
+    const comissaoEmbarcadorPorVeiculo = Number((loadedVehiclesTotal * embarcadorVehicleRate).toFixed(2));
+    const totalComissaoEmbarcador = Number((comissaoEmbarcador + comissaoEmbarcadorPorVeiculo).toFixed(2));
+
+    // Comissão Vendedor (Base por Veículo Carregado): demais usuários (exclui Embarcadores já somados em Comissão Embarcadores)
     const unitVehicleCommissionRate = users
-      .filter(u => u.active !== false && u.vehicleCommissionValue !== undefined && Number(u.vehicleCommissionValue) > 0)
+      .filter(u => u.active !== false && !isEmbarcadorVehicleUser(u) && u.vehicleCommissionValue !== undefined && Number(u.vehicleCommissionValue) > 0)
       .reduce((sum, u) => sum + Number(u.vehicleCommissionValue || 0), 0);
     const comissaoPorVeiculoTotal = unitVehicleCommissionRate > 0
       ? Number((loadedVehiclesTotal * unitVehicleCommissionRate).toFixed(2))
-      : comissaoVendedorExplicit;
+      : 0;
 
     // Comissões
     const totalComissoes = comissaoAgSP + comissaoAgGO + comissaoAgPR + comissaoComercial +
-                           comissaoUnidade + comissaoEmbarcador + comissaoCliente + comissaoPorVeiculoTotal;
+                           comissaoUnidade + totalComissaoEmbarcador + comissaoCliente + comissaoVendedorExplicit + comissaoPorVeiculoTotal;
 
     const percentComissoesSobreFat = somaFaturamento > 0 ? (totalComissoes / somaFaturamento) * 100 : 0;
     const countVehicles = loadedVehiclesTotal > 0 ? loadedVehiclesTotal : vehicleCount;
@@ -967,9 +969,9 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         agPr: comissaoAgPR,
         comercial: comissaoComercial,
         unidade: comissaoUnidade,
-        embarcador: comissaoEmbarcador,
+        embarcador: totalComissaoEmbarcador,
         cliente: comissaoCliente,
-        vendedor: comissaoPorVeiculoTotal,
+        vendedor: comissaoVendedorExplicit,
         total: totalComissoes,
         percentSobreFat: percentComissoesSobreFat,
         vehicleCount: countVehicles,
@@ -991,158 +993,38 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     };
   }, [filteredShipments, taxFilteredShipments, taxAllShipmentsInRange, shipments, cargoMap, branches, users, stays]);
 
-  const handleApplyFilter = () => {
-    setIsFiltering(true);
-    setTimeout(() => {
-      setIsFiltering(false);
-    }, 300);
-  };
-
   return (
     <div className="space-y-4 text-slate-800 dark:text-slate-100 font-sans">
       {/* ========================================================= */}
-      {/* 1. HEADER SUPERIOR COM CONTROLES DE FILTRO E DATA        */}
+      {/* 1. HEADER SUPERIOR                                       */}
       {/* ========================================================= */}
-      <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          
-          {/* Lado Esquerdo: Ícone + Título + Subtítulo */}
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-blue-600 dark:bg-blue-600 flex items-center justify-center text-white shadow-md shadow-blue-600/30 shrink-0">
-              <TrendingUp className="w-6 h-6 stroke-[2.5]" />
-            </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                Resultado Financeiro
-              </h1>
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Resumo Financeiro — Mensal / Diário
-              </p>
-            </div>
+      <div className="bg-gradient-to-r from-white via-slate-50/80 to-blue-50/40 dark:from-slate-900/95 dark:via-slate-900/90 dark:to-blue-950/30 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm hover:shadow-md transition-shadow duration-200">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-blue-600 to-sky-500 flex items-center justify-center text-white shadow-lg shadow-blue-600/30 shrink-0">
+            <TrendingUp className="w-6 h-6 stroke-[2.5]" />
           </div>
-
-          {/* Lado Direito: Período, Data e Botão Filtrar */}
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Seletor de Período */}
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Periodo:</span>
-              <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800">
-                {(['diario', 'mensal', 'anual'] as const).map(p => (
-                  <button
-                    key={p}
-                    onClick={() => setPeriodMode(p)}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-150 capitalize cursor-pointer ${
-                      periodMode === p
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {p === 'diario' ? 'Diário' : p === 'mensal' ? 'Mensal' : 'Anual'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Seletores de Data Início e Data Final */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Início:</span>
-                <input
-                  type="date"
-                  value={customStartDate}
-                  max={customEndDate || undefined}
-                  onChange={(e) => {
-                    const nextStart = e.target.value;
-                    setCustomStartDate(nextStart);
-                    if (nextStart) {
-                      if (!customEndDate || nextStart > customEndDate) {
-                        setCustomEndDate(nextStart);
-                        setSelectedDate(nextStart);
-                      }
-                      setIsCustomRange(true);
-                      setTaxUseCustomRange(true);
-                    }
-                  }}
-                  className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm cursor-pointer"
-                  title="Data de início do período"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Fim:</span>
-                <input
-                  type="date"
-                  value={customEndDate}
-                  min={customStartDate || undefined}
-                  onChange={(e) => {
-                    const nextEnd = e.target.value;
-                    setCustomEndDate(nextEnd);
-                    if (nextEnd) {
-                      setSelectedDate(nextEnd);
-                      if (!customStartDate || nextEnd < customStartDate) {
-                        setCustomStartDate(nextEnd);
-                      }
-                      setIsCustomRange(true);
-                      setTaxUseCustomRange(true);
-                    }
-                  }}
-                  className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm cursor-pointer"
-                  title="Data final do período"
-                />
-              </div>
-            </div>
-
-            {/* Botão Filtrar */}
-            <button
-              onClick={handleApplyFilter}
-              disabled={isFiltering}
-              className="bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs px-4 py-2 rounded-xl flex items-center gap-2 shadow-sm transition-all cursor-pointer"
-            >
-              <Filter className={`w-3.5 h-3.5 ${isFiltering ? 'animate-spin' : ''}`} />
-              <span>{isFiltering ? 'Filtrando...' : 'Filtrar'}</span>
-            </button>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+              Resultado Financeiro
+            </h1>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Resumo Financeiro — Mensal / Diário
+            </p>
           </div>
-        </div>
-
-        {/* Linha de Subfiltros Rápidos: Hoje, Semana Atual, Mês Atual, Ano Atual, Personalizado */}
-        <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80">
-          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">Filtros:</span>
-          {[
-            { id: 'hoje', label: 'Hoje' },
-            { id: 'semana', label: 'Semana Atual' },
-            { id: 'mes', label: 'Mês Atual' },
-            { id: 'ano', label: 'Ano Atual' },
-          ].map(q => (
-            <button
-              key={q.id}
-              onClick={() => {
-                const filterId = q.id as FinancialPeriodFilter;
-                const ref = new Date();
-                const range = getFinancialPeriodRange(filterId, ref);
-                setQuickFilter(filterId);
-                setTaxQuickFilter(filterId);
-                setIsCustomRange(false);
-                setTaxUseCustomRange(false);
-                setSelectedDate(toLocalYmd(ref));
-                setCustomStartDate(range.startDate);
-                setCustomEndDate(range.endDate);
-              }}
-              className={`px-4 py-1 rounded-full text-xs font-bold transition-all duration-150 cursor-pointer ${
-                !isCustomRange && quickFilter === q.id
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
-            >
-              {q.label}
-            </button>
-          ))}
-          {isCustomRange && (
-            <span className="px-3.5 py-1 rounded-full text-xs font-bold bg-blue-600 text-white shadow-sm">
-              Período Personalizado
-            </span>
-          )}
         </div>
       </div>
+
+      {/* Barra Unificada de Filtro de Período */}
+      <PeriodFilterBar
+        value={periodFilter}
+        onChange={setPeriodFilter}
+        customStartDate={customStartDate}
+        customEndDate={customEndDate}
+        onCustomStartChange={setCustomStartDate}
+        onCustomEndChange={setCustomEndDate}
+        startDate={taxDateRange.startDate}
+        endDate={taxDateRange.endDate}
+      />
 
       {/* ========================================================= */}
       {/* 2. SEÇÃO 1: FATURAMENTO + MARGEM + DEMONSTRATIVO + NOVOS  */}
@@ -1485,31 +1367,6 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
               {renderEditableLabel('sec_impostos', 'Impostos / Custos / Descontos')}
             </h2>
           </div>
-
-          {/* Subfiltro de impostos: Hoje, Semana Atual, Mês Atual, Ano Atual */}
-          <div className="flex items-center gap-1.5 self-start sm:self-auto">
-            {[
-              { id: 'hoje', label: 'Hoje' },
-              { id: 'semana', label: 'Semana Atual' },
-              { id: 'mes', label: 'Mês Atual' },
-              { id: 'ano', label: 'Ano Atual' },
-            ].map(f => (
-              <button
-                key={f.id}
-                onClick={() => {
-                  setTaxQuickFilter(f.id as FinancialPeriodFilter);
-                  setTaxUseCustomRange(false);
-                }}
-                className={`px-3 py-0.5 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                  !taxUseCustomRange && taxQuickFilter === f.id
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Caixas de Custos/Impostos (ICMS separado por filial + Tributos/Deduções + 3 Cards Extras) */}
@@ -1810,7 +1667,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             <span className="text-[10px] text-slate-400 mt-1 font-medium">Total</span>
           </div>
 
-          {/* Comissão Vendedor (Por Veículo) */}
+          {/* Comissão Vendedor (Relatórios - Vendedores) */}
           <div className="flex flex-col text-center">
             <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
               <BadgePercent className="w-3 h-3 text-indigo-500 shrink-0" />
@@ -1819,7 +1676,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-slate-800 dark:text-white">
               {formatCurrency(calculated.comissoes.vendedor)}
             </div>
-            <span className="text-[10px] text-indigo-500 dark:text-indigo-400 mt-1 font-medium">Por Veículo</span>
+            <span className="text-[10px] text-indigo-500 dark:text-indigo-400 mt-1 font-medium">Rel. Vendedores</span>
           </div>
         </div>
 
@@ -1901,9 +1758,9 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       {/* ========================================================= */}
       {/* 5. SEÇÃO 4: RESULTADO (3 CARDS COMPACTOS)                  */}
       {/* ========================================================= */}
-      <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm">
+      <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm hover:shadow-md transition-shadow duration-200">
         <div className="flex items-center gap-2.5 mb-2.5">
-          <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center shrink-0 shadow-sm">
             <Target className="w-4 h-4" />
           </div>
           <h2 className="text-sm font-black text-slate-900 dark:text-white leading-tight">
@@ -1915,7 +1772,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-1.5">
           
           {/* Card 1: Total pg Adiantamento */}
-          <div className="bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs">
+          <div className="bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm">
                 A

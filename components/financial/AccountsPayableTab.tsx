@@ -17,6 +17,8 @@ import type {
 import { FinancialTransactionStatus, UserProfile, ShipmentStatus, INTERNAL_PROFILES, FinancialCategoryType } from '../../types';
 import { isDeveloperUser, isDemoUser } from '../../auth';
 import { isShipment100PercentAdvance } from '../../utils/freightCalculation';
+import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import {
   Landmark,
   Truck,
@@ -501,7 +503,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   }, [isTaxTypeDropdownOpen]);
 
   // Filtro de Período (Presets OPZ rápidos)
-  const [periodPreset, setPeriodPreset] = useState<'all' | 'today_onwards' | 'today' | 'next_7_days' | 'current_month' | 'last_month' | 'custom'>('all');
+  const [periodPreset, setPeriodPreset] = useState<StandardPeriodFilter>('todos');
   const [showBankingSummary, setShowBankingSummary] = useState(false);
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
@@ -1927,33 +1929,12 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   };
 
 
-  // Filtro de Período (Presets OPZ)
+  // Filtro de Período Padronizado
   const matchesPeriod = (dateStr: string) => {
     if (!dateStr) return true;
-    if (periodPreset === 'all') return true;
-    if (periodPreset === 'today_onwards') {
-      return dateStr >= todayStr;
-    }
-    if (periodPreset === 'today') {
-      return dateStr === todayStr;
-    }
-    if (periodPreset === 'next_7_days') {
-      const d = new Date();
-      d.setDate(d.getDate() + 7);
-      const in7Days = d.toISOString().split('T')[0];
-      return dateStr >= todayStr && dateStr <= in7Days;
-    }
-    if (periodPreset === 'current_month') {
-      return dateStr.startsWith(currentMonthPrefix);
-    }
-    if (periodPreset === 'last_month') {
-      return dateStr.startsWith(lastMonthPrefix);
-    }
-    if (periodPreset === 'custom') {
-      if (customStartDate && dateStr < customStartDate) return false;
-      if (customEndDate && dateStr > customEndDate) return false;
-      return true;
-    }
+    const { startDate, endDate } = getStandardPeriodRange(periodPreset, customStartDate, customEndDate);
+    if (startDate && dateStr < startDate) return false;
+    if (endDate && dateStr > endDate) return false;
     return true;
   };
 
@@ -4427,86 +4408,18 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         </div>
       )}
 
-      {/* 3. BARRA DE FILTROS AVANÇADOS COM PRESETS RÁPIDOS OPZ */}
+      {/* 3. BARRA DE FILTROS AVANÇADOS COM FILTRO DE PERÍODO PADRONIZADO */}
       <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
-        {/* Presets Rápidos de Período OPZ em 1 clique */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 mr-1 flex items-center gap-1">
-            <Calendar className="w-3 h-3" />
-            <span>Período OPZ:</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setPeriodPreset('all')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${periodPreset === 'all'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-          >
-            Todo o Período
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeriodPreset('today_onwards')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${periodPreset === 'today_onwards'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-            title="Filtrar todas as contas com vencimento de hoje em diante"
-          >
-            ⏩ De Hoje em Diante
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeriodPreset('today')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${periodPreset === 'today'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-          >
-            Hoje
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeriodPreset('next_7_days')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${periodPreset === 'next_7_days'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-          >
-            Próximos 7 Dias
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeriodPreset('current_month')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${periodPreset === 'current_month'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-          >
-            Mês Atual
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeriodPreset('last_month')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${periodPreset === 'last_month'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-          >
-            Mês Anterior
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeriodPreset('custom')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${periodPreset === 'custom'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-          >
-            Personalizado...
-          </button>
-        </div>
+        <PeriodFilterBar
+          variant="compact"
+          includeAll
+          value={periodPreset}
+          onChange={setPeriodPreset}
+          customStartDate={customStartDate}
+          customEndDate={customEndDate}
+          onCustomStartChange={setCustomStartDate}
+          onCustomEndChange={setCustomEndDate}
+        />
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           {/* Busca por texto */}
           <div className="relative flex-1">
@@ -4664,20 +4577,6 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
               </select>
             </div>
 
-            {/* Filtro por Período Preset */}
-            <div className="relative">
-              <select
-                value={periodPreset}
-                onChange={(e) => setPeriodPreset(e.target.value as any)}
-                className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none cursor-pointer"
-              >
-                <option value="all">📅 Todo o Período</option>
-                <option value="current_month">Mês Atual</option>
-                <option value="last_month">Mês Anterior</option>
-                <option value="custom">Personalizado...</option>
-              </select>
-            </div>
-
             {/* Botão de Exportar */}
             <button
               onClick={handleExportCsv}
@@ -4727,34 +4626,6 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             )}
           </div>
         </div>
-
-        {/* Inputs de Período Personalizado */}
-        {periodPreset === 'custom' && (
-          <div className="flex items-center gap-3 pt-2 border-t border-slate-100 dark:border-slate-700/60 text-xs">
-            <span className="font-semibold text-slate-600 dark:text-slate-400">De:</span>
-            <input
-              type="date"
-              value={customStartDate}
-              onChange={(e) => setCustomStartDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
-            />
-            <span className="font-semibold text-slate-600 dark:text-slate-400">Até:</span>
-            <input
-              type="date"
-              value={customEndDate}
-              onChange={(e) => setCustomEndDate(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
-            />
-            {(customStartDate || customEndDate) && (
-              <button
-                onClick={() => { setCustomStartDate(''); setCustomEndDate(''); }}
-                className="text-xs text-rose-500 hover:underline cursor-pointer"
-              >
-                Limpar datas
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* 4. CONTEÚDO ESPECÍFICO: FOLHA DE PAGAMENTO */}

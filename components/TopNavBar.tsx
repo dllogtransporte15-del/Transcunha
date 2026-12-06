@@ -227,10 +227,20 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
           }
         } 
         else {
-          if (item.id === 'farol-atr' && !isDeveloperUser(user)) {
+          if (item.id === 'farol-atr') {
+            if (can('read', user, 'farol-atr', profilePermissions)) {
+              acc.push(item);
+            }
             return acc;
           }
-          const pageToCheck = (item.id.startsWith('financial') ? 'financial' : item.id) as Page;
+          const resolvePageKey = (id: string): Page => {
+            if (id.startsWith('financial?tab=')) {
+              const tab = id.split('financial?tab=')[1];
+              return `financial-${tab}` as Page;
+            }
+            return (id.startsWith('financial') ? 'financial' : id) as Page;
+          };
+          const pageToCheck = resolvePageKey(item.id);
           if (can('read', user, pageToCheck, profilePermissions)) {
             acc.push(item);
           }

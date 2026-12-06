@@ -3,7 +3,8 @@ import type { ThirdLevelFinancialResult } from '../../utils/financialCalculation
 import { calculateFirstResult, calculateSecondResult, calculateThirdResult } from '../../utils/financialCalculations';
 import type { Shipment, Cargo, FinancialTransaction } from '../../types';
 import { ShipmentStatus } from '../../types';
-import { getFinancialPeriodRange, getShipmentEffectiveDate, parseDateToYmd, FinancialPeriodFilter } from '../../utils';
+import { getStandardPeriodRange, getShipmentEffectiveDate, parseDateToYmd, StandardPeriodFilter, toLocalYmd } from '../../utils';
+import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { Target, TrendingUp, BarChart3, ArrowUpRight, ArrowDownLeft, ShieldCheck, CalendarClock } from 'lucide-react';
 
 interface ThirdResultTabProps {
@@ -19,35 +20,48 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
   cargos = [],
   transactions = []
 }) => {
-  const [periodFilter, setPeriodFilter] = useState<FinancialPeriodFilter>('mes');
+  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
+  const [customStartDate, setCustomStartDate] = useState<string>(() => {
+    const now = new Date();
+    return toLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
+  });
+  const [customEndDate, setCustomEndDate] = useState<string>(() => toLocalYmd(new Date()));
 
-  const formatCurrency = (val: number) => {
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
-  };
+  const { startDate, endDate } = useMemo(
+    () => getStandardPeriodRange(periodFilter, customStartDate, customEndDate),
+    [periodFilter, customStartDate, customEndDate]
+  );
 
   // Recalcula dinamicamente com base no período selecionado caso embarques estejam disponíveis
   const currentResult = useMemo(() => {
     if (!shipments || shipments.length === 0) return data;
-    const { startDate, endDate } = getFinancialPeriodRange(periodFilter);
 
     const validShipments = shipments.filter(s => {
       if (s.status === ShipmentStatus.Cancelado) return false;
       const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
       if (!sDate) return false;
-      return sDate >= startDate && sDate <= endDate;
+      if (startDate && sDate < startDate) return false;
+      if (endDate && sDate > endDate) return false;
+      return true;
     });
 
     const validTransactions = (transactions || []).filter(t => {
       if (t.status === 'Cancelado') return false;
       const tDate = t.paymentDate || t.dueDate || t.createdAt?.split('T')[0];
       if (!tDate) return false;
-      return tDate >= startDate && tDate <= endDate;
+      if (startDate && tDate < startDate) return false;
+      if (endDate && tDate > endDate) return false;
+      return true;
     });
 
     const first = calculateFirstResult(validShipments, cargos || []);
     const second = calculateSecondResult(first, validTransactions);
     return calculateThirdResult(second, validTransactions);
-  }, [data, shipments, cargos, transactions, periodFilter]);
+  }, [data, shipments, cargos, transactions, startDate, endDate]);
+
+  const formatCurrency = (val: number) => {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
+  };
 
   return (
     <div className="space-y-6">
@@ -71,32 +85,21 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
         </div>
       </div>
 
-      {/* Barra de Filtros de Período: Hoje, Semana Atual, Mês Atual, Ano Atual */}
-      <div className="flex items-center gap-2 bg-white dark:bg-slate-800 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">Filtros:</span>
-        {[
-          { id: 'hoje', label: 'Hoje' },
-          { id: 'semana', label: 'Semana Atual' },
-          { id: 'mes', label: 'Mês Atual' },
-          { id: 'ano', label: 'Ano Atual' },
-        ].map(f => (
-          <button
-            key={f.id}
-            onClick={() => setPeriodFilter(f.id as FinancialPeriodFilter)}
-            className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-150 cursor-pointer ${
-              periodFilter === f.id
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
+      {/* Barra de Filtros de Período */}
+      <PeriodFilterBar
+        value={periodFilter}
+        onChange={setPeriodFilter}
+        customStartDate={customStartDate}
+        customEndDate={customEndDate}
+        onCustomStartChange={setCustomStartDate}
+        onCustomEndChange={setCustomEndDate}
+        startDate={startDate}
+        endDate={endDate}
+      />
 
       {/* Top Strategic KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-teal-500">
           <span className="text-xs font-semibold text-slate-400 uppercase">EBITDA Gerencial</span>
           <div className="text-2xl font-extrabold text-teal-600 dark:text-teal-400 mt-1">
             {formatCurrency(currentResult.ebitda)}
@@ -106,7 +109,7 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
           </span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-rose-500">
           <span className="text-xs font-semibold text-slate-400 uppercase">Despesas Financeiras / Juros</span>
           <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1">
             {formatCurrency(currentResult.financialExpenses)}
@@ -116,7 +119,7 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
           </span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-emerald-500">
           <span className="text-xs font-semibold text-slate-400 uppercase">3º Resultado (Líquido)</span>
           <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
             {formatCurrency(currentResult.netResult)}

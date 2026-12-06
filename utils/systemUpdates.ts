@@ -27,6 +27,231 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_05_v2_118_69',
+    version: 'v2.118.69',
+    date: '05/12/2026',
+    title: 'Padronização Global dos Filtros de Período e Unificação de Duplicados',
+    summary: 'Todos os filtros de período do sistema foram padronizados para o mesmo modelo visual e funcional (Ano, Dia, Semana, Mensal, Mês Anterior, Personalizado e Todos quando aplicável), eliminando filtros duplicados.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Componente Único PeriodFilterBar',
+        description: 'Padronizado em todo o Financeiro (Cabeçalho, Contas a Pagar, Contas a Receber, Notas Fiscais, Controle de Embarques, 1º, 2º e 3º Resultados), Dashboard, Relatórios, Outros e Auditoria Atua TMS.'
+      },
+      {
+        category: 'fix',
+        title: 'Unificação de Filtros Duplicados',
+        description: 'Removidos seletores de período duplicados no 1º Resultado Financeiro (3 controles unificados em 1) e em Contas a Pagar (removido dropdown duplicado).'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_68',
+    version: 'v2.118.68',
+    date: '05/12/2026',
+    title: 'Cabeçalho Financeiro: Exibição do Total Pago no Período',
+    summary: 'Adicionado o indicador Pago ao lado de A Pagar na barra de resumo do cabeçalho do Financeiro, respeitando o filtro de período selecionado.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Indicador Pago no Cabeçalho Financeiro',
+        description: 'Exibe a soma dos fretes de motorista pagos (comprovantes de adiantamento/saldo ou finalizados), lançamentos avulsos/tributos pagos, notas fiscais pagas e folha/vales liquidados no período.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_67',
+    version: 'v2.118.67',
+    date: '05/12/2026',
+    title: 'Ajuste no Cálculo do Indicador A Pagar (Folha de Pagamento)',
+    summary: 'O indicador A Pagar no cabeçalho do Financeiro agora desconsidera itens da Folha de Pagamento já quitados/liquidados e respeita o filtro de período.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Abatimento de Folha e Vales já Pagos no A Pagar',
+        description: 'Folhas liquidadas (com comprovante/pagamento confirmado) e vales com comprovante ou parcelas quitadas não são mais somados ao total pendente a pagar, respeitando também o período selecionado.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_66',
+    version: 'v2.118.66',
+    date: '05/12/2026',
+    title: 'Cabeçalho Financeiro: Exibição do Total Recebido no Período',
+    summary: 'Adicionado o indicador Recebido diretamente na barra de resumo do cabeçalho do Financeiro, respeitando o filtro de período selecionado.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Indicador Recebido no Cabeçalho Financeiro',
+        description: 'Exibe a soma de todos os CT-es finalizados/recebidos e lançamentos avulsos recebidos no período filtrado.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_65',
+    version: 'v2.118.65',
+    date: '05/12/2026',
+    title: 'Gerenciar Permissões: Controle Granular de Todas as Janelas do Sistema',
+    summary: 'Adicionadas todas as janelas e sub-janelas do sistema (incluindo todas as abas do Financeiro, Controladoria, E-mail Corporativo, Farol ATR e Configurações) no Gerenciar Permissões por usuário e por perfil.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Permissões Individuais por Janela e Sub-aba',
+        description: 'Agora é possível liberar ou restringir individualmente cada tela do Financeiro (Contas a Pagar, Receber, Notas Fiscais, OFX, 1º/2º/3º Resultado, Planilha Embarque, Controladoria Bancária e Fiscal), Ferramentas e Configurações por usuário.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_64',
+    version: 'v2.118.64',
+    date: '05/12/2026',
+    title: 'Cabeçalho Financeiro: Filtro de Períodos com Padrão Mês Atual',
+    summary: 'Os indicadores A Receber, A Pagar e Saldo Projetado no topo do módulo Financeiro passam a iniciar filtrados pelo Mês Atual, com seletor rápido de períodos.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Filtro de Períodos no Resumo Financeiro',
+        description: 'Adicionados botões de filtro (Mês Atual, Mês Anterior, Hoje, Semana, Ano, Todos e Personalizado) diretamente no cabeçalho do Financeiro, iniciando por padrão no Mês Atual.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_63',
+    version: 'v2.118.63',
+    date: '05/12/2026',
+    title: '1º e 2º Resultado Financeiro: Refinamento Visual e Micro-interações',
+    summary: 'Aplicado acabamento visual moderno com gradientes sutis e transições interativas no 1º e 2º Resultado Financeiro, preservando integralmente todas as configurações e fórmulas.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Acabamento Moderno no 1º e 2º Resultado',
+        description: 'Cabeçalhos com brilho sutil e cards com elevação suave ao passar o mouse sem alterar nenhuma regra ou estrutura.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_62',
+    version: 'v2.118.62',
+    date: '05/12/2026',
+    title: 'Módulo Financeiro: Interface Interativa e Moderna em Todas as Abas',
+    summary: 'Aprimoramento visual e interativo nas janelas do Financeiro (Cabeçalho, Contas a Pagar/Receber, Conciliação OFX, 1º, 2º e 3º Resultados), mantendo todas as regras de cálculo intactas.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'KPIs Interativos no Hub Financeiro e Contas a Receber',
+        description: 'Indicadores clicáveis no cabeçalho do Financeiro (navegação direta) e nos cards de Contas a Receber (filtro rápido por status + barra de liquidação).'
+      },
+      {
+        category: 'improvement',
+        title: 'Visual Moderno em Conciliação OFX e 3º Resultado',
+        description: 'Nova área de importação OFX com bancos suportados e etapas visuais, além de cards com realce interativo no 3º Resultado Financeiro.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_61',
+    version: 'v2.118.61',
+    date: '05/12/2026',
+    title: 'Auditoria Atua TMS: Persistência e Conciliação Total ao Replicar',
+    summary: 'Ao clicar em Replicar na Auditoria Atua TMS, o valor e a tarifa replicados agora são sincronizados (zerando divergências de tarifa/total) e gravados automaticamente no Supabase.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Replicação TR ↔ AT Persistente e Conciliada',
+        description: 'Clicar em Replicar agora grava os ajustes no Supabase (id 893) e iguala tanto o valor total quanto a tarifa por tonelada do item replicado.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_60',
+    version: 'v2.118.60',
+    date: '05/12/2026',
+    title: 'Alterar Preço do Frete: Preservação Exata de Centavos no Total Motorista',
+    summary: 'Corrigido o arredondamento ao salvar o campo Total Motorista (ex: R$ 1.633,48) para preservar exatamente o valor digitado sem sobrescrever por tarifa × tonelada.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Gravação Exata do Total Motorista',
+        description: 'Ao editar diretamente o Total Motorista em Alterar Preço do Frete, o valor exato com centavos agora é preservado ao salvar.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_59',
+    version: 'v2.118.59',
+    date: '05/12/2026',
+    title: 'Resultado Financeiro: Comissão Embarcador (R$ 3,00/caminhão)',
+    summary: 'O card Comissão Embarcadores no 1º e 2º Resultado Financeiro passa a somar R$ 3,00 por caminhão carregado referente ao usuário FELIPE MIGUEL DE PAULA EDUARDO.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Comissão Embarcador por Caminhão',
+        description: 'Incluída a apuração de R$ 3,00 por veículo carregado (ou valor configurado no perfil do embarcador) diretamente no card Comissão Embarcadores, sem duplicar na Memória de Cálculo por Veículo.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_58',
+    version: 'v2.118.58',
+    date: '05/12/2026',
+    title: '1º Resultado Financeiro: Comissão Vendedor igual a Relatórios - Vendedores',
+    summary: 'Ajustado o card Comissão Vendedor no 1º Resultado Financeiro para apurar o total exato dos vendedores externos conforme a regra de Relatórios - Vendedores.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Comissão Vendedor alinhada a Relatórios - Vendedores',
+        description: 'O card Comissão Vendedor agora soma as comissões por tonelada dos vendedores externos (carga ou cliente pai), mantendo a Memória de Cálculo (Por Veículo) separada.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_57',
+    version: 'v2.118.57',
+    date: '05/12/2026',
+    title: 'Exibição do Usuário Manifestador do CT-e na Tabela de Embarques',
+    summary: 'O leitor de CT-e passa a extrair automaticamente o usuário informado em "USO EXCLUSIVO DO EMISSOR DO CT-E (Usuario: ...)" e exibi-lo logo abaixo da data de emissão na coluna CTE.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Usuário Manifestador do CT-e',
+        description: 'Extração automática do campo "Usuario:" no DACTE/CT-e (cte_manifest_user) com exibição direta abaixo do número e data de emissão do CT-e na tabela de embarques.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_56',
+    version: 'v2.118.56',
+    date: '05/12/2026',
+    title: '2º Resultado Financeiro: Ajuste de Nomenclatura SEST/SENAT',
+    summary: 'Ajustadas as legendas de INSS + SEST/SENAT PF, Adiantamento Líquido e Saldo Líquido no 2º Resultado Financeiro, removendo a referência "700" e reforçando que o SEST/SENAT não é somado no adiantamento nem no saldo.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Nomenclatura SEST/SENAT no 2º Resultado',
+        description: 'Substituídas as menções a "700" por "SEST/SENAT" nos cards de encargos, adiantamento líquido e saldo líquido.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_05_v2_118_55',
+    version: 'v2.118.55',
+    date: '05/12/2026',
+    title: 'Reestruturação do 2º Resultado Financeiro em 2 Etapas em Cascata',
+    summary: 'Novo fluxo em 2 etapas no 2º Resultado Financeiro com apuração de PIS/COFINS (com sobra de crédito por competência), ICMS por UF com 20% de desconto, adiantamento/saldo líquidos e despesas operacionais reais com seguros desvinculados.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Etapa 1 — Lucro Bruto Depois dos Impostos',
+        description: 'Dedução em cascata de PIS/COFINS (com aproveitamento de sobra de crédito entre meses), INSS Patronal, INSS + SEST/SENAT PF, Adiantamento/Saldo líquidos (sem pedágio, INSS e 700) e ICMS por UF (MG, SP, GO, PR) bruto e líquido com 20% de desconto.'
+      },
+      {
+        category: 'feature',
+        title: 'Etapa 2 — Lucro Operacional Bruto Real',
+        description: 'Dedução separada de Pedágio, Seguro RCV (0,0125%), Seguro Acidente, Seguro Roubo, Seguro Ambiental (fixo R$ 630,00 editável), CIOT, GR, Bônus por Veículo, Prejuízo e Total de Comissões.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_02_v2_118_54',
     version: 'v2.118.54',
     date: '02/12/2026',
