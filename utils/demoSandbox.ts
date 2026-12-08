@@ -7,8 +7,80 @@ import type {
   Shipment,
   Driver,
   Vehicle,
+  Contract,
+  ExpedidorRecebedor,
 } from '../types';
 import { CargoStatus, CargoType, DailyScheduleType, ShipmentStatus, VehicleSetType, VehicleBodyType } from '../types';
+
+function formatLocalDateOffset(offsetDays: number): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + offsetDays);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Gera um contrato fictício completo (com saldo e calendário de cadência diária)
+ * exclusivo para o ambiente Demonstração. Nunca é persistido no banco real.
+ */
+export function createDemoTestContract(
+  clients: Client[],
+  products: Product[],
+  locations: ExpedidorRecebedor[],
+  preferredType?: 'origem' | 'destino'
+): Contract {
+  const randomSuffix = Math.floor(100 + Math.random() * 900);
+  const contractType: 'origem' | 'destino' = preferredType || (randomSuffix % 2 === 0 ? 'destino' : 'origem');
+  const isTonnage = randomSuffix % 2 === 0;
+  const sampleClient = clients[0];
+  const sampleProduct = products[0];
+  const sampleLocation = locations[0];
+
+  const locationName = contractType === 'origem'
+    ? (sampleLocation?.name || `Fazenda Modelo Demo ${randomSuffix}`)
+    : `Terminal Portuário Demo ${randomSuffix}`;
+
+  const schedule: Record<string, number> = isTonnage
+    ? {
+        [formatLocalDateOffset(0)]: 150,
+        [formatLocalDateOffset(1)]: 80,
+        [formatLocalDateOffset(2)]: 120,
+        [formatLocalDateOffset(3)]: 150,
+        [formatLocalDateOffset(4)]: 100,
+      }
+    : {
+        [formatLocalDateOffset(0)]: 4,
+        [formatLocalDateOffset(1)]: 2,
+        [formatLocalDateOffset(2)]: 3,
+        [formatLocalDateOffset(3)]: 4,
+        [formatLocalDateOffset(4)]: 3,
+      };
+
+  const nowIso = new Date().toISOString();
+
+  return {
+    id: `DEMO-CTR-${Date.now()}-${randomSuffix}`,
+    name: `CTR-DEMO-${randomSuffix} · ${contractType === 'origem' ? 'Origem' : 'Destino'}`,
+    type: contractType,
+    locationId: sampleLocation?.id,
+    locationName,
+    clientId: sampleClient?.id,
+    productId: sampleProduct?.id,
+    totalVolume: 1000,
+    hasDailyCadence: true,
+    dailyCadenceType: isTonnage ? 'tonnage' : 'vehicles',
+    dailyCadenceValue: isTonnage ? 120 : 3,
+    dailyCadenceSchedule: schedule,
+    startDate: formatLocalDateOffset(0),
+    endDate: formatLocalDateOffset(15),
+    status: 'Ativo',
+    notes: 'Contrato fictício gerado em 1 clique no Ambiente Demonstração (não salvo no banco).',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
 
 /**
  * Gera uma carga fictícia completa para testes no ambiente Demonstração.
@@ -18,14 +90,15 @@ export function createDemoTestCargo(
   clients: Client[],
   products: Product[],
   branches: Branch[],
-  currentUser: User
+  currentUser: User,
+  linkedContract?: Contract
 ): Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'> {
   const sampleClient = clients[0];
   const sampleProduct = products[0];
   const sampleBranch = branches[0];
 
-  const today = new Date().toISOString().split('T')[0];
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+  const today = formatLocalDateOffset(0);
+  const tomorrow = formatLocalDateOffset(1);
   const randomSuffix = Math.floor(100 + Math.random() * 900);
 
   return {
@@ -33,14 +106,16 @@ export function createDemoTestCargo(
     sequenceId: 9000 + randomSuffix,
     scheduledVolume: 0,
     loadedVolume: 0,
-    clientId: sampleClient?.id || 'DEMO-CLIENT-01',
+    clientId: linkedContract?.clientId || sampleClient?.id || 'DEMO-CLIENT-01',
     clientBranchId: sampleBranch?.id,
     branchId: sampleBranch?.id,
-    productId: sampleProduct?.id || 'DEMO-PROD-01',
+    productId: linkedContract?.productId || sampleProduct?.id || 'DEMO-PROD-01',
     origin: 'Uberlândia, MG',
-    originLocation: 'Fazenda Modelo Demonstração',
+    originLocation: linkedContract?.type === 'origem' && linkedContract.locationName ? linkedContract.locationName : 'Fazenda Modelo Demonstração',
+    originContractId: linkedContract?.type === 'origem' ? linkedContract.id : undefined,
     destination: 'Santos, SP',
-    destinationLocation: 'Terminal Portuário Teste',
+    destinationLocation: linkedContract?.type === 'destino' && linkedContract.locationName ? linkedContract.locationName : 'Terminal Portuário Teste',
+    destinationContractId: linkedContract?.type === 'destino' ? linkedContract.id : undefined,
     packaging: 'Granel',
     totalVolume: 300,
     dailyVolume: 150,

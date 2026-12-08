@@ -17,7 +17,7 @@ import { LogOutIcon } from './icons/LogOutIcon';
 import { MapIcon } from './icons/MapIcon';
 import { ImageIcon } from './icons/ImageIcon';
 import { HistoryIcon } from './icons/HistoryIcon';
-import { ShieldCheck, MapPin, Mail } from 'lucide-react';
+import { ShieldCheck, MapPin, Mail, FileText } from 'lucide-react';
 
 
 interface SidebarProps {
@@ -61,6 +61,7 @@ const navItems: NavItem[] = [
         { id: 'vehicles', label: 'Veículos', icon: TruckIcon },
         { id: 'loads', label: 'Cargas', icon: PackageIcon },
         { id: 'locations', label: 'Expedidor/Recebedor', icon: MapPin },
+        { id: 'contracts', label: 'Contratos', icon: FileText },
     ]
   },
   { id: 'reports', label: 'Relatórios', icon: ChartIcon },

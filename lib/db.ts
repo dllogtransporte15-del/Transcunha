@@ -324,9 +324,21 @@ export const toCargo = (row: any): Cargo => ({
   origin: row.origin,
   originLocation: row.origin_location,
   originMapLink: row.origin_map_link,
+  originContractId: (() => {
+    if (row.origin_contract_id) return row.origin_contract_id;
+    const rawHistory = safeParseJson(row.history, []);
+    const metaLog = Array.isArray(rawHistory) ? rawHistory.find((h: any) => h.id === 'meta_origin_contract_id') : null;
+    return metaLog?.description || undefined;
+  })(),
   destination: row.destination,
   destinationLocation: row.destination_location,
   destinationMapLink: row.destination_map_link,
+  destinationContractId: (() => {
+    if (row.destination_contract_id) return row.destination_contract_id;
+    const rawHistory = safeParseJson(row.history, []);
+    const metaLog = Array.isArray(rawHistory) ? rawHistory.find((h: any) => h.id === 'meta_destination_contract_id') : null;
+    return metaLog?.description || undefined;
+  })(),
   totalVolume: Number(row.total_volume),
   scheduledVolume: Number(row.scheduled_volume),
   loadedVolume: Number(row.loaded_volume),
@@ -568,6 +580,28 @@ const fromCargo = (c: Cargo | Omit<Cargo, 'id'>) => {
         userId: 'system',
         timestamp: new Date().toISOString(),
         description: c.billingBranchKey
+      });
+    }
+  }
+  if (c.originContractId !== undefined) {
+    history = history.filter(h => h.id !== 'meta_origin_contract_id');
+    if (c.originContractId) {
+      history.push({
+        id: 'meta_origin_contract_id',
+        userId: 'system',
+        timestamp: new Date().toISOString(),
+        description: c.originContractId
+      });
+    }
+  }
+  if (c.destinationContractId !== undefined) {
+    history = history.filter(h => h.id !== 'meta_destination_contract_id');
+    if (c.destinationContractId) {
+      history.push({
+        id: 'meta_destination_contract_id',
+        userId: 'system',
+        timestamp: new Date().toISOString(),
+        description: c.destinationContractId
       });
     }
   }

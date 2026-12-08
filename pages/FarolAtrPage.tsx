@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { LogOut } from 'lucide-react';
-import { isDeveloperUser } from '../auth';
+import { canAccessFarolAtr } from '../auth';
 import { fetchLatestFarolAtrBaseWithStatus, saveLatestFarolAtrBase } from '../services/farolAtrService';
 import { buildTranscunhaFarolAtrPayload } from '../utils/farolAtrAdapter';
 import type { StayRecord } from '../utils/toolStorage';
@@ -17,7 +17,7 @@ import type {
 } from '../types';
 
 // Cache-busting para evitar HTML antigo preso em cache/Service Worker
-const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=transcunha-5';
+const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=transcunha-8';
 // Corte de início do sistema Transcunha: 01/08/2026 (meses anteriores usam ATUA.XLS; 08/2026 em diante seguem o sistema)
 const FAROL_SYSTEM_CUTOFF_DAY = Math.floor(Date.UTC(2026, 7, 1) / 86_400_000);
 
@@ -59,7 +59,9 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const iframeLoadedRef = useRef(false);
   const hasManualOverrideRef = useRef(false);
-  const hasAccess = isDeveloperUser(currentUser);
+  const hasAccess = Boolean(
+    currentUser?.customPermissions?.['farol-atr']?.read ?? canAccessFarolAtr(currentUser)
+  );
 
   const transcunhaPayload = useMemo(
     () =>

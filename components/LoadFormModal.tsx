@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import type { Cargo, Client, Product, User, FreightLeg, DailyScheduleEntry, Branch, FreightOffer, ExpedidorRecebedor } from '../types';
+import type { Cargo, Client, Product, User, FreightLeg, DailyScheduleEntry, Branch, FreightOffer, ExpedidorRecebedor, Contract } from '../types';
 import { CargoStatus, CargoType, UserProfile, VehicleSetType, VehicleBodyType, DailyScheduleType, FreightCalculationType, INTERNAL_PROFILES } from '../types';
 import { isDeveloperUser, isDemoUser, filterVisibleUsers } from '../auth';
 
@@ -8,13 +8,14 @@ import { PlusIcon } from './icons/PlusIcon';
 import { XIcon } from './icons/XIcon';
 import { PaperclipIcon } from './icons/PaperclipIcon';
 import { UserPlusIcon } from './icons/UserPlusIcon';
-import { Users, Search, Sparkles, History, Zap, Check, Loader2, Globe2, MapPin, Building2, Edit2, Landmark, BadgePercent, CircleDollarSign, Calendar } from 'lucide-react';
+import { Users, Search, Sparkles, History, Zap, Check, Loader2, Globe2, MapPin, Building2, Edit2, Landmark, BadgePercent, CircleDollarSign, Calendar, FileText } from 'lucide-react';
 import { BRAZILIAN_CITIES } from '../brazilianCities';
 import { geocodeCity } from '../utils/geocoding';
 import { useToast } from '../hooks/useToast';
 import { autoFormatInput } from '../utils/formatters';
 import { findRouteHistorySuggestion, RouteHistorySuggestion } from '../utils/routeHistorySuggester';
 import { getExpedidoresRecebedores, saveExpedidorRecebedor } from '../utils/locationStorage';
+import { getContracts } from '../utils/contractStorage';
 import { QuickLocationModal } from './QuickLocationModal';
 import { BILLING_BRANCH_LIST, evaluateOriginBillingBranch } from '../utils/billingBranch';
 
@@ -30,6 +31,7 @@ interface LoadFormModalProps {
   loads: Cargo[];
   branches: Branch[];
   locations?: ExpedidorRecebedor[];
+  contracts?: Contract[];
   initialStep?: number;
   offerToConvert?: FreightOffer | null;
 }
@@ -71,6 +73,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   loads,
   branches,
   locations,
+  contracts,
   initialStep = 0,
   offerToConvert = null
 }) => {
@@ -145,9 +148,11 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
       origin: '',
       originLocation: '',
       originMapLink: '',
+      originContractId: '',
       destination: '',
       destinationLocation: '',
       destinationMapLink: '',
+      destinationContractId: '',
       totalVolume: 0,
       scheduledVolume: 0,
       loadedVolume: 0,
@@ -579,6 +584,15 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   }, [load.freightLegs, hasMultiLeg, load.salespersonCommissionPerTon, load.freightCalculationType, load.totalVolume, showFinancialCost, load.financialCostEnabled, load.financialCostMonthlyRate, load.financialCostDaysTerm, load.financialCostBaseDays]);
 
   const locationsList = useMemo(() => locations || getExpedidoresRecebedores(), [locations]);
+  const contractsList = useMemo(() => contracts || getContracts(), [contracts]);
+  const originContracts = useMemo(
+    () => contractsList.filter(c => c.type === 'origem' && (c.status === 'Ativo' || c.id === load.originContractId)),
+    [contractsList, load.originContractId]
+  );
+  const destinationContracts = useMemo(
+    () => contractsList.filter(c => c.type === 'destino' && (c.status === 'Ativo' || c.id === load.destinationContractId)),
+    [contractsList, load.destinationContractId]
+  );
 
   const originLocationData = useMemo(() => {
     if (!load.originLocation?.trim()) return null;
@@ -1146,6 +1160,40 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                                 </div>
                             )}
 
+                            {/* Contrato de Origem (Opcional) */}
+                            {originContracts.length > 0 && (
+                                <div className="pt-1">
+                                    <label className="flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 mb-1">
+                                        <FileText className="w-3 h-3" />
+                                        Contrato de Origem (Opcional — Saldo & Cadência)
+                                    </label>
+                                    <select
+                                      name="originContractId"
+                                      value={load.originContractId ?? ''}
+                                      onChange={(e) => {
+                                        const selectedId = e.target.value;
+                                        const found = originContracts.find(c => c.id === selectedId);
+                                        setLoad(prev => ({
+                                          ...prev,
+                                          originContractId: selectedId || undefined,
+                                          originLocation: (!prev.originLocation?.trim() && found?.locationName) ? found.locationName : prev.originLocation,
+                                        }));
+                                      }}
+                                      className="w-full py-1.5 px-2.5 border border-amber-300/80 dark:border-amber-700/70 rounded-lg bg-amber-50/40 dark:bg-amber-950/20 text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-amber-500 outline-none"
+                                    >
+                                      <option value="">Sem contrato vinculado (Cadastro padrão)</option>
+                                      {originContracts.map(c => (
+                                        <option key={c.id} value={c.id}>
+                                          {c.name} — {c.totalVolume.toLocaleString('pt-BR')} t
+                                          {c.hasDailyCadence && c.dailyCadenceValue
+                                            ? ` · Cadência: ${c.dailyCadenceValue} ${c.dailyCadenceType === 'tonnage' ? 't/dia' : 'veíc/dia'}`
+                                            : ''}
+                                        </option>
+                                      ))}
+                                    </select>
+                                </div>
+                            )}
+
                             {/* Controle de CNPJ da Filial Responsável pelo Faturamento */}
                             {billingBranchCheck.requiresSelection && (
                                 <div className="p-2.5 rounded-lg border-2 border-amber-400/90 dark:border-amber-500/80 bg-amber-50/90 dark:bg-amber-950/35 space-y-1.5">
@@ -1269,6 +1317,40 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                                     >
                                         <Edit2 className="w-3 h-3" /> Editar
                                     </button>
+                                </div>
+                            )}
+
+                            {/* Contrato de Destino (Opcional) */}
+                            {destinationContracts.length > 0 && (
+                                <div className="pt-1">
+                                    <label className="flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mb-1">
+                                        <FileText className="w-3 h-3" />
+                                        Contrato de Destino (Opcional — Saldo & Cadência)
+                                    </label>
+                                    <select
+                                      name="destinationContractId"
+                                      value={load.destinationContractId ?? ''}
+                                      onChange={(e) => {
+                                        const selectedId = e.target.value;
+                                        const found = destinationContracts.find(c => c.id === selectedId);
+                                        setLoad(prev => ({
+                                          ...prev,
+                                          destinationContractId: selectedId || undefined,
+                                          destinationLocation: (!prev.destinationLocation?.trim() && found?.locationName) ? found.locationName : prev.destinationLocation,
+                                        }));
+                                      }}
+                                      className="w-full py-1.5 px-2.5 border border-emerald-300/80 dark:border-emerald-700/70 rounded-lg bg-emerald-50/40 dark:bg-emerald-950/20 text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-emerald-500 outline-none"
+                                    >
+                                      <option value="">Sem contrato vinculado (Cadastro padrão)</option>
+                                      {destinationContracts.map(c => (
+                                        <option key={c.id} value={c.id}>
+                                          {c.name} — {c.totalVolume.toLocaleString('pt-BR')} t
+                                          {c.hasDailyCadence && c.dailyCadenceValue
+                                            ? ` · Cadência: ${c.dailyCadenceValue} ${c.dailyCadenceType === 'tonnage' ? 't/dia' : 'veíc/dia'}`
+                                            : ''}
+                                        </option>
+                                      ))}
+                                    </select>
                                 </div>
                             )}
                         </div>

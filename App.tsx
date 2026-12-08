@@ -3,14 +3,17 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from './supabase';
 import { useDatabase } from './hooks/useDatabase';
-import type { Client, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Page, ProfilePermissions, HistoryLog, Ticket, TicketHistory, ShipmentLock, Branch, FreightOffer, RiskQueryOption, RealProfitData, ExpedidorRecebedor, SubCteRecord } from './types';
+import type { Client, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Page, ProfilePermissions, HistoryLog, Ticket, TicketHistory, ShipmentLock, Branch, FreightOffer, RiskQueryOption, RealProfitData, ExpedidorRecebedor, SubCteRecord, Contract } from './types';
 import { CargoStatus, ShipmentStatus, UserProfile, TicketStatus, TicketPriority, DriverClassification, VehicleSetType, VehicleBodyType, REQUIRED_DOCUMENT_MAP, OwnerType, FreightOfferStatus, DEFAULT_RISK_QUERY_OPTIONS, AnttModality, DriverPaymentMethod, FreightCalculationType } from './types';
 import { formatId, isCteApplicableForStatus, getShipmentCte, getShipmentCteEmissionDate, findCargoById, findProductForCargo, checkRequiresRiskManagement } from './utils';
-import { extractFiscalDocNumbers, isCteDocType } from './utils/fiscalDocParser';
+import { extractFiscalDocNumbers, extractFiscalDocNumbersFromUrls, isCteDocType } from './utils/fiscalDocParser';
 import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isShipment100PercentAdvance, isShipment0PercentAdvance } from './utils/freightCalculation';
 import { INITIAL_PERMISSIONS, can, isDemoUser, isDeveloperUser, isAdminUser, filterVisibleUsers } from './auth';
 import { useToast } from './hooks/useToast';
-import { getExpedidoresRecebedores, saveExpedidorRecebedor, deleteExpedidorRecebedor, syncLocationsFromCargos } from './utils/locationStorage';
+import { getExpedidoresRecebedores, saveExpedidorRecebedor, deleteExpedidorRecebedor, syncLocationsFromCargos, upsertLocationFromCteParty } from './utils/locationStorage';
+import { getContracts, fetchRemoteContracts, saveContract, deleteContract, validateContractLimitsForShipment } from './utils/contractStorage';
+import { createDemoTestContract, createDemoTestCargo, createDemoTestShipment } from './utils/demoSandbox';
+import { DemoSandboxBar } from './components/DemoSandboxBar';
 import { operatorAccessService, OPERATOR_PRESENCE_CHANNEL, isOperatorTrackable } from './services/operatorAccessService';
 import { registrationHistoryService } from './services/registrationHistoryService';
 
@@ -23,6 +26,7 @@ const DriversPage = React.lazy(() => import('./pages/DriversPage'));
 const VehiclesPage = React.lazy(() => import('./pages/VehiclesPage'));
 const LoadsPage = React.lazy(() => import('./pages/LoadsPage'));
 const LocationsPage = React.lazy(() => import('./pages/LocationsPage'));
+const ContractsPage = React.lazy(() => import('./pages/ContractsPage'));
 const ProductsPage = React.lazy(() => import('./pages/ProductsPage'));
 const ShipmentsPage = React.lazy(() => import('./pages/ShipmentsPage'));
 const OperationalLoadsPage = React.lazy(() => import('./pages/OperationalLoadsPage'));
@@ -292,6 +296,296 @@ const App: React.FC = () => {
   }, [shipments, selectedShipmentForDetails]);
 
   const [locations, setLocations] = useState<ExpedidorRecebedor[]>(() => getExpedidoresRecebedores());
+  const [contracts, setContracts] = useState<Contract[]>(() => getContracts());
+
+  useEffect(() => {
+    fetchRemoteContracts().then(remote => {
+      if (remote && remote.length > 0) setContracts(remote);
+    });
+  }, []);
+
+  const handleSaveContract = async (contractData: Contract | Omit<Contract, 'id' | 'createdAt' | 'updatedAt'>) => {
+    if (isDemoUser(currentUser)) {
+      const nowIso = new Date().toISOString();
+      if ('id' in contractData && contractData.id) {
+        setContracts(prev => prev.map(c => (c.id === contractData.id ? { ...c, ...contractData, updatedAt: nowIso } : c)));
+        showToast('Contrato atualizado no Ambiente Demonstração (temporário, não salvo no banco).', 'success');
+        return;
+      }
+      const demoContract: Contract = {
+        ...(contractData as Omit<Contract, 'id' | 'createdAt' | 'updatedAt'>),
+        id: `DEMO-CTR-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setContracts(prev => [demoContract, ...prev]);
+      showToast(`Contrato teste "${demoContract.name}" criado na sessão Demonstração!`, 'success');
+      return;
+    }
+    const updated = await saveContract(contractData);
+    setContracts(updated);
+    showToast('Contrato salvo com sucesso!', 'success');
+  };
+
+  const handleDeleteContract = async (id: string) => {
+    if (isDemoUser(currentUser)) {
+      setContracts(prev => prev.filter(c => c.id !== id));
+      showToast('Contrato removido da sessão Demonstração (sem impacto no banco real).', 'info');
+      return;
+    }
+    const updated = await deleteContract(id);
+    setContracts(updated);
+    showToast('Contrato excluído com sucesso.', 'info');
+  };
+
+  const demoCounts = useMemo(() => ({
+    contracts: contracts.filter(c => c.id.startsWith('DEMO-')).length,
+    cargos: cargos.filter(c => c.id.startsWith('DEMO-')).length,
+    shipments: shipments.filter(s => s.id.startsWith('DEMO-')).length,
+  }), [contracts, cargos, shipments]);
+
+  const handleDemoQuickContract = () => {
+    if (!isDemoUser(currentUser)) return;
+    const demoContract = createDemoTestContract(clients, products, locations);
+    setContracts(prev => [demoContract, ...prev]);
+    showToast(`Contrato fictício "${demoContract.name}" (${demoContract.totalVolume}t) criado em 1 clique!`, 'success');
+  };
+
+  const handleDemoQuickCargo = () => {
+    if (!isDemoUser(currentUser) || !currentUser) return;
+    const latestDemoContract = contracts.find(c => c.id.startsWith('DEMO-') && c.status === 'Ativo');
+    const draft = createDemoTestCargo(clients, products, branches, currentUser, latestDemoContract);
+    const demoCargo: Cargo = {
+      ...draft,
+      id: `DEMO-CRG-${Date.now()}-${Math.floor(10 + Math.random() * 89)}`,
+      createdAt: new Date().toISOString(),
+      createdById: currentUser.id,
+      history: [{
+        id: `log_demo_${Date.now()}`,
+        userId: currentUser.id,
+        timestamp: new Date().toISOString(),
+        description: 'Carga fictícia gerada em 1 clique no Ambiente Demonstração.',
+      }],
+    };
+    setCargos(prev => [demoCargo, ...prev]);
+    showToast(
+      `Carga fictícia #${demoCargo.sequenceId} criada em 1 clique${latestDemoContract ? ` (vinculada ao ${latestDemoContract.name})` : ''}!`,
+      'success'
+    );
+  };
+
+  const handleDemoQuickShipment = () => {
+    if (!isDemoUser(currentUser) || !currentUser) return;
+    let targetCargo = cargos.find(c => c.id.startsWith('DEMO-')) || cargos.find(c => c.status === CargoStatus.EmAndamento);
+    if (!targetCargo) {
+      const latestDemoContract = contracts.find(c => c.id.startsWith('DEMO-') && c.status === 'Ativo');
+      const draft = createDemoTestCargo(clients, products, branches, currentUser, latestDemoContract);
+      targetCargo = {
+        ...draft,
+        id: `DEMO-CRG-${Date.now()}-${Math.floor(10 + Math.random() * 89)}`,
+        createdAt: new Date().toISOString(),
+        createdById: currentUser.id,
+        history: [{
+          id: `log_demo_${Date.now()}`,
+          userId: currentUser.id,
+          timestamp: new Date().toISOString(),
+          description: 'Carga fictícia gerada automaticamente para embarque de demonstração.',
+        }],
+      };
+      setCargos(prev => [targetCargo!, ...prev]);
+    }
+    const shipDraft = createDemoTestShipment(targetCargo, drivers, vehicles);
+    const validation = validateContractLimitsForShipment(
+      targetCargo,
+      Number(shipDraft.shipmentTonnage) || 37,
+      shipDraft.scheduledDate,
+      contracts,
+      cargos,
+      shipments
+    );
+    if (!validation.allowed) {
+      showToast(validation.reason || 'Limite do contrato atingido no teste.', 'warning');
+      return;
+    }
+    const demoId = `DEMO-EMB-${Math.floor(1000 + Math.random() * 9000)}`;
+    const nowIso = new Date().toISOString();
+    const demoShipment: Shipment = {
+      ...shipDraft,
+      id: demoId,
+      orderId: demoId,
+      status: ShipmentStatus.AguardandoCarregamento,
+      driverFreightRateSnapshot: targetCargo.driverFreightValuePerTon || 130,
+      companyFreightRateSnapshot: targetCargo.companyFreightValuePerTon || 165,
+      statusHistory: [{ status: ShipmentStatus.AguardandoCarregamento, timestamp: nowIso, userId: currentUser.id }],
+      createdAt: nowIso,
+      createdById: currentUser.id,
+      documents: {},
+      history: [{
+        id: `log_demo_${Date.now()}`,
+        userId: currentUser.id,
+        timestamp: nowIso,
+        description: 'Embarque fictício gerado em 1 clique no Ambiente Demonstração.',
+      }],
+    };
+    setShipments(prev => [demoShipment, ...prev]);
+    showToast(`Embarque fictício #${demoId} (${demoShipment.shipmentTonnage}t) criado na carga #${targetCargo.sequenceId}!`, 'success');
+  };
+
+  const handleDemoQuickFullFlow = () => {
+    if (!isDemoUser(currentUser) || !currentUser) return;
+    const nowIso = new Date().toISOString();
+    const todayIso = nowIso.split('T')[0];
+
+    const demoContract = createDemoTestContract(clients, products, locations, 'destino');
+    const draftCargo = createDemoTestCargo(clients, products, branches, currentUser, demoContract);
+    const demoCargo: Cargo = {
+      ...draftCargo,
+      id: `DEMO-CRG-${Date.now()}`,
+      totalVolume: 600,
+      createdAt: nowIso,
+      createdById: currentUser.id,
+      history: [{
+        id: `log_demo_c_${Date.now()}`,
+        userId: currentUser.id,
+        timestamp: nowIso,
+        description: `Carga fictícia vinculada ao contrato ${demoContract.name}.`,
+      }],
+    };
+
+    const makeStageShipment = (idx: number, status: ShipmentStatus, ton: number, driverLabel: string): Shipment => {
+      const id = `DEMO-EMB-${Math.floor(1000 + Math.random() * 8999)}-${idx}`;
+      return {
+        ...createDemoTestShipment(demoCargo, drivers, vehicles),
+        id,
+        orderId: id,
+        driverName: driverLabel,
+        shipmentTonnage: ton,
+        unloadedTonnage: status === ShipmentStatus.Finalizado ? ton : undefined,
+        scheduledDate: todayIso,
+        status,
+        driverFreightRateSnapshot: demoCargo.driverFreightValuePerTon || 130,
+        companyFreightRateSnapshot: demoCargo.companyFreightValuePerTon || 165,
+        driverFreightValue: Number(((demoCargo.driverFreightValuePerTon || 130) * ton).toFixed(2)),
+        statusHistory: [{ status, timestamp: nowIso, userId: currentUser.id }],
+        createdAt: nowIso,
+        createdById: currentUser.id,
+        documents: {},
+        history: [{
+          id: `log_demo_s_${Date.now()}_${idx}`,
+          userId: currentUser.id,
+          timestamp: nowIso,
+          description: `Embarque fictício (${status}) criado no Fluxo Completo de Demonstração.`,
+        }],
+      };
+    };
+
+    const s1 = makeStageShipment(1, ShipmentStatus.Finalizado, 150, 'MOTORISTA DEMO (ENTREGUE)');
+    const s2 = makeStageShipment(2, ShipmentStatus.AguardandoDescarga, 150, 'MOTORISTA DEMO (CARREGADO)');
+    const s3 = makeStageShipment(3, ShipmentStatus.AguardandoCarregamento, 100, 'MOTORISTA DEMO (PARA CARREGAR)');
+
+    setContracts(prev => [demoContract, ...prev]);
+    setCargos(prev => [demoCargo, ...prev]);
+    setShipments(prev => [s3, s2, s1, ...prev]);
+    showToast(
+      `Fluxo Completo gerado: ${demoContract.name} (1.000t) + Carga #${demoCargo.sequenceId} + 3 Embarques (150t Entregue, 150t Carregado, 100t Para Carregar)!`,
+      'success'
+    );
+  };
+
+  const handleResetDemoData = () => {
+    if (!isDemoUser(currentUser)) return;
+    setContracts(prev => prev.filter(c => !c.id.startsWith('DEMO-')));
+    setCargos(prev => prev.filter(c => !c.id.startsWith('DEMO-')));
+    setShipments(prev => prev.filter(s => !s.id.startsWith('DEMO-')));
+    setLocations(prev => prev.filter(l => !l.id.startsWith('DEMO-')));
+    showToast('Todos os cadastros fictícios desta sessão foram limpos!', 'info');
+  };
+
+  const handleSyncLocationsFromCtes = async (
+    onProgress?: (current: number, total: number) => void
+  ): Promise<{ processed: number; locationsUpdated: number; cargosUpdated: number }> => {
+    const cteShipments = shipments.filter(s => {
+      const docs = (s.documents || {}) as Record<string, any>;
+      return Object.entries(docs).some(([k, v]) => isCteDocType(k) && Array.isArray(v) && v.length > 0);
+    });
+
+    let processed = 0;
+    let locationsUpdated = 0;
+    let cargosUpdated = 0;
+    const updatedCargoIds = new Set<string>();
+    const cargoPatchMap = new Map<string, Cargo>();
+
+    for (let i = 0; i < cteShipments.length; i++) {
+      const ship = cteShipments[i];
+      onProgress?.(i + 1, cteShipments.length);
+
+      const docs = (ship.documents || {}) as Record<string, any>;
+      const cteDocsByType: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(docs)) {
+        if (isCteDocType(k) && Array.isArray(v) && v.length > 0) {
+          cteDocsByType[k] = v.filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
+        }
+      }
+      if (Object.keys(cteDocsByType).length === 0) continue;
+
+      try {
+        const parsed = await extractFiscalDocNumbersFromUrls(cteDocsByType);
+        processed += 1;
+
+        if (parsed.cteExpedidor) {
+          const r = await upsertLocationFromCteParty(parsed.cteExpedidor);
+          if (r.changed) locationsUpdated += 1;
+        }
+        if (parsed.cteRecebedor) {
+          const r = await upsertLocationFromCteParty(parsed.cteRecebedor);
+          if (r.changed) locationsUpdated += 1;
+        }
+
+        const relatedCargo = cargoPatchMap.get(ship.cargoId) || findCargoById(cargos, ship.cargoId);
+        if (relatedCargo) {
+          const needsOrigin = !relatedCargo.originLocation?.trim() && parsed.cteExpedidor?.name;
+          const needsDest = !relatedCargo.destinationLocation?.trim() && parsed.cteRecebedor?.name;
+          if (needsOrigin || needsDest) {
+            const patchedCargo: Cargo = {
+              ...relatedCargo,
+              originLocation: needsOrigin ? parsed.cteExpedidor!.name : relatedCargo.originLocation,
+              destinationLocation: needsDest ? parsed.cteRecebedor!.name : relatedCargo.destinationLocation,
+              history: [
+                ...relatedCargo.history,
+                createHistoryLog(
+                  `Local preenchido automaticamente a partir do CT-e manifestado (${ship.orderId || ship.id})${needsOrigin ? ` — Expedidor: ${parsed.cteExpedidor!.name}` : ''}${needsDest ? ` — Recebedor: ${parsed.cteRecebedor!.name}` : ''}.`
+                ),
+              ],
+            };
+            cargoPatchMap.set(relatedCargo.id, patchedCargo);
+            updatedCargoIds.add(relatedCargo.id);
+          }
+        }
+      } catch (err) {
+        console.warn(`[handleSyncLocationsFromCtes] Falha ao ler CT-e do embarque ${ship.id}:`, err);
+      }
+    }
+
+    setLocations(getExpedidoresRecebedores());
+
+    if (cargoPatchMap.size > 0) {
+      setCargos(prev => prev.map(c => cargoPatchMap.get(c.id) || c));
+      for (const patched of cargoPatchMap.values()) {
+        try {
+          await upsertCargo(patched);
+          cargosUpdated += 1;
+        } catch (err) {
+          console.warn('[handleSyncLocationsFromCtes] Erro ao persistir carga:', patched.id, err);
+        }
+      }
+    }
+
+    showToast(
+      `Sincronização concluída: ${processed} CT-es lidos, ${locationsUpdated} locais atualizados e ${cargosUpdated} cargas preenchidas.`,
+      'success'
+    );
+    return { processed, locationsUpdated, cargosUpdated };
+  };
 
   // Sincronizar locais extraídos das cargas cadastradas
   useEffect(() => {
@@ -302,6 +596,21 @@ const App: React.FC = () => {
   }, [cargos]);
 
   const handleSaveLocation = async (locData: ExpedidorRecebedor | Omit<ExpedidorRecebedor, 'id' | 'createdAt'>) => {
+    if (isDemoUser(currentUser)) {
+      const nowIso = new Date().toISOString();
+      if ('id' in locData && locData.id) {
+        setLocations(prev => prev.map(l => (l.id === locData.id ? { ...l, ...locData } : l)));
+      } else {
+        const demoLoc: ExpedidorRecebedor = {
+          ...(locData as Omit<ExpedidorRecebedor, 'id' | 'createdAt'>),
+          id: `DEMO-LOC-${Date.now()}`,
+          createdAt: nowIso,
+        };
+        setLocations(prev => [demoLoc, ...prev]);
+      }
+      showToast('Expedidor/Recebedor salvo apenas na sessão Demonstração (não persistido).', 'success');
+      return;
+    }
     const isEdit = 'id' in locData && Boolean(locData.id);
     const updated = await saveExpedidorRecebedor(locData);
     setLocations(updated);
@@ -1842,6 +2151,24 @@ const App: React.FC = () => {
   // --- CRUD HANDLERS ---
   const handleCreateShipment = async (data: NewShipmentRequestData) => {
     if (!currentUser) return;
+
+    // Trava automática de Saldo Total e Cadência Diária dos Contratos vinculados à carga
+    const targetCargoForContractCheck = findCargoById(cargos, data.cargoId);
+    const contractValidation = validateContractLimitsForShipment(
+      targetCargoForContractCheck,
+      Number(data.shipmentTonnage) || 0,
+      data.scheduledDate,
+      contracts,
+      cargos,
+      shipments
+    );
+    if (!contractValidation.allowed) {
+      const msg = contractValidation.reason || 'Embarque bloqueado pelas regras de saldo ou cadência do contrato.';
+      showToast(msg, 'error');
+      alert(msg);
+      throw new Error(msg);
+    }
+
     if (isDemoUser(currentUser)) {
       const targetCargo = findCargoById(cargos, data.cargoId);
       const demoId = `DEMO-EMB-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -2947,6 +3274,50 @@ const App: React.FC = () => {
         if (fiscalNums.cteRemetente) {
           updatedDocuments.cte_remetente = fiscalNums.cteRemetente;
           updatedDocuments.cteRemetente = fiscalNums.cteRemetente;
+        }
+        if (fiscalNums.cteExpedidor?.name || fiscalNums.cteExpedidor?.cnpjCpf) {
+          updatedDocuments.cte_expedidor = fiscalNums.cteExpedidor;
+        }
+        if (fiscalNums.cteRecebedor?.name || fiscalNums.cteRecebedor?.cnpjCpf) {
+          updatedDocuments.cte_recebedor = fiscalNums.cteRecebedor;
+        }
+        // Regra automática: cadastrar/completar Expedidor e Recebedor a partir do CT-e
+        // e preencher na Carga quando não informados (ao emitir o 1º CT-e do embarque)
+        if (fiscalNums.cteExpedidor || fiscalNums.cteRecebedor) {
+          try {
+            if (fiscalNums.cteExpedidor) {
+              await upsertLocationFromCteParty(fiscalNums.cteExpedidor);
+            }
+            if (fiscalNums.cteRecebedor) {
+              await upsertLocationFromCteParty(fiscalNums.cteRecebedor);
+            }
+            setLocations(getExpedidoresRecebedores());
+
+            const relatedCargoForCte = findCargoById(cargos, originalShipment.cargoId);
+            if (relatedCargoForCte) {
+              const fillOrigin = !relatedCargoForCte.originLocation?.trim() && fiscalNums.cteExpedidor?.name;
+              const fillDest = !relatedCargoForCte.destinationLocation?.trim() && fiscalNums.cteRecebedor?.name;
+              if (fillOrigin || fillDest) {
+                const autoFilledCargo: Cargo = {
+                  ...relatedCargoForCte,
+                  originLocation: fillOrigin ? fiscalNums.cteExpedidor!.name : relatedCargoForCte.originLocation,
+                  destinationLocation: fillDest ? fiscalNums.cteRecebedor!.name : relatedCargoForCte.destinationLocation,
+                  history: [
+                    ...relatedCargoForCte.history,
+                    createHistoryLog(
+                      `Expedidor/Recebedor preenchido automaticamente pelo CT-e ${fiscalNums.cteNumber || ''}:${fillOrigin ? ` Expedidor="${fiscalNums.cteExpedidor!.name}"` : ''}${fillDest ? ` Recebedor="${fiscalNums.cteRecebedor!.name}"` : ''}.`
+                    ),
+                  ],
+                };
+                setCargos(prev => prev.map(c => c.id === autoFilledCargo.id ? autoFilledCargo : c));
+                upsertCargo(autoFilledCargo).catch(err =>
+                  console.warn('[handleUpdateShipmentAttachment] Erro ao salvar expedidor/recebedor na carga:', err)
+                );
+              }
+            }
+          } catch (locSyncErr) {
+            console.warn('[handleUpdateShipmentAttachment] Falha ao sincronizar expedidor/recebedor do CT-e:', locSyncErr);
+          }
         }
         if (fiscalNums.cteTomadorNome) {
           updatedDocuments.cte_tomador = fiscalNums.cteTomadorNome;
@@ -5392,14 +5763,15 @@ const App: React.FC = () => {
     return (
       <React.Suspense fallback={<PageLoadingFallback />}>
         <Routes>
-          <Route path="/" element={<DashboardPage cargos={cargos} shipments={visibleShipments} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} companyLogo={companyLogo} vehicles={vehicles} drivers={drivers} owners={owners} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdateAttachment={handleUpdateShipmentAttachment} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onUpdatePrice={handleUpdateShipmentPrice} onSwapCargo={handleSwapCargo} freightOffers={freightOffers} onSaveFreightOffer={handleSaveFreightOffer} onAcceptFreightOffer={handleAcceptFreightOffer} onConvertToCargo={(offer) => { setOfferToConvert(offer); setCurrentPage('loads'); }} onCreateShipment={handleCreateShipment} allShipments={shipments} riskQueryOptions={riskQueryOptions} realtimeStatus={realtimeStatus} lastSyncTime={lastSyncTime} onRefreshData={loadAllData} />} />
+          <Route path="/" element={<DashboardPage cargos={cargos} shipments={visibleShipments} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} companyLogo={companyLogo} vehicles={vehicles} drivers={drivers} owners={owners} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdateAttachment={handleUpdateShipmentAttachment} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onUpdatePrice={handleUpdateShipmentPrice} onSwapCargo={handleSwapCargo} freightOffers={freightOffers} onSaveFreightOffer={handleSaveFreightOffer} onAcceptFreightOffer={handleAcceptFreightOffer} onConvertToCargo={(offer) => { setOfferToConvert(offer); setCurrentPage('loads'); }} onCreateShipment={handleCreateShipment} allShipments={shipments} contracts={contracts} riskQueryOptions={riskQueryOptions} realtimeStatus={realtimeStatus} lastSyncTime={lastSyncTime} onRefreshData={loadAllData} />} />
           <Route path="/dashboard" element={<Navigate to="/" replace />} />
           <Route path="/clients" element={<ClientsPage clients={clients} setClients={setClients} onSaveClient={handleSaveClient} onDeleteClient={handleDeleteClient} onMergeClients={handleMergeClients} currentUser={currentUser} profilePermissions={profilePermissions} loadingOrderModels={loadingOrderModels} users={visibleUsers} />} />
           <Route path="/owners" element={<OwnersPage owners={owners} setOwners={setOwners} onSaveOwner={handleSaveOwner} currentUser={currentUser} profilePermissions={profilePermissions} vehicles={vehicles} drivers={drivers} shipments={shipments} users={visibleUsers} />} />
           <Route path="/drivers" element={<DriversPage drivers={drivers} setDrivers={setDrivers} onSaveDriver={handleSaveDriver} owners={owners} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} cargos={cargos} users={visibleUsers} />} />
           <Route path="/vehicles" element={<VehiclesPage vehicles={vehicles} setVehicles={setVehicles} onSaveVehicle={handleSaveVehicle} owners={owners} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} cargos={cargos} users={visibleUsers} />} />
           <Route path="/loads" element={<LoadsPage loads={activeLoads} setLoads={setCargos} clients={clients} products={products} locations={locations} onSaveLoad={handleSaveLoad} onBulkSaveLoads={handleBulkSaveLoads} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} onUpdatePrice={handleUpdateShipmentPrice} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} shipments={visibleShipments} allShipments={shipments} onDeleteLoad={handleDeleteCargo} onModalStateChange={setIsAnyModalOpen} companyLogo={companyLogo} vehicles={vehicles} drivers={drivers} owners={owners} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} offerToConvert={offerToConvert} setOfferToConvert={setOfferToConvert} onCreateShipment={handleCreateShipment} onSwapCargo={handleSwapCargo} />} />
-          <Route path="/locations" element={!can('read', currentUser, 'locations', profilePermissions) ? <Navigate to="/" replace /> : <LocationsPage locations={locations} onSaveLocation={handleSaveLocation} onDeleteLocation={handleDeleteLocation} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
+          <Route path="/locations" element={!can('read', currentUser, 'locations', profilePermissions) ? <Navigate to="/" replace /> : <LocationsPage locations={locations} onSaveLocation={handleSaveLocation} onDeleteLocation={handleDeleteLocation} onSyncFromCtes={handleSyncLocationsFromCtes} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
+          <Route path="/contracts" element={!can('read', currentUser, 'contracts', profilePermissions) && !can('read', currentUser, 'loads', profilePermissions) ? <Navigate to="/" replace /> : <ContractsPage contracts={contracts} onSaveContract={handleSaveContract} onDeleteContract={handleDeleteContract} cargos={cargos} shipments={shipments} clients={clients} products={products} locations={locations} currentUser={currentUser} profilePermissions={profilePermissions} />} />
           <Route path="/products" element={<ProductsPage products={products} onSaveProduct={handleSaveProduct} onDeleteProduct={handleDeleteProduct} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
           <Route path="/shipments" element={<ShipmentsPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onUpdatePrice={handleUpdateShipmentPrice} onConfirmCancel={handleConfirmCancelShipment} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onMarkArrival={handleMarkArrival} onTransferShipment={handleTransferShipment} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onUpdateScheduledDateTime={handleUpdateScheduledDateTime} onUpdateShipmentData={handleUpdateShipmentData} onDeleteAttachment={handleDeleteShipmentAttachment} onSwapCargo={handleSwapCargo} activeLocks={activeLocks} onModalStateChange={setIsAnyModalOpen} companyLogo={companyLogo} stays={stays} tickets={tickets} riskQueryOptions={riskQueryOptions} onBatchUpdateShipments={handleBatchUpdateShipments} onCreateShipment={handleCreateShipment} />} />
           <Route path="/operational-loads" element={<OperationalLoadsPage loads={inProgressLoads} clients={clients} products={products} drivers={drivers} owners={owners} vehicles={vehicles} onCreateShipment={handleCreateShipment} onSaveLoad={handleSaveLoad} onBulkSaveLoads={handleBulkSaveLoads} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} allShipments={shipments} users={visibleUsers} onDeleteLoad={handleDeleteCargo} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onRequestLoadOrder={handleRequestLoadOrder} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} riskQueryOptions={riskQueryOptions} onSwapCargo={handleSwapCargo} />} />
@@ -5416,7 +5788,7 @@ const App: React.FC = () => {
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/freight-quote" element={<FreightQuotePage currentUser={currentUser} cargos={cargos} />} />
           <Route path="/atua-reconciliation" element={!can('read', currentUser, 'atua-reconciliation', profilePermissions) ? <Navigate to="/" replace /> : <AtuaReconciliationPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} drivers={drivers} vehicles={vehicles} users={visibleUsers} branches={branches} stays={stays} companyLogo={companyLogo} />} />
-          <Route path="/farol-atr" element={!isDeveloperUser(currentUser) ? <Navigate to="/" replace /> : <FarolAtrPage currentUser={currentUser} companyLogo={companyLogo} shipments={shipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={users} branches={branches} stays={stays} />} />
+          <Route path="/farol-atr" element={!can('read', currentUser, 'farol-atr', profilePermissions) ? <Navigate to="/" replace /> : <FarolAtrPage currentUser={currentUser} companyLogo={companyLogo} shipments={shipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={users} branches={branches} stays={stays} />} />
           <Route path="/tools-history" element={<ToolsHistoryPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/branches" element={<BranchesPage branches={branches} onSaveBranch={handleSaveBranch} onDeleteBranch={handleDeleteBranch} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />
           <Route path="/risk-management" element={!can('read', currentUser, 'risk-management', profilePermissions) ? <Navigate to="/" replace /> : <RiskManagementPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={visibleUsers} currentUser={currentUser} companyLogo={companyLogo} riskQueryOptions={riskQueryOptions} onSaveRiskQueryOption={handleSaveRiskQueryOption} onDeleteRiskQueryOption={handleDeleteRiskQueryOption} onRestoreRiskQueryDefaults={handleRestoreRiskQueryDefaults} profilePermissions={profilePermissions} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onDeleteAttachment={handleDeleteShipmentAttachment} onModalStateChange={setIsAnyModalOpen} onSwapCargo={handleSwapCargo} />} />
@@ -5431,7 +5803,7 @@ const App: React.FC = () => {
           <Route path="/institucional" element={<InstitutionalWebsitePage companyLogo={companyLogo} isLoggedIn={!!currentUser} onGoToSystem={() => navigate('/')} onOpenPresentation={() => navigate('/apresentacao')} />} />
           <Route path="/curso-embarcador" element={<ShipperCoursePage currentUser={currentUser} onBackToApp={() => navigate('/')} />} />
           <Route path="/curso" element={<Navigate to="/curso-embarcador" replace />} />
-          <Route path="*" element={<DashboardPage cargos={cargos} shipments={visibleShipments} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} companyLogo={companyLogo} vehicles={vehicles} drivers={drivers} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdateAttachment={handleUpdateShipmentAttachment} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onUpdatePrice={handleUpdateShipmentPrice} onSwapCargo={handleSwapCargo} freightOffers={freightOffers} onSaveFreightOffer={handleSaveFreightOffer} onAcceptFreightOffer={handleAcceptFreightOffer} onDeleteFreightOffer={handleDeleteFreightOffer} onCreateShipment={handleCreateShipment} allShipments={shipments} riskQueryOptions={riskQueryOptions} realtimeStatus={realtimeStatus} lastSyncTime={lastSyncTime} onRefreshData={loadAllData} />} />
+          <Route path="*" element={<DashboardPage cargos={cargos} shipments={visibleShipments} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} companyLogo={companyLogo} vehicles={vehicles} drivers={drivers} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdateAttachment={handleUpdateShipmentAttachment} onUpdateShipmentData={handleUpdateShipmentData} onAddAttachments={handleAddShipmentAttachments} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onUpdatePrice={handleUpdateShipmentPrice} onSwapCargo={handleSwapCargo} freightOffers={freightOffers} onSaveFreightOffer={handleSaveFreightOffer} onAcceptFreightOffer={handleAcceptFreightOffer} onDeleteFreightOffer={handleDeleteFreightOffer} onCreateShipment={handleCreateShipment} allShipments={shipments} contracts={contracts} riskQueryOptions={riskQueryOptions} realtimeStatus={realtimeStatus} lastSyncTime={lastSyncTime} onRefreshData={loadAllData} />} />
         </Routes>
       </React.Suspense>
     );
@@ -5612,6 +5984,16 @@ const App: React.FC = () => {
           }
         }}
       />
+      {isDemoUser(currentUser) && (
+        <DemoSandboxBar
+          demoCounts={demoCounts}
+          onQuickCreateContract={handleDemoQuickContract}
+          onQuickCreateCargo={handleDemoQuickCargo}
+          onQuickCreateShipment={handleDemoQuickShipment}
+          onQuickCreateFullFlow={handleDemoQuickFullFlow}
+          onResetDemoData={handleResetDemoData}
+        />
+      )}
       <main
         className={currentPage === 'farol-atr' ? 'relative z-10 flex-1 flex flex-col overflow-hidden' : 'relative z-10 flex-1 overflow-y-auto overscroll-contain'}
         style={{ zoom: currentPage === 'farol-atr' ? 1 : 0.72 }}

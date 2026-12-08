@@ -87,6 +87,7 @@ const PAGE_NAMES: Record<Page, string> = {
   'vehicles': 'Veículos',
   'loads': 'Cargas (Cadastro)',
   'locations': 'Expedidor/Recebedor',
+  'contracts': 'Contratos',
   'products': 'Produtos',
   'shipments': 'Embarques',
   'shipment-history': 'Histórico de Embarques',

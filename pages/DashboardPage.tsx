@@ -17,7 +17,8 @@ import { ChevronDownIcon } from '../components/icons/ChevronDownIcon';
 import { CheckCircleIcon } from '../components/icons/CheckCircleIcon';
 import { Building2, ChevronRight, Calendar, ChevronDown, Check, X, Filter } from 'lucide-react';
 import { CargoStatus, ShipmentStatus, UserProfile, FreightOfferStatus, REQUIRED_DOCUMENT_MAP } from '../types';
-import type { Cargo, Driver, Shipment, User, Client, Product, Vehicle, FreightOffer, RiskQueryOption, Owner } from '../types';
+import type { Cargo, Driver, Shipment, User, Client, Product, Vehicle, FreightOffer, RiskQueryOption, Owner, Contract } from '../types';
+import { ContractsProgressPanel } from '../components/ContractsProgressPanel';
 import ShipmentDetailsModal from '../components/ShipmentDetailsModal';
 import AttachmentModal from '../components/AttachmentModal';
 import CadastroAnttModal from '../components/CadastroAnttModal';
@@ -117,6 +118,7 @@ interface DashboardPageProps {
   onConvertToCargo?: (offer: FreightOffer) => void;
   onCreateShipment?: (data: any) => Promise<void>;
   allShipments?: Shipment[];
+  contracts?: Contract[];
   riskQueryOptions?: RiskQueryOption[];
   onSwapCargo?: (shipmentId: string, newCargoId: string) => void;
   realtimeStatus?: 'connected' | 'connecting' | 'disconnected' | 'error';
@@ -281,6 +283,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   onConvertToCargo, 
   onCreateShipment, 
   allShipments,
+  contracts,
   riskQueryOptions,
   onSwapCargo,
   realtimeStatus,
@@ -1968,6 +1971,11 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
 
       {viewMode === 'geral' && (
         <>
+          <ContractsProgressPanel
+            contracts={contracts}
+            cargos={cargos}
+            shipments={allShipments || shipments}
+          />
           {isMotorista && driverOffers.length > 0 && (
             <div className="mb-8">
               <DriverOrderRequestsList

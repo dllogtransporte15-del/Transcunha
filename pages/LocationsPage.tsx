@@ -5,7 +5,7 @@ import { can } from '../auth';
 import { isDemoUser } from '../auth';
 import { 
   MapPin, Plus, Search, Edit2, Trash2, Building2, Phone, 
-  MessageSquare, ExternalLink, ShieldCheck, CheckCircle2, X, Check, History
+  MessageSquare, ExternalLink, ShieldCheck, CheckCircle2, X, Check, History, Sparkles, Loader2
 } from 'lucide-react';
 import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
@@ -13,6 +13,7 @@ interface LocationsPageProps {
   locations: ExpedidorRecebedor[];
   onSaveLocation: (location: ExpedidorRecebedor | Omit<ExpedidorRecebedor, 'id' | 'createdAt'>) => Promise<void> | void;
   onDeleteLocation: (id: string) => Promise<void> | void;
+  onSyncFromCtes?: (onProgress?: (current: number, total: number) => void) => Promise<{ processed: number; locationsUpdated: number; cargosUpdated: number }>;
   currentUser: User | null;
   profilePermissions: ProfilePermissions;
   users?: User[];
@@ -22,6 +23,7 @@ export default function LocationsPage({
   locations = [],
   onSaveLocation,
   onDeleteLocation,
+  onSyncFromCtes,
   currentUser,
   profilePermissions,
   users = []
@@ -31,6 +33,9 @@ export default function LocationsPage({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLocation, setEditingLocation] = useState<ExpedidorRecebedor | null>(null);
   const [historyTarget, setHistoryTarget] = useState<ExpedidorRecebedor | null>(null);
+  const [isSyncingCtes, setIsSyncingCtes] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<{ current: number; total: number } | null>(null);
+  const [syncSummary, setSyncSummary] = useState<string | null>(null);
 
   // Form State
   const [name, setName] = useState('');
@@ -165,6 +170,26 @@ export default function LocationsPage({
     );
   }, [locations, searchTerm]);
 
+  const handleRunCteSync = async () => {
+    if (!onSyncFromCtes || isSyncingCtes || isDemo) return;
+    setIsSyncingCtes(true);
+    setSyncSummary(null);
+    setSyncProgress({ current: 0, total: 0 });
+    try {
+      const res = await onSyncFromCtes((current, total) => {
+        setSyncProgress({ current, total });
+      });
+      setSyncSummary(
+        `Leitura concluída: ${res.processed} CT-es analisados, ${res.locationsUpdated} cadastros completados/criados e ${res.cargosUpdated} cargas preenchidas.`
+      );
+    } catch (err: any) {
+      setSyncSummary(`Erro ao sincronizar CT-es: ${err?.message || 'Tente novamente.'}`);
+    } finally {
+      setIsSyncingCtes(false);
+      setSyncProgress(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-gray-900 pb-16">
       <Header title="Cadastro de Expedidor/Recebedor" />
@@ -187,7 +212,25 @@ export default function LocationsPage({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {canCreate && onSyncFromCtes && (
+              <button
+                type="button"
+                onClick={handleRunCteSync}
+                disabled={isSyncingCtes}
+                className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-2 cursor-pointer"
+                title="Lê os CT-es já manifestados nos embarques para completar CNPJ/CPF, telefone, cidade/UF e preencher cargas sem expedidor/recebedor"
+              >
+                {isSyncingCtes ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                <span>
+                  {isSyncingCtes && syncProgress && syncProgress.total > 0
+                    ? `Lendo CT-es (${syncProgress.current}/${syncProgress.total})...`
+                    : isSyncingCtes
+                      ? 'Lendo CT-es...'
+                      : 'Completar via CT-es Manifestados'}
+                </span>
+              </button>
+            )}
             {canCreate && (
               <button
                 type="button"
@@ -200,6 +243,19 @@ export default function LocationsPage({
             )}
           </div>
         </div>
+
+        {syncSummary && (
+          <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 rounded-xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-3">
+            <span>{syncSummary}</span>
+            <button
+              type="button"
+              onClick={() => setSyncSummary(null)}
+              className="p-1 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded-lg cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Barra de Filtro e Totalizadores */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-xl border border-slate-200 dark:border-gray-700 shadow-xs">

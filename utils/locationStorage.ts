@@ -259,3 +259,84 @@ export function syncLocationsFromCargos(cargos: Cargo[]): ExpedidorRecebedor[] {
 
   return current;
 }
+
+export interface CtePartyInfo {
+  name?: string;
+  cnpjCpf?: string;
+  city?: string;
+  state?: string;
+  phone?: string;
+}
+
+/**
+ * Cadastra ou completa os dados de um Expedidor/Recebedor a partir dos dados extraídos de um CT-e.
+ * - Busca por CNPJ/CPF (dígitos) ou por nome exato (case-insensitive).
+ * - Se já existir, preenche apenas os campos que estiverem vazios.
+ * - Se não existir e tiver nome válido, cria um novo registro com classificação "Ambos".
+ */
+export async function upsertLocationFromCteParty(
+  party?: CtePartyInfo | null
+): Promise<{ list: ExpedidorRecebedor[]; record?: ExpedidorRecebedor; changed: boolean }> {
+  if (!party || (!party.name?.trim() && !party.cnpjCpf?.trim())) {
+    return { list: getExpedidoresRecebedores(), changed: false };
+  }
+
+  const cleanName = (party.name || '').replace(/\s+/g, ' ').trim();
+  const cleanDoc = (party.cnpjCpf || '').trim();
+  const docDigits = cleanDoc.replace(/\D/g, '');
+  const docType: 'CNPJ' | 'CPF' = docDigits.length === 11 ? 'CPF' : 'CNPJ';
+  const cleanPhone = (party.phone || '').trim();
+  const cleanCity = (party.city || '').trim();
+  const cleanState = (party.state || '').trim().toUpperCase().slice(0, 2);
+
+  const current = getExpedidoresRecebedores();
+  const existing = current.find(item => {
+    const itemDigits = (item.documentNumber || '').replace(/\D/g, '');
+    if (docDigits.length >= 11 && itemDigits && itemDigits === docDigits) return true;
+    if (cleanName && item.name.toLowerCase().trim() === cleanName.toLowerCase()) return true;
+    return false;
+  });
+
+  if (existing) {
+    const patch: Partial<ExpedidorRecebedor> = {};
+    if (!existing.documentNumber && cleanDoc) {
+      patch.documentNumber = cleanDoc;
+      patch.documentType = docType;
+    }
+    if (!existing.phone && cleanPhone) {
+      patch.phone = cleanPhone;
+    }
+    if (!existing.city && cleanCity) {
+      patch.city = cleanState ? `${cleanCity}/${cleanState}` : cleanCity;
+    }
+    if (!existing.state && cleanState) {
+      patch.state = cleanState;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return { list: current, record: existing, changed: false };
+    }
+
+    const updatedList = await saveExpedidorRecebedor({ ...existing, ...patch });
+    const updatedRecord = updatedList.find(i => i.id === existing.id) || { ...existing, ...patch };
+    return { list: updatedList, record: updatedRecord, changed: true };
+  }
+
+  if (!cleanName || cleanName.length < 3) {
+    return { list: current, changed: false };
+  }
+
+  const updatedList = await saveExpedidorRecebedor({
+    name: cleanName,
+    documentType: docType,
+    documentNumber: cleanDoc,
+    phone: cleanPhone,
+    isWhatsapp: true,
+    classification: 'Ambos',
+    city: cleanCity ? (cleanState ? `${cleanCity}/${cleanState}` : cleanCity) : undefined,
+    state: cleanState || undefined,
+    notes: 'Cadastrado automaticamente via CT-e manifestado',
+  });
+  const created = updatedList.find(i => i.name.toLowerCase().trim() === cleanName.toLowerCase());
+  return { list: updatedList, record: created, changed: true };
+}

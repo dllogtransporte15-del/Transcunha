@@ -45,6 +45,7 @@ export interface DetailedDocumentData {
     inscricaoEstadual?: string;
     municipio?: string;
     uf?: string;
+    fone?: string;
   };
   destinatario?: {
     razaoSocial?: string;
@@ -52,6 +53,23 @@ export interface DetailedDocumentData {
     inscricaoEstadual?: string;
     municipio?: string;
     uf?: string;
+    fone?: string;
+  };
+  expedidor?: {
+    razaoSocial?: string;
+    cnpjCpf?: string;
+    inscricaoEstadual?: string;
+    municipio?: string;
+    uf?: string;
+    fone?: string;
+  };
+  recebedor?: {
+    razaoSocial?: string;
+    cnpjCpf?: string;
+    inscricaoEstadual?: string;
+    municipio?: string;
+    uf?: string;
+    fone?: string;
   };
   tomador?: {
     razaoSocial?: string;
@@ -1437,23 +1455,128 @@ function parseDetailedText(text: string, declaredDocType: string = ''): Detailed
     }
   }
 
+  const extractDactePartyBlock = (
+    fullText: string,
+    blockHeaderRegex: RegExp,
+    stopHeadersRegex: RegExp
+  ): { razaoSocial?: string; cnpjCpf?: string; municipio?: string; uf?: string; fone?: string } | undefined => {
+    const startMatch = fullText.match(blockHeaderRegex);
+    if (!startMatch || startMatch.index === undefined) return undefined;
+    const afterHeader = fullText.slice(startMatch.index + startMatch[0].length, startMatch.index + startMatch[0].length + 420);
+    const stopMatch = afterHeader.match(stopHeadersRegex);
+    const chunk = (stopMatch && stopMatch.index !== undefined ? afterHeader.slice(0, stopMatch.index) : afterHeader).trim();
+    if (!chunk || chunk.length < 4) return undefined;
+
+    // Extrair CNPJ ou CPF (incluindo formato de CPF com barra ex: 291.367.921/87)
+    const docMatch = chunk.match(/\b(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}[/-]\d{2})\b/);
+    const rawDoc = docMatch?.[1];
+    let normalizedDoc: string | undefined = rawDoc;
+    if (rawDoc) {
+      const digits = rawDoc.replace(/\D/g, '');
+      if (digits.length === 11) {
+        normalizedDoc = `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
+      } else if (digits.length === 14) {
+        normalizedDoc = `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12, 14)}`;
+      }
+    }
+
+    // Extrair UF logo após o CNPJ/CPF (ex: "17.238.520/0001-30 GO BRASIL")
+    let uf: string | undefined;
+    if (docMatch && docMatch.index !== undefined) {
+      const afterDoc = chunk.slice(docMatch.index + docMatch[0].length, docMatch.index + docMatch[0].length + 30);
+      const ufMatch = afterDoc.match(/\b(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\b/);
+      if (ufMatch) uf = ufMatch[1];
+    }
+
+    // Extrair Telefone (ex: (62)99115-1623 ou (61) 99653-5218)
+    const phoneMatch = chunk.match(/\(?\d{2}\)?\s*\d{4,5}[-\s]?\d{4}\b/);
+    const fone = phoneMatch ? phoneMatch[0].replace(/\s+/g, ' ').trim() : undefined;
+
+    // Remover cabeçalhos de colunas repetidos no início do bloco tabular do DACTE
+    const bodyWithoutCols = chunk
+      .replace(/^(?:ENDERE[ÇC]O|MUNIC[ÍI]PIO|CNPJ\s*\/\s*CPF|CNPJ|CPF|UF|PA[ÍI]S|CEP|INSCR\.?\s*EST\.?|INSC\.?\s*ESTADUAL|FONE|NOME\s*\/?\s*RAZ[ÃA]O\s*SOCIAL|\s)+/i, '')
+      .trim();
+
+    let beforeDoc = docMatch && docMatch.index !== undefined
+      ? chunk.slice(0, docMatch.index)
+      : bodyWithoutCols;
+    beforeDoc = beforeDoc
+      .replace(/^(?:ENDERE[ÇC]O|MUNIC[ÍI]PIO|CNPJ\s*\/\s*CPF|CNPJ|CPF|UF|PA[ÍI]S|CEP|INSCR\.?\s*EST\.?|INSC\.?\s*ESTADUAL|FONE|NOME\s*\/?\s*RAZ[ÃA]O\s*SOCIAL|\s)+/i, '')
+      .trim();
+
+    let razaoSocial: string | undefined;
+    let municipio: string | undefined;
+
+    const addrSplit = beforeDoc.match(/^(.+?)\s+(?:RODOVIA|ROD\.?\s|RUA\s|AV\.?\s|AVENIDA\s|ESTRADA\s|TRAVESSA\s|ALAMEDA\s|PRACA\s|PRAÇA\s|EST\.?\s|BR[-\s]\d|GO[-\s]\d|MT[-\s]\d|MS[-\s]\d|MG[-\s]\d|SP[-\s]\d|PR[-\s]\d|BA[-\s]\d)/i);
+    if (addrSplit && addrSplit[1] && addrSplit[1].trim().length >= 3) {
+      razaoSocial = cleanLegalEntityName(addrSplit[1].trim());
+      const restAddr = beforeDoc.slice(addrSplit[1].length).trim();
+      const munMatch = restAddr.match(/(?:ZONA\s+RURAL|CENTRO|DISTRITO\s+INDUSTRIAL|SETOR\s+[A-ZÀ-Ú0-9\s]+|S\/N|\d{1,5})\s+([A-ZÀ-Ú][A-ZÀ-Ú\s'-]{2,35})$/i);
+      if (munMatch && munMatch[1]) {
+        municipio = munMatch[1].replace(/\s+/g, ' ').trim();
+      }
+    } else {
+      const firstLine = beforeDoc.split(/\r?\n/)[0]?.trim() || beforeDoc;
+      razaoSocial = cleanLegalEntityName(firstLine.slice(0, 80));
+    }
+
+    if (!razaoSocial && !normalizedDoc) return undefined;
+    return {
+      razaoSocial,
+      cnpjCpf: normalizedDoc,
+      municipio,
+      uf,
+      fone,
+    };
+  };
+
+  const remBlock = extractDactePartyBlock(text, /\bREMETENTE\b[:\s]*/i, /\b(?:DESTINAT[ÁA]RIO|EXPEDIDOR|RECEBEDOR|TOMADOR)\b/i);
   const mRem = text.match(/REMETENTE[:\s]*([A-ZÀ-Ú0-9\s.,&/-]{4,50})/i);
-  const mRemCnpj = text.match(/REMETENTE[\s\S]{0,80}?(?:CNPJ|CPF)[:\s]*([\d./-]{14,18})/i);
-  const cleanRem = cleanLegalEntityName(mRem?.[1]);
-  if (cleanRem || mRemCnpj) {
-    res.remetente = { 
+  const mRemCnpj = text.match(/REMETENTE[\s\S]{0,120}?(?:CNPJ|CPF)[:\s]*([\d./-]{14,18})/i);
+  const cleanRem = remBlock?.razaoSocial || cleanLegalEntityName(mRem?.[1]);
+  if (cleanRem || remBlock?.cnpjCpf || mRemCnpj) {
+    res.remetente = {
       razaoSocial: cleanRem,
-      cnpjCpf: mRemCnpj?.[1]?.trim()
+      cnpjCpf: remBlock?.cnpjCpf || mRemCnpj?.[1]?.trim(),
+      municipio: remBlock?.municipio,
+      uf: remBlock?.uf,
+      fone: remBlock?.fone,
     };
   }
 
+  const destBlock = extractDactePartyBlock(text, /\bDESTINAT[ÁA]RIO\b[:\s]*/i, /\b(?:EXPEDIDOR|RECEBEDOR|TOMADOR|PRODUTO\s+PREDOMINANTE)\b/i);
   const mDest = text.match(/DESTINAT[ÁA]RIO[:\s]*([A-ZÀ-Ú0-9\s.,&/-]{4,50})/i);
-  const mDestCnpj = text.match(/DESTINAT[ÁA]RIO[\s\S]{0,80}?(?:CNPJ|CPF)[:\s]*([\d./-]{14,18})/i);
-  const cleanDest = cleanLegalEntityName(mDest?.[1]);
-  if (cleanDest || mDestCnpj) {
-    res.destinatario = { 
+  const mDestCnpj = text.match(/DESTINAT[ÁA]RIO[\s\S]{0,120}?(?:CNPJ|CPF)[:\s]*([\d./-]{14,18})/i);
+  const cleanDest = destBlock?.razaoSocial || cleanLegalEntityName(mDest?.[1]);
+  if (cleanDest || destBlock?.cnpjCpf || mDestCnpj) {
+    res.destinatario = {
       razaoSocial: cleanDest,
-      cnpjCpf: mDestCnpj?.[1]?.trim()
+      cnpjCpf: destBlock?.cnpjCpf || mDestCnpj?.[1]?.trim(),
+      municipio: destBlock?.municipio,
+      uf: destBlock?.uf,
+      fone: destBlock?.fone,
+    };
+  }
+
+  const expedBlock = extractDactePartyBlock(text, /\bEXPEDIDOR\b[:\s]*/i, /\b(?:RECEBEDOR|TOMADOR|PRODUTO\s+PREDOMINANTE|COMPONENTES\s+DO\s+VALOR)\b/i);
+  if (expedBlock && (expedBlock.razaoSocial || expedBlock.cnpjCpf)) {
+    res.expedidor = {
+      razaoSocial: expedBlock.razaoSocial,
+      cnpjCpf: expedBlock.cnpjCpf,
+      municipio: expedBlock.municipio,
+      uf: expedBlock.uf,
+      fone: expedBlock.fone,
+    };
+  }
+
+  const recebBlock = extractDactePartyBlock(text, /\bRECEBEDOR\b[:\s]*/i, /\b(?:TOMADOR|PRODUTO\s+PREDOMINANTE|COMPONENTES\s+DO\s+VALOR|INFORMA[ÇC][ÕO]ES\s+DA\s+CARGA)\b/i);
+  if (recebBlock && (recebBlock.razaoSocial || recebBlock.cnpjCpf)) {
+    res.recebedor = {
+      razaoSocial: recebBlock.razaoSocial,
+      cnpjCpf: recebBlock.cnpjCpf,
+      municipio: recebBlock.municipio,
+      uf: recebBlock.uf,
+      fone: recebBlock.fone,
     };
   }
 
@@ -1732,6 +1855,7 @@ function parseDetailedXml(xmlText: string): DetailedDocumentData | null {
           inscricaoEstadual: getXmlTagValue(doc.getElementsByTagName('rem')[0] || doc, 'IE'),
           municipio: getXmlTagValue(doc.getElementsByTagName('rem')[0] || doc, 'xMun'),
           uf: getXmlTagValue(doc.getElementsByTagName('rem')[0] || doc, 'UF'),
+          fone: getXmlTagValue(doc.getElementsByTagName('rem')[0] || doc, 'fone'),
         },
         destinatario: {
           razaoSocial: getXmlTagValue(doc.getElementsByTagName('dest')[0] || doc, 'xNome'),
@@ -1739,7 +1863,32 @@ function parseDetailedXml(xmlText: string): DetailedDocumentData | null {
           inscricaoEstadual: getXmlTagValue(doc.getElementsByTagName('dest')[0] || doc, 'IE'),
           municipio: getXmlTagValue(doc.getElementsByTagName('dest')[0] || doc, 'xMun'),
           uf: getXmlTagValue(doc.getElementsByTagName('dest')[0] || doc, 'UF'),
+          fone: getXmlTagValue(doc.getElementsByTagName('dest')[0] || doc, 'fone'),
         },
+        expedidor: (() => {
+          const expedEl = doc.getElementsByTagName('exped')[0];
+          if (!expedEl) return undefined;
+          return {
+            razaoSocial: getXmlTagValue(expedEl, 'xNome'),
+            cnpjCpf: getXmlTagValue(expedEl, 'CNPJ', 'CPF'),
+            inscricaoEstadual: getXmlTagValue(expedEl, 'IE'),
+            municipio: getXmlTagValue(expedEl, 'xMun'),
+            uf: getXmlTagValue(expedEl, 'UF'),
+            fone: getXmlTagValue(expedEl, 'fone'),
+          };
+        })(),
+        recebedor: (() => {
+          const recebEl = doc.getElementsByTagName('receb')[0];
+          if (!recebEl) return undefined;
+          return {
+            razaoSocial: getXmlTagValue(recebEl, 'xNome'),
+            cnpjCpf: getXmlTagValue(recebEl, 'CNPJ', 'CPF'),
+            inscricaoEstadual: getXmlTagValue(recebEl, 'IE'),
+            municipio: getXmlTagValue(recebEl, 'xMun'),
+            uf: getXmlTagValue(recebEl, 'UF'),
+            fone: getXmlTagValue(recebEl, 'fone'),
+          };
+        })(),
         origem: {
           municipio: getXmlTagValue(doc, 'xMunIni'),
           uf: getXmlTagValue(doc, 'UFIni'),
@@ -2103,6 +2252,20 @@ export interface FiscalDocNumbers {
   cteTomadorNome?: string;
   cteTomadorCnpj?: string;
   cteRemetente?: string;
+  cteExpedidor?: {
+    name?: string;
+    cnpjCpf?: string;
+    city?: string;
+    state?: string;
+    phone?: string;
+  };
+  cteRecebedor?: {
+    name?: string;
+    cnpjCpf?: string;
+    city?: string;
+    state?: string;
+    phone?: string;
+  };
   cartaFreteDocNumber?: string;
   pixKey?: string;
   loadedTonnage?: number;
@@ -2204,6 +2367,26 @@ export async function extractFiscalDocNumbers(
           }
           if (detailed.remetente && !result.cteRemetente) {
             result.cteRemetente = detailed.remetente.razaoSocial || detailed.remetente.cnpjCpf || '';
+          }
+          const expParty = detailed.expedidor?.razaoSocial || detailed.expedidor?.cnpjCpf ? detailed.expedidor : detailed.remetente;
+          if (expParty && (expParty.razaoSocial || expParty.cnpjCpf) && !result.cteExpedidor) {
+            result.cteExpedidor = {
+              name: expParty.razaoSocial,
+              cnpjCpf: expParty.cnpjCpf,
+              city: expParty.municipio || detailed.origem?.municipio,
+              state: expParty.uf || detailed.origem?.uf,
+              phone: expParty.fone,
+            };
+          }
+          const recParty = detailed.recebedor?.razaoSocial || detailed.recebedor?.cnpjCpf ? detailed.recebedor : detailed.destinatario;
+          if (recParty && (recParty.razaoSocial || recParty.cnpjCpf) && !result.cteRecebedor) {
+            result.cteRecebedor = {
+              name: recParty.razaoSocial,
+              cnpjCpf: recParty.cnpjCpf,
+              city: recParty.municipio || detailed.destino?.municipio,
+              state: recParty.uf || detailed.destino?.uf,
+              phone: recParty.fone,
+            };
           }
         }
         const isCartaFreteDoc = (isCartaFreteField || detailed.documentType === 'Carta Frete') && !isCteField && detailed.documentType !== 'MDF-e' && detailed.documentType !== 'CT-e' && detailed.documentType !== 'Nota Fiscal';
@@ -2444,6 +2627,26 @@ export async function extractFiscalDocNumbersFromUrls(
           }
           if (detailed.remetente && !result.cteRemetente) {
             result.cteRemetente = detailed.remetente.razaoSocial || detailed.remetente.cnpjCpf || '';
+          }
+          const expParty = detailed.expedidor?.razaoSocial || detailed.expedidor?.cnpjCpf ? detailed.expedidor : detailed.remetente;
+          if (expParty && (expParty.razaoSocial || expParty.cnpjCpf) && !result.cteExpedidor) {
+            result.cteExpedidor = {
+              name: expParty.razaoSocial,
+              cnpjCpf: expParty.cnpjCpf,
+              city: expParty.municipio || detailed.origem?.municipio,
+              state: expParty.uf || detailed.origem?.uf,
+              phone: expParty.fone,
+            };
+          }
+          const recParty = detailed.recebedor?.razaoSocial || detailed.recebedor?.cnpjCpf ? detailed.recebedor : detailed.destinatario;
+          if (recParty && (recParty.razaoSocial || recParty.cnpjCpf) && !result.cteRecebedor) {
+            result.cteRecebedor = {
+              name: recParty.razaoSocial,
+              cnpjCpf: recParty.cnpjCpf,
+              city: recParty.municipio || detailed.destino?.municipio,
+              state: recParty.uf || detailed.destino?.uf,
+              phone: recParty.fone,
+            };
           }
         }
         const isCartaFreteDoc = (isCartaFreteField || detailed.documentType === 'Carta Frete') && !isCteField && detailed.documentType !== 'MDF-e' && detailed.documentType !== 'CT-e' && detailed.documentType !== 'Nota Fiscal';

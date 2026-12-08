@@ -23,6 +23,7 @@ const PAGE_NAMES: Record<Page, string> = {
   'vehicles': 'Veículos',
   'loads': 'Cargas (Cadastro)',
   'locations': 'Expedidor/Recebedor',
+  'contracts': 'Contratos',
   'products': 'Produtos',
   'shipments': 'Embarques',
   'shipment-history': 'Histórico de Embarques',
@@ -85,7 +86,7 @@ const CATEGORIES = [
     ] as Page[],
   },
   { name: 'Relatórios', pages: ['reports'] as Page[] },
-  { name: 'Cadastros', pages: ['clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'locations', 'products', 'risk-query-types'] as Page[] },
+  { name: 'Cadastros', pages: ['clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'locations', 'contracts', 'products', 'risk-query-types'] as Page[] },
   { name: 'Ferramentas', pages: ['corporate-email', 'layover-calculator', 'freight-quote', 'atua-reconciliation', 'farol-atr', 'messenger', 'whatsapp', 'ai-assistant', 'tools-history', 'freight-offers-history'] as Page[] },
   { name: 'Configurações', pages: ['users-register', 'branches', 'appearance', 'system-monitor'] as Page[] }
 ];

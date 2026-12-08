@@ -27,6 +27,144 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_08_v2_119_6',
+    version: 'v2.119.6',
+    date: '08/12/2026',
+    title: 'Farol ATR: Resultado Anual (ATUA Jan–Jul + Sistema Ago+) sem Comissões',
+    summary: 'Substituída a aba Embarcador pela aba Resultado Anual com foco nos resultados anuais, mensais e semanais integrados (ATUA meses 1 a 7 + Sistema mês 8 em diante), removendo referências a comissão.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Nova Aba Resultado Anual (Base Integrada ATUA + Sistema)',
+        description: 'Reaproveita o layout executivo com visão anual, mensal e semanal, destacando comparativamente os meses 1 a 7 (base exportada ATUA) e do mês 8 em diante (base atual do sistema).'
+      },
+      {
+        category: 'improvement',
+        title: 'Remoção de Comissões no Farol ATR',
+        description: 'Retiradas as referências e cálculos de comissão do painel, mantendo o foco em caminhões, tonelagem, faturamento bruto, resultado líquido, % MCF e ticket médio.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_08_v2_119_5',
+    version: 'v2.119.5',
+    date: '08/12/2026',
+    title: 'Acesso ao Farol ATR Liberado para Perfis de Liderança',
+    summary: 'O Farol ATR agora está disponível para Diretor / Diretor Comercial, Administrador do Sistema, Coordenador / Supervisor e Agenciador Líder.',
+    items: [
+      {
+        category: 'security',
+        title: 'Liberação do Farol ATR para Liderança',
+        description: 'Perfis de Administrador do Sistema, Diretor / Diretor Comercial (Gerente Comercial), Coordenador / Supervisor e Agenciador Líder passam a ter acesso direto ao Farol ATR pelo menu e rota.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_08_v2_119_4',
+    version: 'v2.119.4',
+    date: '08/12/2026',
+    title: 'Remoção do Painel Lateral "Meta por Dia" no PGAV (Farol ATR)',
+    summary: 'Removido o painel lateral de Meta por Dia na aba PGAV do Farol ATR para expandir a tabela principal em largura total.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'PGAV em Largura Total',
+        description: 'Retirado o painel lateral "Meta por Dia" da aba PGAV do Farol ATR, dando mais espaço e legibilidade à tabela principal.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_08_v2_119_3',
+    version: 'v2.119.3',
+    date: '08/12/2026',
+    title: 'Farol ATR Enxuto: Mapa de Calor (Domingo a Sábado) & Melhor Média de Veículos',
+    summary: 'Removidas as abas Calculadora, Metas, Lotes e DRE do Farol ATR e criada a aba dedicada Mapa de Calor focada nos dias que mais carregam de Domingo a Sábado e na melhor média de veículos carregados.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Limpeza das Abas do Farol ATR',
+        description: 'Retiradas as janelas Calculadora, Metas, Lotes e DRE para deixar a navegação focada nos indicadores operacionais.'
+      },
+      {
+        category: 'feature',
+        title: 'Nova Aba Mapa de Calor (Domingo a Sábado)',
+        description: 'Exibe o mapa de calor ordenado de Domingo a Sábado por horário, destacando automaticamente o dia que mais carrega na semana, a melhor média de veículos carregados por dia e o comparativo completo dos 7 dias.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_08_v2_119_2',
+    version: 'v2.119.2',
+    date: '08/12/2026',
+    title: 'Ambiente Sandbox de Demonstração & Geração em 1 Clique',
+    summary: 'O perfil Demonstração agora opera como um ambiente completo de testes em memória (nada é persistido ao sair) e conta com barra rápida de 1 clique para gerar Contratos, Cargas, Embarques ou o Fluxo Completo.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Modo Sandbox 100% em Memória para Demonstração',
+        description: 'Ao logar com o usuário Demonstração, todas as criações e edições (Contratos, Cargas, Embarques e Locais) funcionam normalmente durante a sessão e são descartadas ao sair ou recarregar, sem gravar no banco real.'
+      },
+      {
+        category: 'feature',
+        title: 'Barra Rápida de 1 Clique (Contrato, Carga, Embarque e Fluxo Completo)',
+        description: 'Nova barra exclusiva no topo do modo Demonstração com botões para gerar instantaneamente um Contrato fictício (com cadência no calendário), uma Carga, um Embarque ou o Fluxo Completo (Contrato + Carga + 3 Embarques nos status Entregue, Carregado e Para Carregar), além de botão para limpar todos os testes.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_08_v2_119_1',
+    version: 'v2.119.1',
+    date: '08/12/2026',
+    title: 'Calendário de Cadência por Dia, Painel de Contratos no Dashboard e Travas de Embarque',
+    summary: 'Novo visual em duas colunas no cadastro de Contratos com calendário interativo para metas específicas por dia, barra de progresso em 3 cores no Dashboard Geral e travas automáticas de saldo e cadência ao criar embarques.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Calendário Interativo de Cadência por Data',
+        description: 'No cadastro de Contratos, selecione exatamente os dias desejados no calendário e estipule metas individuais para cada dia (ex: 2 veículos amanhã, 3 depois de amanhã; ou 80t, 120t, 150t em dias diferentes).'
+      },
+      {
+        category: 'feature',
+        title: 'Painel de Contratos Ativos no Dashboard Geral (Barra em 3 Cores)',
+        description: 'Acompanhe no Dashboard inicial todos os contratos ativos com barra segmentada em 3 cores: Verde (Entregue/Descarregado), Azul (Carregado/Em Trânsito) e Âmbar (Para Carregar / Ordem marcada), além da meta de cadência do dia.'
+      },
+      {
+        category: 'security',
+        title: 'Trava Automática de Saldo Global e Cadência Diária nos Embarques',
+        description: 'Ao marcar um embarque em uma carga vinculada a contrato, o sistema bloqueia automaticamente se a tonelagem ultrapassar o saldo restante global do contrato (entre todas as cargas vinculadas) ou exceder a cadência diária estipulada para aquela data.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_07_v2_119_0',
+    version: 'v2.119.0',
+    date: '07/12/2026',
+    title: 'Cadastro de Contratos (Saldo & Cadência) e Automação de Expedidor/Recebedor via CT-e',
+    summary: 'Novo módulo de Contratos de Origem e Destino com dedução automática de saldo entre múltiplas cargas e controle de cadência diária, além de preenchimento automático de Expedidor e Recebedor a partir dos CT-es manifestados.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Novo Cadastro de Contratos (Origem e Destino)',
+        description: 'Cadastre contratos de Origem (Expedidor) ou Destino (Recebedor/Destinatário) com saldo total em toneladas e cadência diária opcional por número de veículos/dia ou toneladas/dia.'
+      },
+      {
+        category: 'feature',
+        title: 'Vínculo Opcional de Contratos nas Cargas com Saldo Compartilhado',
+        description: 'No cadastro de Cargas, você pode vincular opcionalmente um Contrato de Origem e/ou um Contrato de Destino (mantendo o cadastro padrão caso não queira vincular). Múltiplas cargas podem usar o mesmo contrato e todos os embarques deduzem automaticamente do saldo global e da cadência diária.'
+      },
+      {
+        category: 'feature',
+        title: 'Preenchimento Automático de Expedidor/Recebedor no 1º CT-e',
+        description: 'Quando a carga não tiver Expedidor ou Recebedor informado, ao anexar o primeiro CT-e no embarque o sistema extrai os dados do DACTE/XML, preenche a carga automaticamente e completa o cadastro do local (CNPJ/CPF, telefone e cidade/UF).'
+      },
+      {
+        category: 'improvement',
+        title: 'Sincronização Retroativa de Locais via CT-es Manifestados',
+        description: 'Na tela de Expedidor/Recebedor, o botão "Completar via CT-es Manifestados" analisa os CT-es já anexados nos embarques para completar cadastros incompletos e preencher cargas sem local informado.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_07_v2_118_78',
     version: 'v2.118.78',
     date: '07/12/2026',
