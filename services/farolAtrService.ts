@@ -21,8 +21,87 @@ export interface FarolAtrSaveResult {
 
 const TABLE = 'farol_atr_bases';
 const LATEST_ID = 'latest';
+const FALLBACK_PROFILE_PERM_ID = 894;
+const LOCAL_FALLBACK_KEY = 'transcunha_farol_atr_base_v1';
 // Cada pedaço fica pequeno o suficiente para gravar bem abaixo do statement_timeout do Supabase.
 const CHUNK_CHARS = 350_000;
+
+function isMissingTableOrCols(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const msg = error.message || '';
+  return (
+    error.code === 'PGRST205' ||
+    error.code === '42P01' ||
+    error.code === 'PGRST204' ||
+    error.code === '42703' ||
+    /data_version|data_chunk|chunk_index|chunk_count|encoding|farol_atr_bases/i.test(msg)
+  );
+}
+
+async function fetchFallbackFromProfilePermissions(): Promise<FarolAtrBasePayload | null> {
+  try {
+    const { data, error } = await supabase
+      .from('profile_permissions')
+      .select('permissions')
+      .eq('id', FALLBACK_PROFILE_PERM_ID)
+      .maybeSingle();
+
+    if (!error && data?.permissions) {
+      const p = data.permissions as any;
+      let rows: any[] = [];
+      if (p.encoding === 'gzip-b64' && typeof p.data === 'string') {
+        rows = JSON.parse(await base64Gunzip(p.data));
+      } else if (Array.isArray(p.rows)) {
+        rows = p.rows;
+      }
+      if (Array.isArray(rows) && rows.length > 0) {
+        const payload: FarolAtrBasePayload = {
+          rows,
+          stamp: p.stamp || { d: 0, t: 0 },
+          src: p.src || 'ATUA.XLS',
+          updatedAt: p.updatedAt,
+          updatedByName: p.updatedByName,
+        };
+        try { localStorage.setItem(LOCAL_FALLBACK_KEY, JSON.stringify(payload)); } catch {}
+        return payload;
+      }
+    }
+  } catch {}
+  try {
+    const raw = localStorage.getItem(LOCAL_FALLBACK_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return null;
+}
+
+async function saveFallbackToProfilePermissions(
+  payload: FarolAtrBasePayload,
+  currentUser?: User | null
+): Promise<FarolAtrSaveResult> {
+  try { localStorage.setItem(LOCAL_FALLBACK_KEY, JSON.stringify(payload)); } catch {}
+  try {
+    const json = JSON.stringify(payload.rows);
+    const encoding = hasCompression() ? 'gzip-b64' : 'json';
+    const packed = encoding === 'gzip-b64' ? await gzipToBase64(json) : null;
+    const record = {
+      src: payload.src || 'ATUA.XLS',
+      stamp: payload.stamp || { d: 0, t: 0 },
+      updatedAt: new Date().toISOString(),
+      updatedBy: currentUser?.id || null,
+      updatedByName: currentUser?.name || null,
+      encoding,
+      ...(packed ? { data: packed } : { rows: payload.rows }),
+    };
+    const { error } = await supabase.from('profile_permissions').upsert({
+      id: FALLBACK_PROFILE_PERM_ID,
+      permissions: record,
+    });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Falha ao salvar na nuvem' };
+  }
+}
 
 const MISSING_TABLE_MSG =
   'A TABELA farol_atr_bases NÃO EXISTE NO SUPABASE. EXECUTE O SCRIPT supabase/migrations/20261129_farol_atr_bases.sql NO SQL EDITOR E ANEXE O ATUA.XLS DE NOVO NO COMPUTADOR.';
@@ -93,6 +172,10 @@ export async function fetchLatestFarolAtrBaseWithStatus(): Promise<FarolAtrFetch
       .maybeSingle();
 
     if (error) {
+      if (isMissingTableOrCols(error)) {
+        const fb = await fetchFallbackFromProfilePermissions();
+        return { data: fb };
+      }
       console.warn('Erro ao buscar última base do Farol ATR no Supabase:', error.message);
       return { data: null, error: friendlyError(error) };
     }
@@ -171,6 +254,9 @@ export async function saveLatestFarolAtrBase(
         data_chunk: chunks[i],
       });
       if (error) {
+        if (isMissingTableOrCols(error)) {
+          return await saveFallbackToProfilePermissions(payload, currentUser);
+        }
         console.warn(`Erro ao salvar pedaço ${i + 1}/${chunks.length} da base do Farol ATR:`, error.message);
         await supabase.from(TABLE).delete().eq('data_version', version).like('id', 'chunk_%');
         return { ok: false, error: friendlyError(error) };

@@ -3104,6 +3104,27 @@ const App: React.FC = () => {
       driverFreightType: isPfCalc ? 'PF' : 'PJ',
     });
 
+    const hasExistingAdvanceProof = Boolean(
+      updatedDocuments['Comprovante de Pagamento de Adiantamento'] ||
+      updatedDocuments['Comprovante de Adiantamento'] ||
+      updatedDocuments.comprovante_adiantamento
+    );
+    const isPostAdvanceStage = [
+      ShipmentStatus.AguardandoAgendamento,
+      ShipmentStatus.AguardandoDescarga,
+      ShipmentStatus.ValidacaoTicket,
+      ShipmentStatus.AguardandoPagamentoSaldo,
+      ShipmentStatus.Finalizado,
+    ].includes(originalShipment.status);
+    const hasLockedAdvanceValue =
+      originalShipment.advanceValue !== undefined &&
+      originalShipment.advanceValue !== null &&
+      originalShipment.advanceValue > 0 &&
+      (isPostAdvanceStage || hasExistingAdvanceProof) &&
+      advancePercentage === undefined &&
+      (driverFreightValue === undefined || driverFreightValue === originalShipment.driverFreightValue) &&
+      (tollValue === undefined || tollValue === originalShipment.tollValue);
+
     if (advanceValue !== undefined) {
         calculatedAdvanceValue = advanceValue;
         finalAdvancePercentage = effectiveAdvancePercentage;
@@ -3112,6 +3133,9 @@ const App: React.FC = () => {
         calculatedAdvanceValue = extractedAdvanceValue;
         finalAdvancePercentage = effectiveAdvancePercentage;
         historyLogs.push(`Valor pago na conta de R$ ${Number(calculatedAdvanceValue).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} extraído do documento.`);
+    } else if (hasLockedAdvanceValue) {
+        calculatedAdvanceValue = originalShipment.advanceValue;
+        finalAdvancePercentage = originalShipment.advancePercentage ?? effectiveAdvancePercentage;
     } else if (effectiveAdvancePercentage !== undefined && effectiveAdvancePercentage > 0) {
         finalAdvancePercentage = effectiveAdvancePercentage;
         calculatedAdvanceValue = calcResult.advanceInAccountValue;
@@ -3123,10 +3147,15 @@ const App: React.FC = () => {
       historyLogs.push(`Pedágio no Tag: R$ ${Number(effectiveTollValue).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`);
     }
 
+    const shouldPreserveExistingBalance =
+      originalShipment.balanceToReceiveValue !== undefined &&
+      originalShipment.balanceToReceiveValue > 0 &&
+      (originalShipment.status === ShipmentStatus.AguardandoPagamentoSaldo || hasLockedAdvanceValue);
+
     let finalBalanceToReceive = balanceToReceiveValue ?? (
       (extractedFiscalNums?.subtotalSaldoValue !== undefined && extractedFiscalNums.subtotalSaldoValue > 0)
         ? extractedFiscalNums.subtotalSaldoValue
-        : ((originalShipment.balanceToReceiveValue !== undefined && originalShipment.balanceToReceiveValue > 0 && originalShipment.status === ShipmentStatus.AguardandoPagamentoSaldo) ? originalShipment.balanceToReceiveValue : calcResult.balanceToReceiveValue)
+        : (shouldPreserveExistingBalance ? originalShipment.balanceToReceiveValue : calcResult.balanceToReceiveValue)
     );
     let finalDiscountValue = isBreakageWaived ? 0 : (discountValue ?? originalShipment.discountValue);
     let finalNetBalanceValue = netBalanceValue ?? originalShipment.netBalanceValue;

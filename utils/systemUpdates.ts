@@ -27,6 +27,82 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_07_v2_118_78',
+    version: 'v2.118.78',
+    date: '07/12/2026',
+    title: 'Contas a Receber em Nuvem & Compressão de Anexos',
+    summary: 'Faturas e baixas de Contas a Receber agora sincronizam com o Supabase, comprimem imagens antes do envio e exibem alertas explícitos em caso de erro de salvamento.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Sincronização em Nuvem de Contas a Receber',
+        description: 'Faturas vinculadas (FAT), boletos e status de recebimento agora são gravados no Supabase e compartilhados entre todos os usuários e dispositivos, com migração automática de dados antigos do cache local.'
+      },
+      {
+        category: 'improvement',
+        title: 'Menor Consumo de Armazenamento nos Anexos',
+        description: 'PDFs e documentos são enviados diretamente ao Supabase Storage sem inflar em base64, e imagens são redimensionadas/comprimidas automaticamente (WebP/JPEG) antes do upload.'
+      },
+      {
+        category: 'fix',
+        title: 'Alertas Explícitos de Erro de Salvamento',
+        description: 'Qualquer falha no upload do arquivo ou gravação no banco agora exibe aviso claro na tela e mantém o formulário aberto para evitar perda de dados.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_07_v2_118_77',
+    version: 'v2.118.77',
+    date: '07/12/2026',
+    title: 'Proteção de Adiantamento e Saldo em Etapas Posteriores de Embarque',
+    summary: 'Corrigida a regra de salvamento dos embarques para impedir recálculo indevido de adiantamento e saldo já comprovados ao avançar etapas.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Preservação de Adiantamento Já Registrado/Comprovado',
+        description: 'Ao avançar embarques em etapas pós-adiantamento (Ag. Descarga, Valid. de Ticket, Ag. Saldo e Finalizado), o sistema preserva o valor de adiantamento pago e o saldo já apurado, evitando sobrescrita pelo percentual padrão.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_06_v2_118_76',
+    version: 'v2.118.76',
+    date: '06/12/2026',
+    title: 'Farol ATR: Compatibilidade Total com Relatório CTRC Detalhado do Atua',
+    summary: 'Ajustado o importador do Farol ATR para ler relatórios rel_ctrc_detalhado do Atua com cabeçalho na linha 2 e campos opcionais em branco.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Leitura de rel_ctrc_detalhado (Cabeçalho na Linha 2)',
+        description: 'Detecção automática do cabeçalho por nr_ordem ou cd_ctrc ignorando linhas de SUBTOTAL acima do cabeçalho.'
+      },
+      {
+        category: 'improvement',
+        title: 'Fallback para Ordem, Usuário e Data de Embarque',
+        description: 'Quando nr_ordem, nm_usuario_ordem ou dt_embarque estiverem vazios no relatório do Atua, o sistema utiliza automaticamente nr_ctrc/cd_ctrc, nm_pessoa_usuario e dt_emissao para manter todos os painéis e contagens corretos até 07/2026.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_06_v2_118_75',
+    version: 'v2.118.75',
+    date: '06/12/2026',
+    title: 'Farol ATR: Importação ATUA (<08/2026) + Sistema (>=08/2026) & Fallback em Nuvem',
+    summary: 'Corrigido o salvamento em nuvem da base ATUA.XLS no Farol ATR e aplicada a regra de corte em 08/2026.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Gravação em Nuvem Sem Erro de Tabela Ausente',
+        description: 'Caso a tabela farol_atr_bases não exista no Supabase, o sistema salva e sincroniza automaticamente a base compactada via fallback em nuvem e cache local.'
+      },
+      {
+        category: 'feature',
+        title: 'Regra de Corte 08/2026 (ATUA Histórico + Sistema Atual)',
+        description: 'Os dados importados do ATUA.XLS passam a valer exclusivamente para os meses anteriores a 08/2026; de 08/2026 em diante, o Farol ATR segue integralmente os embarques do sistema Transcunha.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_06_v2_118_74',
     version: 'v2.118.74',
     date: '06/12/2026',

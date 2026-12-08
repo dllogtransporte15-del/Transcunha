@@ -2932,14 +2932,15 @@ const PCT_COLS=["pr_tolerancia_de_quebra","pr_dif_frete","pr_margem_resultado"];
 // Recebe a "Planilha 1" crua do Atua.xls e devolve a mesma tabela que o Power Query gera
 function powerQuery(aoa){
   const log=[];
-  let rows=aoa.filter(r=>r&&r[0]!=null&&String(r[0]).trim()!==""); // Linhas Filtradas (Column1 <> null)
-  const hi=rows.findIndex(r=>r.some(c=>String(c??"").trim()==="nr_ordem"));
-  if(hi>0)rows=rows.slice(hi);                                   // cabeçalho = linha que tem nr_ordem
+  const hi=aoa.findIndex(r=>r&&r.some(c=>/^(nr_ordem|cd_ctrc)$/i.test(String(c??"").trim())));
+  let rows=(hi>=0?aoa.slice(hi):aoa).filter(r=>r&&r[0]!=null&&String(r[0]).trim()!==""); // Cabeçalho + linhas de dados
   if(rows.length<2)throw new Error("A PLANILHA NÃO TEM LINHAS DE DADOS NA COLUNA A.");
   const hdr=rows[0].map(h=>String(h??"").trim());              // Cabeçalhos Promovidos
   const H={};hdr.forEach((h,i)=>{if(h&&!(h in H))H[h]=i});
-  const need=["nr_ordem","nm_usuario_ordem","dt_emissao","dt_embarque","vl_frete_empresa"];
+  const need=["dt_emissao","vl_frete_empresa"];
   const miss=need.filter(c=>!(c in H));
+  if(!(("nr_ordem" in H)||("nr_ctrc" in H)||("cd_ctrc" in H)))miss.unshift("nr_ordem/nr_ctrc");
+  if(!(("nm_usuario_ordem" in H)||("nm_pessoa_usuario" in H)))miss.push("nm_usuario_ordem/nm_pessoa_usuario");
   if(miss.length)throw new Error("COLUNAS NÃO ENCONTRADAS NO ARQUIVO: "+miss.join(", ")+". CONFIRA SE É O ATUA.XLS EXPORTADO DO SISTEMA.");
   log.push("CABEÇALHO PROMOVIDO ("+hdr.length+" COLUNAS)");
   const g=(r,c)=>c in H?r[H[c]]:null;
@@ -2949,7 +2950,7 @@ function powerQuery(aoa){
     const o={};
     for(const c of hdr)if(c)o[c]=r[H[c]];
     // tipos de data / hora
-    const de=pDate(g(r,"dt_emissao")), db=pDate(g(r,"dt_embarque"));
+    const de=pDate(g(r,"dt_emissao")), db=pDate(g(r,"dt_embarque"))||de;
     o.dt_emissao_oc=de; o.dt_embarque_cte=db;                  // Colunas Renomeadas1
     o.hora_emissao_oc=de?String(Math.floor(de.t/60)).padStart(2,"0")+":"+String(de.t%60).padStart(2,"0"):null;
     const dm=pDate(g(r,"dt_mes_emissao"))||de;
@@ -2973,7 +2974,7 @@ function norm(o){
   const s=v=>v==null?"":String(v).trim();
   const de=o.dt_emissao_oc, db=o.dt_embarque_cte;
   return{
-    o:s(o.nr_ordem), u:tr(o.nm_usuario_ordem), de:de?de.d:0, dem:de?de.t:0, db:db?db.d:0,
+    o:s(o.nr_ordem)||s(o.nr_ctrc)||s(o.cd_ctrc), u:tr(o.nm_usuario_ordem)||tr(o.nm_pessoa_usuario), de:de?de.d:0, dem:de?de.t:0, db:db?db.d:(de?de.d:0),
     fe:pNum(o.vl_frete_empresa)||0, fm:pNum(o.vl_frete_motorista)||0, fpm:pNum(o.vl_frete_pedagio_motorista)||0,
     pr:pNum(o.pr_dif_frete)||0, rs:pNum(o.vl_resultado)||0, kg:pNum(o.vl_peso_cte)||0,
     enq:s(o.id_enquadramento_proprietario_antt).toUpperCase(), tom:tomN(s(o.nm_pessoa_tomador)), pag:s(o.nm_pessoa_pagador),
@@ -5870,11 +5871,11 @@ async function importFile(file){
     const {rows,log}=powerQuery(aoa);
     const valid=rows.filter(r=>r.de||r.db);
     if(!valid.length)throw new Error("NENHUMA LINHA COM DATA DE EMISSÃO OU EMBARQUE VÁLIDA FOI ENCONTRADA.");
-    RAW_DATA=rows;applyUserScope();const n=new Date();STAMP={d:dnum(n.getFullYear(),n.getMonth()+1,n.getDate()),t:n.getHours()*60+n.getMinutes()};SRC=file.name;
+    RAW_DATA=valid;applyUserScope();const n=new Date();STAMP={d:dnum(n.getFullYear(),n.getMonth()+1,n.getDate()),t:n.getHours()*60+n.getMinutes()};SRC=file.name;
     await IDB.put({rows:RAW_DATA,stamp:STAMP,src:SRC});try{if(window.parent&&window.parent!==window){window.parent.postMessage({type:"FAROL_ATR_BASE_UPLOADED",payload:{rows:RAW_DATA,stamp:STAMP,src:SRC}},window.location.origin)}}catch(e){}
     resetPeriodos();setStamp();render();
     try{BC&&BC.postMessage({t:"base",at:Date.now()})}catch(e){}
-    flash("ok",`BASE ATUALIZADA: ${nf(rows.length)} CT-E DE ${esc(file.name)}. ${log.join(" · ")}.`);
+    flash("ok",`BASE ATUALIZADA: ${nf(valid.length)} CT-E DE ${esc(file.name)}. ${log.join(" · ")}.`);
   }catch(e){console.error(e);const m=e&&(e.message||e.name)||String(e||"erro desconhecido"),st=e&&e.stack?String(e.stack).split("\n").slice(0,2).join(" · "):"";
     flash("err","NÃO FOI POSSÍVEL ATUALIZAR A BASE: "+esc(m)+(st?`<br><small style="opacity:.7">${esc(st)}</small>`:""))}
 }

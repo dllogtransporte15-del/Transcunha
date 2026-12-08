@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { optimizeAttachmentBlob } from './receivablesCloudService';
 import type { FinancialInvoice, FinancialDocumentType, CostCenter, CostType, InvoiceCostNature, InvoicePaymentStatus, User } from '../types';
 import { isDeveloperUser, isDemoUser } from '../auth';
 
@@ -337,11 +338,17 @@ export async function uploadInvoiceAttachmentToStorage(
       return typeof fileOrDataUrl === 'string' ? fileOrDataUrl : '';
     }
 
+    const optimized = await optimizeAttachmentBlob(uploadBody, safeName, contentType);
+    uploadBody = optimized.blob;
+    contentType = optimized.mimeType;
+    safeName = optimized.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+
     const storagePath = `financial_invoices/${invoiceId}_${kind}_${Date.now()}_${safeName}`;
     const { data, error } = await supabase.storage
       .from('shipment_attachments')
       .upload(storagePath, uploadBody, {
         contentType,
+        cacheControl: '31536000',
         upsert: true
       });
 

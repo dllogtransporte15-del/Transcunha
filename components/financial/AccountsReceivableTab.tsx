@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import type { 
   FinancialTransaction, 
   Shipment, 
@@ -40,6 +40,12 @@ import {
 import { getShipmentCteFileUrl, openDocumentInNewTab } from '../../utils/documentViewer';
 import { getShipmentEffectiveDate, getShipmentCteEmissionDate } from '../../utils';
 import { parseBrazilianCurrency, formatBrl } from '../../utils/financialCalculations';
+import {
+  fetchRemoteReceivablesState,
+  saveRemoteReceivablesState,
+  uploadReceivableInvoiceAttachment,
+  safeSaveLocalStorageJson,
+} from '../../services/receivablesCloudService';
 
 export interface CteInvoice {
   id: string;
@@ -142,8 +148,84 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const [formInvoiceFileUrl, setFormInvoiceFileUrl] = useState('');
   const [formInvoiceFileName, setFormInvoiceFileName] = useState('');
   const [formInvoiceFileType, setFormInvoiceFileType] = useState('');
+  const [pendingInvoiceFile, setPendingInvoiceFile] = useState<File | null>(null);
   const [formInvoiceNotes, setFormInvoiceNotes] = useState('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [isSavingInvoice, setIsSavingInvoice] = useState(false);
+  const [invoiceModalError, setInvoiceModalError] = useState<string | null>(null);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+
+  // Sincronização em nuvem (Supabase) + migração automática de anexos legados do localStorage
+  useEffect(() => {
+    if (isDemoUser(currentUser)) return;
+    let cancelled = false;
+
+    const syncFromCloud = async () => {
+      const remote = await fetchRemoteReceivablesState();
+      if (cancelled) return;
+      if (!remote.ok) {
+        setCloudSyncError(`Não foi possível carregar as faturas da nuvem: ${remote.error || 'erro de conexão'}`);
+        return;
+      }
+
+      let localInv: Record<string, CteInvoice> = {};
+      let localSt: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = {};
+      try {
+        const rawInv = localStorage.getItem(STORAGE_CTE_INVOICES_KEY);
+        if (rawInv) localInv = JSON.parse(rawInv);
+        const rawSt = localStorage.getItem(STORAGE_CTE_RECEIVABLES_STATUS_KEY);
+        if (rawSt) localSt = JSON.parse(rawSt);
+      } catch {
+        // ignore localStorage parse error
+      }
+
+      let migratedAny = false;
+      const migratedLocal: Record<string, CteInvoice> = { ...localInv };
+      for (const [key, inv] of Object.entries(migratedLocal)) {
+        if (inv && typeof inv.fileUrl === 'string' && inv.fileUrl.startsWith('data:')) {
+          const up = await uploadReceivableInvoiceAttachment(inv.fileUrl, key, inv.fileName, inv.fileType);
+          if (up.ok) {
+            migratedLocal[key] = { ...inv, fileUrl: up.url, fileName: up.fileName, fileType: up.fileType };
+            migratedAny = true;
+          }
+        }
+        if (!(key in remote.state.invoicesMap)) {
+          migratedAny = true;
+        }
+      }
+
+      for (const key of Object.keys(localSt)) {
+        if (!(key in remote.state.statusOverrides)) {
+          migratedAny = true;
+        }
+      }
+
+      const mergedInvoices: Record<string, CteInvoice> = { ...migratedLocal, ...remote.state.invoicesMap };
+      const mergedStatuses: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = { ...localSt, ...remote.state.statusOverrides };
+
+      if (migratedAny) {
+        for (const [k, v] of Object.entries(migratedLocal)) {
+          if (!remote.state.invoicesMap[k] || (remote.state.invoicesMap[k].fileUrl?.startsWith('data:') && v.fileUrl && !v.fileUrl.startsWith('data:'))) {
+            mergedInvoices[k] = v;
+          }
+        }
+        const saveRes = await saveRemoteReceivablesState(mergedInvoices, mergedStatuses);
+        if (!saveRes.ok && !cancelled) {
+          setCloudSyncError(`Falha ao sincronizar faturas locais para a nuvem: ${saveRes.error || 'erro desconhecido'}`);
+        }
+      }
+
+      if (!cancelled) {
+        setInvoicesMap(mergedInvoices);
+        setCteStatusOverrides(mergedStatuses);
+        safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, mergedInvoices);
+        safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, mergedStatuses);
+      }
+    };
+
+    syncFromCloud();
+    return () => { cancelled = true; };
+  }, [currentUser]);
 
   // Modal de Espelho / Visualização da Fatura
   const [selectedInvoiceToView, setSelectedInvoiceToView] = useState<CteInvoice | null>(null);
@@ -265,14 +347,17 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   }, [transactions, todayStr]);
 
   // Alternar status de CT-e (Dar Baixa / Receber)
-  const handleToggleCteReceivedStatus = (shipmentId: string, currentStatus: string) => {
+  const handleToggleCteReceivedStatus = async (shipmentId: string, currentStatus: string) => {
     const newStatus: 'Pendente' | 'Recebido' = currentStatus === 'Recebido' ? 'Pendente' : 'Recebido';
     const updated = { ...cteStatusOverrides, [shipmentId]: newStatus };
     setCteStatusOverrides(updated);
-    try {
-      localStorage.setItem(STORAGE_CTE_RECEIVABLES_STATUS_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error(e);
+    safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, updated);
+    if (!isDemoUser(currentUser)) {
+      setCloudSyncError(null);
+      const res = await saveRemoteReceivablesState(invoicesMap, updated);
+      if (!res.ok) {
+        setCloudSyncError(`Erro ao salvar baixa na nuvem: ${res.error || 'verifique sua conexão'}`);
+      }
     }
   };
 
@@ -475,6 +560,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   // Salvar Fatura / Boleto Vinculado
   const handleOpenInvoiceModal = (item: any) => {
     setInvoiceTargetItem(item);
+    setPendingInvoiceFile(null);
+    setInvoiceModalError(null);
     const existing: CteInvoice | undefined = item.invoice;
 
     if (existing) {
@@ -531,91 +618,164 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     if (!file) return;
 
     if (file.size > 15 * 1024 * 1024) {
-      alert('O arquivo selecionado é maior que 15MB. Por favor, escolha um arquivo menor.');
+      setInvoiceModalError('O arquivo selecionado é maior que 15MB. Por favor, escolha um arquivo menor.');
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      setFormInvoiceFileUrl(base64);
-      setFormInvoiceFileName(file.name);
-      setFormInvoiceFileType(file.type);
-    };
-    reader.readAsDataURL(file);
+    setInvoiceModalError(null);
+    if (formInvoiceFileUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(formInvoiceFileUrl);
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setPendingInvoiceFile(file);
+    setFormInvoiceFileUrl(previewUrl);
+    setFormInvoiceFileName(file.name);
+    setFormInvoiceFileType(file.type);
   };
 
-  const handleSaveInvoice = (e: React.FormEvent) => {
+  const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!invoiceTargetItem) return;
+    if (!invoiceTargetItem || isSavingInvoice) return;
 
-    const parsedAmt = parseBrazilianCurrency(formInvoiceAmount) || invoiceTargetItem.receivableAmount;
-    const itemKey = invoiceTargetItem.kind === 'cte' 
-      ? (invoiceTargetItem.originalItem.shipmentId || invoiceTargetItem.id)
-      : (invoiceTargetItem.originalItem.id || invoiceTargetItem.id);
+    setIsSavingInvoice(true);
+    setInvoiceModalError(null);
+    setCloudSyncError(null);
 
-    const newInvoice: CteInvoice = {
-      id: invoiceTargetItem.invoice?.id || `inv_${Date.now()}`,
-      shipmentId: invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.shipmentId : undefined,
-      cteNumber: invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.cteNumber : undefined,
-      transactionId: invoiceTargetItem.kind === 'manual' ? invoiceTargetItem.originalItem.id : undefined,
-      invoiceNumber: formInvoiceNumber.trim() || `FAT-${Date.now().toString().slice(-4)}`,
-      issueDate: formIssueDate || todayStr,
-      dueDate: formDueDate || invoiceTargetItem.dueDate,
-      amount: parsedAmt,
-      paymentMethod: formPaymentMethod,
-      barcode: formBarcode.trim() || undefined,
-      pixKey: formPixKey.trim() || undefined,
-      fileUrl: formInvoiceFileUrl || undefined,
-      fileName: formInvoiceFileName || undefined,
-      fileType: formInvoiceFileType || undefined,
-      notes: formInvoiceNotes.trim() || undefined,
-      clientName: invoiceTargetItem.clientName,
-      clientCnpj: invoiceTargetItem.originalItem?.clientCnpj,
-      origin: invoiceTargetItem.originalItem?.origin,
-      destination: invoiceTargetItem.originalItem?.destination,
-      tonnage: invoiceTargetItem.originalItem?.tonnage,
-      driverName: invoiceTargetItem.originalItem?.driverName,
-      horsePlate: invoiceTargetItem.originalItem?.horsePlate,
-      createdAt: invoiceTargetItem.invoice?.createdAt || new Date().toISOString()
-    };
-
-    const updated: Record<string, CteInvoice> = { ...invoicesMap, [String(itemKey)]: newInvoice };
-    if (invoiceTargetItem.kind === 'cte' && invoiceTargetItem.id) {
-      updated[String(invoiceTargetItem.id)] = newInvoice;
-    }
-    if (invoiceTargetItem.originalItem?.shipmentId) {
-      updated[String(invoiceTargetItem.originalItem.shipmentId)] = newInvoice;
-    }
-
-    setInvoicesMap(updated);
     try {
-      localStorage.setItem(STORAGE_CTE_INVOICES_KEY, JSON.stringify(updated));
-    } catch (err) {
-      console.error(err);
-    }
+      const parsedAmt = parseBrazilianCurrency(formInvoiceAmount) || invoiceTargetItem.receivableAmount;
+      const itemKey = invoiceTargetItem.kind === 'cte' 
+        ? (invoiceTargetItem.originalItem.shipmentId || invoiceTargetItem.id)
+        : (invoiceTargetItem.originalItem.id || invoiceTargetItem.id);
 
-    setIsInvoiceModalOpen(false);
-    setInvoiceTargetItem(null);
+      let finalFileUrl = formInvoiceFileUrl && !formInvoiceFileUrl.startsWith('blob:') ? formInvoiceFileUrl : '';
+      let finalFileName = formInvoiceFileName;
+      let finalFileType = formInvoiceFileType;
+
+      if (!isDemoUser(currentUser)) {
+        if (pendingInvoiceFile) {
+          const uploadRes = await uploadReceivableInvoiceAttachment(
+            pendingInvoiceFile,
+            String(itemKey),
+            formInvoiceFileName || pendingInvoiceFile.name,
+            formInvoiceFileType || pendingInvoiceFile.type
+          );
+          if (!uploadRes.ok) {
+            setInvoiceModalError(`Falha ao salvar anexo na nuvem: ${uploadRes.error}`);
+            setIsSavingInvoice(false);
+            return;
+          }
+          finalFileUrl = uploadRes.url;
+          finalFileName = uploadRes.fileName;
+          finalFileType = uploadRes.fileType;
+        } else if (finalFileUrl.startsWith('data:')) {
+          const uploadRes = await uploadReceivableInvoiceAttachment(
+            finalFileUrl,
+            String(itemKey),
+            formInvoiceFileName,
+            formInvoiceFileType
+          );
+          if (!uploadRes.ok) {
+            setInvoiceModalError(`Falha ao enviar anexo legado para a nuvem: ${uploadRes.error}`);
+            setIsSavingInvoice(false);
+            return;
+          }
+          finalFileUrl = uploadRes.url;
+          finalFileName = uploadRes.fileName;
+          finalFileType = uploadRes.fileType;
+        }
+      } else if (pendingInvoiceFile) {
+        finalFileUrl = formInvoiceFileUrl;
+      }
+
+      const newInvoice: CteInvoice = {
+        id: invoiceTargetItem.invoice?.id || `inv_${Date.now()}`,
+        shipmentId: invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.shipmentId : undefined,
+        cteNumber: invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.cteNumber : undefined,
+        transactionId: invoiceTargetItem.kind === 'manual' ? invoiceTargetItem.originalItem.id : undefined,
+        invoiceNumber: formInvoiceNumber.trim() || `FAT-${Date.now().toString().slice(-4)}`,
+        issueDate: formIssueDate || todayStr,
+        dueDate: formDueDate || invoiceTargetItem.dueDate,
+        amount: parsedAmt,
+        paymentMethod: formPaymentMethod,
+        barcode: formBarcode.trim() || undefined,
+        pixKey: formPixKey.trim() || undefined,
+        fileUrl: finalFileUrl || undefined,
+        fileName: finalFileName || undefined,
+        fileType: finalFileType || undefined,
+        notes: formInvoiceNotes.trim() || undefined,
+        clientName: invoiceTargetItem.clientName,
+        clientCnpj: invoiceTargetItem.originalItem?.clientCnpj,
+        origin: invoiceTargetItem.originalItem?.origin,
+        destination: invoiceTargetItem.originalItem?.destination,
+        tonnage: invoiceTargetItem.originalItem?.tonnage,
+        driverName: invoiceTargetItem.originalItem?.driverName,
+        horsePlate: invoiceTargetItem.originalItem?.horsePlate,
+        createdAt: invoiceTargetItem.invoice?.createdAt || new Date().toISOString()
+      };
+
+      const updated: Record<string, CteInvoice> = { ...invoicesMap, [String(itemKey)]: newInvoice };
+      if (invoiceTargetItem.kind === 'cte' && invoiceTargetItem.id) {
+        updated[String(invoiceTargetItem.id)] = newInvoice;
+      }
+      if (invoiceTargetItem.originalItem?.shipmentId) {
+        updated[String(invoiceTargetItem.originalItem.shipmentId)] = newInvoice;
+      }
+
+      if (!isDemoUser(currentUser)) {
+        const saveRes = await saveRemoteReceivablesState(updated, cteStatusOverrides);
+        if (!saveRes.ok) {
+          setInvoiceModalError(`Erro ao gravar fatura no banco de dados: ${saveRes.error || 'verifique sua conexão'}`);
+          setIsSavingInvoice(false);
+          return;
+        }
+        if (saveRes.state) {
+          setInvoicesMap(saveRes.state.invoicesMap);
+          safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, saveRes.state.invoicesMap);
+        } else {
+          setInvoicesMap(updated);
+          safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, updated);
+        }
+      } else {
+        setInvoicesMap(updated);
+        safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, updated);
+      }
+
+      if (formInvoiceFileUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(formInvoiceFileUrl);
+      }
+      setPendingInvoiceFile(null);
+      setIsInvoiceModalOpen(false);
+      setInvoiceTargetItem(null);
+    } finally {
+      setIsSavingInvoice(false);
+    }
   };
 
-  const handleDeleteInvoice = (item: any) => {
+  const handleDeleteInvoice = async (item: any) => {
     if (!window.confirm(`Deseja remover o vínculo da fatura "${item.invoice?.invoiceNumber}" deste lançamento?`)) return;
 
     const itemKey = item.kind === 'cte' 
       ? (item.originalItem.shipmentId || item.id)
       : (item.originalItem.id || item.id);
 
+    const deletedKeys = Array.from(new Set([
+      String(itemKey),
+      ...(item.id ? [String(item.id)] : []),
+      ...(item.originalItem?.shipmentId ? [String(item.originalItem.shipmentId)] : []),
+    ]));
+
     const updated: Record<string, CteInvoice> = { ...invoicesMap };
-    delete updated[String(itemKey)];
-    if (item.id) delete updated[String(item.id)];
-    if (item.originalItem?.shipmentId) delete updated[String(item.originalItem.shipmentId)];
+    deletedKeys.forEach(k => delete updated[k]);
 
     setInvoicesMap(updated);
-    try {
-      localStorage.setItem(STORAGE_CTE_INVOICES_KEY, JSON.stringify(updated));
-    } catch (err) {
-      console.error(err);
+    safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, updated);
+
+    if (!isDemoUser(currentUser)) {
+      setCloudSyncError(null);
+      const res = await saveRemoteReceivablesState(updated, cteStatusOverrides, deletedKeys);
+      if (!res.ok) {
+        setCloudSyncError(`Erro ao remover fatura na nuvem: ${res.error || 'tente novamente'}`);
+      }
     }
   };
 
@@ -648,6 +808,21 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {cloudSyncError && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>{cloudSyncError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCloudSyncError(null)}
+            className="text-rose-600 hover:text-rose-800 dark:text-rose-300 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* 1. SELETOR DE VISÃO (SUB-ABAS) */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
         <div className="flex items-center gap-1.5 overflow-x-auto p-1">
@@ -1350,6 +1525,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          if (formInvoiceFileUrl.startsWith('blob:')) {
+                            URL.revokeObjectURL(formInvoiceFileUrl);
+                          }
+                          setPendingInvoiceFile(null);
                           setFormInvoiceFileUrl('');
                           setFormInvoiceFileName('');
                           setFormInvoiceFileType('');
@@ -1394,21 +1573,30 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                 />
               </div>
 
+              {invoiceModalError && (
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-xs font-bold">
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span>{invoiceModalError}</span>
+                </div>
+              )}
+
               {/* Botões do Modal */}
               <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => { setIsInvoiceModalOpen(false); setInvoiceTargetItem(null); }}
-                  className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  disabled={isSavingInvoice}
+                  onClick={() => { setIsInvoiceModalOpen(false); setInvoiceTargetItem(null); setPendingInvoiceFile(null); setInvoiceModalError(null); }}
+                  className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs shadow-md shadow-purple-600/30 transition-all cursor-pointer"
+                  disabled={isSavingInvoice}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs shadow-md shadow-purple-600/30 transition-all cursor-pointer disabled:opacity-60"
                 >
                   <Check className="w-4 h-4" />
-                  <span>Salvar Fatura / Boleto</span>
+                  <span>{isSavingInvoice ? 'Salvando na nuvem...' : (invoiceTargetItem.invoice ? 'Salvar Alterações' : 'Emitir e Vincular Fatura')}</span>
                 </button>
               </div>
             </form>

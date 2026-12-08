@@ -17,7 +17,11 @@ import type {
 } from '../types';
 
 // Cache-busting para evitar HTML antigo preso em cache/Service Worker
-const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=transcunha-4';
+const FAROL_IFRAME_SRC = '/farol-atr/index.html?v=transcunha-5';
+// Corte de início do sistema Transcunha: 01/08/2026 (meses anteriores usam ATUA.XLS; 08/2026 em diante seguem o sistema)
+const FAROL_SYSTEM_CUTOFF_DAY = Math.floor(Date.UTC(2026, 7, 1) / 86_400_000);
+
+const getRowDayNum = (row: any): number => Number(row?.de || row?.db || 0);
 
 interface FarolAtrPageProps {
   currentUser?: User | null;
@@ -102,28 +106,36 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
     const targetWindow = iframeRef.current?.contentWindow;
     if (!targetWindow) return;
 
-    // Prioriza os dados reais ao vivo do sistema Transcunha (embarques, faturamento, cargas, clientes, etc.)
-    if (transcunhaPayload.rows.length > 0 && !hasManualOverrideRef.current) {
-      targetWindow.postMessage(
+    // 1. Dados reais do sistema Transcunha a partir de 08/2026 (01/08/2026 em diante)
+    const systemRowsFromAug = transcunhaPayload.rows.filter(
+      r => getRowDayNum(r) >= FAROL_SYSTEM_CUTOFF_DAY
+    );
+
+    // 2. Base histórica ATUA.XLS (somente meses anteriores a 08/2026) salva na nuvem/local
+    const { data: remoteBase, error } = await fetchLatestFarolAtrBaseWithStatus();
+    if (!iframeRef.current?.contentWindow) return;
+
+    const atuaHistoricalRows = (remoteBase?.rows || []).filter(r => {
+      const d = getRowDayNum(r);
+      return d > 0 && d < FAROL_SYSTEM_CUTOFF_DAY;
+    });
+
+    const combinedRows = [...systemRowsFromAug, ...atuaHistoricalRows];
+    combinedRows.sort((a, b) => (Number(b?.de || 0) * 1440 + Number(b?.dem || 0)) - (Number(a?.de || 0) * 1440 + Number(a?.dem || 0)));
+
+    if (combinedRows.length > 0) {
+      iframeRef.current.contentWindow.postMessage(
         {
           type: 'FAROL_ATR_LOAD_REMOTE_BASE',
           payload: {
             ...transcunhaPayload,
+            rows: combinedRows,
+            src: atuaHistoricalRows.length > 0
+              ? `ATUA (<08/2026: ${atuaHistoricalRows.length}) + SISTEMA (>=08/2026: ${systemRowsFromAug.length})`
+              : transcunhaPayload.src,
             force: true,
           },
         },
-        window.location.origin
-      );
-      return;
-    }
-
-    // Fallback: busca base ATUA sincronizada no Supabase se não houver embarques carregados
-    const { data: remoteBase, error } = await fetchLatestFarolAtrBaseWithStatus();
-    if (!iframeRef.current?.contentWindow) return;
-
-    if (remoteBase) {
-      iframeRef.current.contentWindow.postMessage(
-        { type: 'FAROL_ATR_LOAD_REMOTE_BASE', payload: remoteBase },
         window.location.origin
       );
     } else {
@@ -161,8 +173,18 @@ const FarolAtrPage: React.FC<FarolAtrPageProps> = ({
         iframeLoadedRef.current = true;
         await pushLatestBaseToIframe();
       } else if (event.data.type === 'FAROL_ATR_BASE_UPLOADED' && event.data.payload?.rows?.length) {
-        hasManualOverrideRef.current = true;
-        const res = await saveLatestFarolAtrBase(event.data.payload, currentUser);
+        // Mantém do ATUA.XLS apenas os meses anteriores a 08/2026; de 08/2026 para cá segue o sistema
+        const historicalOnlyRows = (event.data.payload.rows as any[]).filter(r => {
+          const d = getRowDayNum(r);
+          return d > 0 && d < FAROL_SYSTEM_CUTOFF_DAY;
+        });
+        const historicalPayload = {
+          ...event.data.payload,
+          rows: historicalOnlyRows,
+        };
+        const res = await saveLatestFarolAtrBase(historicalPayload, currentUser);
+        hasManualOverrideRef.current = false;
+        await pushLatestBaseToIframe();
         iframeRef.current?.contentWindow?.postMessage(
           {
             type: 'FAROL_ATR_SYNC_STATUS',
