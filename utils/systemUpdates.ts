@@ -27,6 +27,25 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_09_v2_119_7',
+    version: 'v2.119.7',
+    date: '09/12/2026',
+    title: 'Regra de Frete por Tonelada + Pedágio (Sem Abate no Adiantamento, Saldo e Deduções)',
+    summary: 'Ajustada a lógica financeira para cargas configuradas como "Frete por tonelada + Pedágio", mantendo o vale-pedágio estritamente informativo (pago separadamente pelo cliente) sem abatê-lo do frete motorista no cálculo de adiantamento, saldo, retenções TAC (PF), CIOT e INSS Patronal.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Adiantamento e Saldo sem Abate de Pedágio em Cargas "+ Pedágio"',
+        description: 'Quando a carga estiver marcada como "+ Pedágio", o cálculo de adiantamento e saldo em conta utiliza 100% do frete por tonelada (peso × tarifa), sem subtrair o valor do vale-pedágio pago separadamente na origem.'
+      },
+      {
+        category: 'improvement',
+        title: 'Painel de Composição das Deduções, CIOT e Relatórios Financeiros Alinhados',
+        description: 'No painel de automatização do CT-e, modal de anexos e abas financeiras, o vale-pedágio permanece informativo e as bases de CIOT, INSS Patronal, TAC (PF) e Imposto Federal deixam de subtrair o pedágio quando a carga é "+ Pedágio".'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_08_v2_119_6',
     version: 'v2.119.6',
     date: '08/12/2026',

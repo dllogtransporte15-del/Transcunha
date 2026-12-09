@@ -20,6 +20,7 @@ import {
   calculateTacTaxDeductions,
   calculateAdvanceAndBalance,
   getShipmentPixAdvanceAndBalance,
+  isDriverFreightPlusToll,
   isShipmentPixPayment,
 } from '../../utils/freightCalculation';
 import { resolveTranscunhaBranch } from './ControlShipmentsTab';
@@ -242,9 +243,10 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       // INSS + SEST/SENAT PF
       const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
       const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+      const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', s);
       if (isPf) {
         const driverVal = exp.driverFreight || Number(s.driverFreightValue || 0);
-        const tac = calculateTacTaxDeductions(driverVal, safeToll);
+        const tac = calculateTacTaxDeductions(driverVal, tollPaidSeparately ? 0 : safeToll);
         inssSestSenatPfTotal += Number(tac.inss || 0) + Number(tac.sestSenat || 0);
       }
 
@@ -265,6 +267,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           tollValue: safeToll,
           advancePercentage: advPct,
           driverFreightType: isPf ? 'PF' : 'PJ',
+          tollPaidSeparately,
         });
         const netAdv = s.advanceValue !== undefined && s.advanceValue !== null ? Number(s.advanceValue) : advBal.advanceInAccountValue;
         const netBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null ? Number(s.netBalanceValue) : advBal.balanceToReceiveValue;

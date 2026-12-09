@@ -7,7 +7,7 @@ import type { Client, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Pa
 import { CargoStatus, ShipmentStatus, UserProfile, TicketStatus, TicketPriority, DriverClassification, VehicleSetType, VehicleBodyType, REQUIRED_DOCUMENT_MAP, OwnerType, FreightOfferStatus, DEFAULT_RISK_QUERY_OPTIONS, AnttModality, DriverPaymentMethod, FreightCalculationType } from './types';
 import { formatId, isCteApplicableForStatus, getShipmentCte, getShipmentCteEmissionDate, findCargoById, findProductForCargo, checkRequiresRiskManagement } from './utils';
 import { extractFiscalDocNumbers, extractFiscalDocNumbersFromUrls, isCteDocType } from './utils/fiscalDocParser';
-import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isShipment100PercentAdvance, isShipment0PercentAdvance } from './utils/freightCalculation';
+import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isShipment100PercentAdvance, isShipment0PercentAdvance, isDriverFreightPlusToll } from './utils/freightCalculation';
 import { INITIAL_PERMISSIONS, can, isDemoUser, isDeveloperUser, isAdminUser, filterVisibleUsers } from './auth';
 import { useToast } from './hooks/useToast';
 import { getExpedidoresRecebedores, saveExpedidorRecebedor, deleteExpedidorRecebedor, syncLocationsFromCargos, upsertLocationFromCteParty } from './utils/locationStorage';
@@ -3473,6 +3473,7 @@ const App: React.FC = () => {
       tollValue: effectiveTollValue || 0,
       advancePercentage: effectiveAdvancePercentage,
       driverFreightType: isPfCalc ? 'PF' : 'PJ',
+      tollPaidSeparately: isDriverFreightPlusToll(relatedCargo, isPfCalc ? 'PF' : 'PJ', originalShipment),
     });
 
     const hasExistingAdvanceProof = Boolean(
@@ -4043,6 +4044,7 @@ const App: React.FC = () => {
     if (ADVANCE_ELIGIBLE_STATUSES.includes(shipmentToUpdate.status)) {
       const toll = data.tollValue !== undefined ? data.tollValue : (shipmentToUpdate.tollValue || 0);
       const isPfCalc = (shipmentToUpdate.driverFreightType === 'PF' || shipmentToUpdate.anttModality === 'TAC');
+      const linkedCargo = cargos.find(c => c.id === shipmentToUpdate.cargoId);
       const calc = calculateAdvanceAndBalance({
         driverFreightValue: updatedDriverFreight,
         driverFreightRate: rateToUse,
@@ -4050,6 +4052,7 @@ const App: React.FC = () => {
         tollValue: toll,
         advancePercentage: calculatedAdvancePct,
         driverFreightType: isPfCalc ? 'PF' : 'PJ',
+        tollPaidSeparately: isDriverFreightPlusToll(linkedCargo, isPfCalc ? 'PF' : 'PJ', shipmentToUpdate),
       });
       calculatedAdvanceVal = calc.advanceInAccountValue;
       calculatedBalanceVal = calc.balanceToReceiveValue;
@@ -4245,6 +4248,7 @@ const App: React.FC = () => {
 
     if (ADVANCE_ELIGIBLE_STATUSES.includes(shipmentToUpdate.status)) {
       const isPfCalc = (shipmentToUpdate.driverFreightType === 'PF' || shipmentToUpdate.anttModality === 'TAC');
+      const linkedCargo = cargos.find(c => c.id === shipmentToUpdate.cargoId);
       const calc = calculateAdvanceAndBalance({
         driverFreightValue: finalTotal,
         driverFreightRate: resolvedRate,
@@ -4252,6 +4256,7 @@ const App: React.FC = () => {
         tollValue: shipmentToUpdate.tollValue || 0,
         advancePercentage: shipmentToUpdate.advancePercentage !== undefined ? shipmentToUpdate.advancePercentage : 70,
         driverFreightType: isPfCalc ? 'PF' : 'PJ',
+        tollPaidSeparately: isDriverFreightPlusToll(linkedCargo, isPfCalc ? 'PF' : 'PJ', shipmentToUpdate),
       });
       updateObj.advancePercentage = calc.advancePercentage;
       updateObj.advanceValue = calc.advanceInAccountValue;
@@ -5205,7 +5210,8 @@ const App: React.FC = () => {
                 driverFreightValue: newDriverFreight,
                 tollValue: s.tollValue || 0,
                 advancePercentage: s.advancePercentage !== undefined ? s.advancePercentage : 70,
-                driverFreightType: isPf ? 'PF' : 'PJ'
+                driverFreightType: isPf ? 'PF' : 'PJ',
+                tollPaidSeparately: isDriverFreightPlusToll(targetCargo, isPf ? 'PF' : 'PJ', s),
               });
               newAdvanceValue = calc.advanceInAccountValue;
               newBalanceValue = calc.balanceToReceiveValue;

@@ -36,7 +36,7 @@ import {
   PlusCircle
 } from 'lucide-react';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
-import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
+import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { resolveTranscunhaBranch } from './ControlShipmentsTab';
 import { 
   getShipmentEffectiveDate, 
@@ -721,7 +721,8 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
       if (isPf) {
         const driverVal = exp.driverFreight || Number(s.driverFreightValue || 0);
-        const tac = calculateTacTaxDeductions(driverVal, safeToll);
+        const effectiveToll = isDriverFreightPlusToll(cargo, 'PF', s) ? 0 : safeToll;
+        const tac = calculateTacTaxDeductions(driverVal, effectiveToll);
         in2277Total += Number(tac.inss || 0) + Number(tac.sestSenat || 0);
       }
 

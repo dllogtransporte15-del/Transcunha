@@ -5,7 +5,7 @@ import { Shipment, Cargo, Client, ClientBranchCnpj, ShipmentStatus, User, Produc
 import { getShipmentCte, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { calculateRoadDistanceKm } from '../../utils/distance';
-import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
+import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import type { StayRecord } from '../../utils/toolStorage';
 import { fetchProducts, fetchOwners, fetchVehicles } from '../../lib/db';
@@ -1379,7 +1379,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
             0
           );
           const safeToll = (!isNaN(rawToll) && rawToll > 0 && rawToll <= 25000) ? rawToll : 0;
-          const tacTaxes = calculateTacTaxDeductions(freteMotorista, safeToll);
+          const effectiveToll = isDriverFreightPlusToll(cargo, 'PF', s) ? 0 : safeToll;
+          const tacTaxes = calculateTacTaxDeductions(freteMotorista, effectiveToll);
           return Number(((tacTaxes.inss || 0) + (tacTaxes.sestSenat || 0)).toFixed(2));
         })(),
         valorTaxaCiot: (() => {
@@ -1395,7 +1396,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
             return Number(savedCiotFee);
           }
           // Cálculo 0,20% × base CIOT — mesma lógica do panel
-          const tollVal = s.tollValue || 0;
+          const tollVal = isDriverFreightPlusToll(cargo, isShipmentPf ? 'PF' : 'PJ', s) ? 0 : (s.tollValue || 0);
           const tacDeds = isShipmentPf ? calculateTacTaxDeductions(freteMotorista, tollVal) : null;
           const inssPf = tacDeds?.inss || 0;
           const sestSenatPf = tacDeds?.sestSenat || 0;
@@ -2715,8 +2716,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         const hasCiotCode = finalCiot && finalCiot !== '-';
 
                         const isShipmentPf = (sOrig?.driverFreightType === 'PF' || sOrig?.anttModality === 'TAC');
+                        const origCargo = sOrig ? cargos.find(c => c.id === sOrig.cargoId) : undefined;
                         const freteMot = sOrig?.driverFreightValue || 0;
-                        const tollV = sOrig?.tollValue || 0;
+                        const tollV = isDriverFreightPlusToll(origCargo, isShipmentPf ? 'PF' : 'PJ', sOrig) ? 0 : (sOrig?.tollValue || 0);
                         const tacDed = isShipmentPf ? calculateTacTaxDeductions(freteMot, tollV) : null;
                         const inssRet = tacDed?.inss || 0;
                         const sestRet = tacDed?.sestSenat || 0;

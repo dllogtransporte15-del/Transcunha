@@ -14,7 +14,7 @@ import { DocumentExtractedDataModal } from './DocumentExtractedDataModal';
 import { CteCostAutomationPanel } from './CteCostAutomationPanel';
 import { ShipmentStagesTimeline } from './ShipmentStagesTimeline';
 import { CancelAndSubstituteCteModal } from './CancelAndSubstituteCteModal';
-import { calculateAdvanceAndBalance, calculateTacTaxDeductions, isShipment100PercentAdvance, isShipment0PercentAdvance } from '../utils/freightCalculation';
+import { calculateAdvanceAndBalance, calculateTacTaxDeductions, isShipment100PercentAdvance, isShipment0PercentAdvance, isDriverFreightPlusToll } from '../utils/freightCalculation';
 import { calculateFreightBalance } from '../utils/freightBalanceCalculator';
 import { RdoNacionalModal } from './RdoNacionalModal';
 import { SigaGrModal } from './SigaGrModal';
@@ -1203,6 +1203,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
     const advPercent = advancePercentage !== '' && advancePercentage !== undefined ? Number(advancePercentage) : 70;
     const tagVal = Number(tollValue || 0);
     const isPf = shipment.driverFreightType === 'PF' || shipment.anttModality === 'TAC';
+    const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', shipment);
 
     const calc = calculateAdvanceAndBalance({
       driverFreightValue: totalFreight,
@@ -1211,9 +1212,10 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
       tollValue: tagVal,
       advancePercentage: advPercent,
       driverFreightType: isPf ? 'PF' : 'PJ',
+      tollPaidSeparately,
     });
     return calc.advanceInAccountValue > 0 ? calc.advanceInAccountValue : (Number(advanceValue) || 0);
-  }, [loadedTonnage, shipment.shipmentTonnage, shipment.driverFreightRateSnapshot, cargo?.driverFreightValuePerTon, shipment.driverFreightValue, advancePercentage, tollValue, shipment.driverFreightType, shipment.anttModality, advanceValue]);
+  }, [loadedTonnage, shipment.shipmentTonnage, shipment.driverFreightRateSnapshot, cargo?.driverFreightValuePerTon, cargo?.driverFreightHasToll, cargo?.driverFreightPfHasToll, cargo?.freightLegs, shipment.driverFreightValue, advancePercentage, tollValue, shipment.driverFreightType, shipment.anttModality, advanceValue]);
 
   const isAguardandoFiscal = shipment.status === ShipmentStatus.AguardandoFiscal;
   const isAguardandoAdiantamento = shipment.status === ShipmentStatus.AguardandoAdiantamento;
@@ -1441,6 +1443,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
       const tVal = shipment.shipmentTonnage || 0;
       const totFrete = shipment.driverFreightValue || (rate * tVal);
       const isPfInit = shipment.driverFreightType === 'PF' || shipment.anttModality === 'TAC';
+      const tollPaidSeparatelyInit = isDriverFreightPlusToll(cargo, isPfInit ? 'PF' : 'PJ', shipment);
 
       const calcInit = calculateAdvanceAndBalance({
         driverFreightValue: totFrete,
@@ -1449,6 +1452,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
         tollValue: initialToll,
         advancePercentage: initialAdvPct,
         driverFreightType: isPfInit ? 'PF' : 'PJ',
+        tollPaidSeparately: tollPaidSeparatelyInit,
       });
 
       setAdvancePercentage(initialAdvPct);
@@ -2152,6 +2156,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
       const advPercent = advancePercentage !== '' && advancePercentage !== undefined ? Number(advancePercentage) : 70;
       const tagVal = Number(tollValue || 0);
       const isPf = shipment.driverFreightType === 'PF' || shipment.anttModality === 'TAC';
+      const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', shipment);
 
       const calc = calculateAdvanceAndBalance({
         driverFreightValue: totalFreight,
@@ -2160,6 +2165,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
         tollValue: tagVal,
         advancePercentage: advPercent,
         driverFreightType: isPf ? 'PF' : 'PJ',
+        tollPaidSeparately,
       });
 
       // Atualiza Valor Pago na Conta (Adiantamento PG segue a Carta Frete quando disponível)
@@ -2175,7 +2181,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
         setBalanceToReceiveValue(calc.balanceToReceiveValue !== undefined ? calc.balanceToReceiveValue : 0);
       }
     }
-  }, [advancePercentage, tollValue, shipment.status, shipment.driverFreightRateSnapshot, shipment.shipmentTonnage, shipment.driverFreightValue, shipment.driverFreightType, shipment.anttModality, cargo?.driverFreightValuePerTon]);
+  }, [advancePercentage, tollValue, shipment.status, shipment.driverFreightRateSnapshot, shipment.shipmentTonnage, shipment.driverFreightValue, shipment.driverFreightType, shipment.anttModality, cargo?.driverFreightValuePerTon, cargo?.driverFreightHasToll, cargo?.driverFreightPfHasToll, cargo?.freightLegs]);
 
   // AUTO-CALCULATION: Valor Liquido de Saldo = Valor de Saldo a Receber - Valor a Descontar
   useEffect(() => {
@@ -4510,9 +4516,11 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 {(() => {
                   const isAgAdiantamento = shipment.status === ShipmentStatus.AguardandoAdiantamento;
                   const isPfShipment = shipment.driverFreightType === 'PF' || shipment.anttModality === 'TAC';
+                  const isDriverPlusToll = isDriverFreightPlusToll(cargo, isPfShipment ? 'PF' : 'PJ', shipment);
                   const tagNum = Number(tollValue) || 0;
-                  const tacDeductions = isPfShipment ? calculateTacTaxDeductions(totalDriverFreight, tagNum) : null;
-                  const baseFrete = Math.max(0, totalDriverFreight - tagNum);
+                  const effectiveTagDeduction = isDriverPlusToll ? 0 : tagNum;
+                  const tacDeductions = isPfShipment ? calculateTacTaxDeductions(totalDriverFreight, effectiveTagDeduction) : null;
+                  const baseFrete = Math.max(0, totalDriverFreight - effectiveTagDeduction);
                   const advPctNum = advancePercentage !== '' && advancePercentage !== undefined ? Number(advancePercentage) : 70;
                   const is100Pct = advPctNum >= 100;
                   const adiantamentoBruto = Number((baseFrete * (advPctNum / 100)).toFixed(2));
@@ -4525,7 +4533,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   return (
                     <div className="bg-gray-50 dark:bg-gray-900/40 p-4 rounded-xl border border-gray-200 dark:border-gray-700/80 space-y-3">
                       <div className="flex items-center justify-between text-xs font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wider">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span>Detalhamento de Pagamento do Frete</span>
                           <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
                             isPfShipment
@@ -4534,6 +4542,14 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                           }`}>
                             {isPfShipment ? 'TAC (Pessoa Física)' : 'ETC (Pessoa Jurídica)'}
                           </span>
+                          {isDriverPlusToll && (
+                            <span
+                              className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                              title="Carga configurada como Frete por tonelada + Pedágio: o vale-pedágio é informativo (pago separadamente) e não abate do cálculo de adiantamento e saldo."
+                            >
+                              + Pedágio (Pago à parte)
+                            </span>
+                          )}
                         </div>
                         <span className="text-gray-500 dark:text-gray-400 font-medium normal-case">
                           Frete Total (Bruto): <strong className="text-gray-900 dark:text-white font-bold">{formatCurrency(totalDriverFreight)}</strong>
@@ -4572,11 +4588,18 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                               {isAgAdiantamento && <Lock className="w-3 h-3 text-gray-400" />}
                               <span>Valor pago no Tag</span>
                             </label>
-                            {isAgAdiantamento && (
-                              <span className="text-[9px] font-bold text-gray-500 dark:text-gray-400 bg-gray-200/80 dark:bg-gray-800 px-1.5 py-0.5 rounded">
-                                Fixo
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {isDriverPlusToll && (
+                                <span className="text-[9px] font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 px-1.5 py-0.5 rounded" title="Pedágio pago separadamente pelo cliente; não abate do frete">
+                                  Informativo
+                                </span>
+                              )}
+                              {isAgAdiantamento && (
+                                <span className="text-[9px] font-bold text-gray-500 dark:text-gray-400 bg-gray-200/80 dark:bg-gray-800 px-1.5 py-0.5 rounded">
+                                  Fixo
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="relative">
                             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400 font-medium">R$</span>
@@ -4673,9 +4696,9 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                             <Lock className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           </div>
                           <div className="mt-1 flex items-center justify-between text-[11px] px-0.5 text-gray-500 dark:text-gray-400 font-medium">
-                            <span>Total Adiantamento:</span>
+                            <span>{isDriverPlusToll ? 'Total Adiantamento (Conta):' : 'Total Adiantamento:'}</span>
                             <span className={`font-bold ${isAgAdiantamento ? 'text-blue-700 dark:text-blue-300 font-extrabold' : 'text-blue-600 dark:text-blue-400'}`}>
-                              {formatCurrency((Number(tollValue) || 0) + (Number(advanceValue) || 0))}
+                              {formatCurrency((isDriverPlusToll ? 0 : (Number(tollValue) || 0)) + (Number(advanceValue) || 0))}
                             </span>
                           </div>
                         </div>
@@ -4702,8 +4725,8 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                             <span className="font-bold text-orange-900 dark:text-orange-200 flex items-center gap-1.5">
                               <span>📋</span> Retenções Fiscais e Previdenciárias do Autônomo (PF)
                             </span>
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 border border-orange-200 dark:border-orange-900" title="Base calculada sobre 20% do frete líquido de pedágio">
-                              Base Fiscal (20% s/ Líq. Pedágio): <strong>{formatCurrency(tacDeductions.fiscalBase)}</strong>
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 border border-orange-200 dark:border-orange-900" title={isDriverPlusToll ? "Base calculada sobre 20% do frete bruto (pedágio pago à parte)" : "Base calculada sobre 20% do frete líquido de pedágio"}>
+                              {isDriverPlusToll ? 'Base Fiscal (20% s/ Frete): ' : 'Base Fiscal (20% s/ Líq. Pedágio): '}<strong>{formatCurrency(tacDeductions.fiscalBase)}</strong>
                             </span>
                           </div>
 

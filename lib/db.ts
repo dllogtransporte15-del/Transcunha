@@ -1,7 +1,7 @@
 import { supabase } from '../supabase';
 import { extractFiscalDocNumbersFromUrls } from '../utils/fiscalDocParser';
 import { isCteApplicableForStatus, getShipmentCte, getShipmentCteEmissionDate, getShipmentCiotNumber } from '../utils';
-import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES } from '../utils/freightCalculation';
+import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isDriverFreightPlusToll } from '../utils/freightCalculation';
 import type {
   Client, ClientBranchCnpj, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Ticket, ProfilePermissions, ShipmentLock, Branch, FreightOffer, RiskQueryOption, LoadingOrderModel, RdoRequestRecord, RdoConfig, SigaConfig, SigaRequestRecord
 } from '../types';
@@ -2284,6 +2284,7 @@ export async function backfillAdvanceAndBalanceCalculations(): Promise<{ updated
         tollValue: toll,
         advancePercentage: advPct,
         driverFreightType: isPfShipment ? 'PF' : 'PJ',
+        tollPaidSeparately: isDriverFreightPlusToll(cargo, isPfShipment ? 'PF' : 'PJ', s),
       });
 
       const needsUpdate = 

@@ -6,7 +6,7 @@ import { useToast } from '../hooks/useToast';
 import { isDemoUser } from '../auth';
 import { StayRecord, getAllToolStays, extractCteNumberFromStay } from '../utils/toolStorage';
 import { isStayForShipment } from '../utils';
-import { calculateTacTaxDeductions } from '../utils/freightCalculation';
+import { calculateTacTaxDeductions, isDriverFreightPlusToll, isCompanyFreightPlusToll } from '../utils/freightCalculation';
 import { 
   Calculator, 
   ShieldCheck, 
@@ -1713,9 +1713,15 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
         ? calculatedDriverFreight
         : (Number(shipment.driverFreightValue) || calculatedDriverFreight));
 
-  // Bases de Frete Líquidas de Pedágio (Conforme regra do ERP)
-  const baseFreteEmpresa = Math.max(0, cteGrossFreight - toll);
-  const baseFreteMotorista = Math.max(0, driverFreight - toll);
+  // Configuração de pedágio da carga ("+ Pedágio" = pago à parte pelo cliente/embarcador, não abate do frete)
+  const isDriverPlusToll = isDriverFreightPlusToll(cargo, isShipmentPf ? 'PF' : 'PJ', shipment);
+  const isCompanyPlusToll = isCompanyFreightPlusToll(cargo);
+  const effectiveCompanyToll = isCompanyPlusToll ? 0 : toll;
+  const effectiveDriverToll = isDriverPlusToll ? 0 : toll;
+
+  // Bases de Frete Líquidas de Pedágio (Conforme regra do ERP: abate pedágio apenas quando incluso no frete)
+  const baseFreteEmpresa = Math.max(0, cteGrossFreight - effectiveCompanyToll);
+  const baseFreteMotorista = Math.max(0, driverFreight - effectiveDriverToll);
 
   // 7. ICMS (Valor integral do ICMS destacado no CT-e / vICMS)
   // Se a carga NÃO tem ICMS destacado no seu cadastro, nenhum embarque vinculado pode destacar/deduzir ICMS
@@ -1919,24 +1925,24 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
     riskCost = 0;
   }
 
-  // 10. INSS Patronal / CPRB: PF = 4% sobre (Frete Motorista - Pedágio); PJ = R$ 0,00 (Isento)
+  // 10. INSS Patronal / CPRB: PF = 4% sobre base do Frete Motorista (abate pedágio apenas se incluso); PJ = R$ 0,00 (Isento)
   const cprbPfRate = 0.04; // 4%
-  const baseInssPatronal = Math.max(0, driverFreight - toll);
+  const baseInssPatronal = Math.max(0, driverFreight - effectiveDriverToll);
   const inssPatronalMotorista = isShipmentPf
     ? Number((baseInssPatronal * cprbPfRate).toFixed(2))
     : 0;
 
   // Retenções de TAC / Motorista Pessoa Física (INSS e SEST/SENAT)
-  const tacDeductions = isShipmentPf ? calculateTacTaxDeductions(driverFreight, toll) : null;
+  const tacDeductions = isShipmentPf ? calculateTacTaxDeductions(driverFreight, effectiveDriverToll) : null;
   const inssRetidoPf = tacDeductions?.inss || 0;
   const sestSenatRetidoPf = tacDeductions?.sestSenat || 0;
 
-  // 11. CIOT (0,20% s/ Frete Líquido do Motorista: deduz pedágio e, para TAC/PF, retenções de INSS e SEST/SENAT)
+  // 11. CIOT (0,20% s/ Frete Líquido do Motorista: deduz pedágio somente se incluso no frete e, para TAC/PF, retenções de INSS e SEST/SENAT)
   const isCiotManual = Boolean((shipment.realProfitData as any)?.isCiotManual);
   const manualCiotValue = (shipment.realProfitData as any)?.ciot;
   const baseCiotFreight = isShipmentPf
-    ? Math.max(0, driverFreight - toll - inssRetidoPf - sestSenatRetidoPf)
-    : Math.max(0, driverFreight - toll);
+    ? Math.max(0, driverFreight - effectiveDriverToll - inssRetidoPf - sestSenatRetidoPf)
+    : Math.max(0, driverFreight - effectiveDriverToll);
   const ciotValue = isComplementar
     ? 0
     : (isCiotManual && manualCiotValue !== undefined
@@ -2653,7 +2659,11 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
             <div className="text-xs sm:text-sm font-bold text-rose-600 dark:text-rose-400 font-mono truncate" title={demurrageDriverPaid > 0 ? `Base: ${formatBrl(driverFreight)} + Estadia: ${formatBrl(demurrageDriverPaid)}` : 'Frete contratado do motorista'}>
               {formatBrl(totalDriverFreight)}
             </div>
-            {toll > 0 ? (
+            {toll > 0 && isDriverPlusToll ? (
+              <div className="text-[8px] text-emerald-600/90 dark:text-emerald-400/90 font-medium truncate" title={`Frete configurado como "+ Pedágio": o vale-pedágio (${formatBrl(toll)}) é pago separadamente e não abate do frete do motorista.`}>
+                + Ped. à parte (sem abate)
+              </div>
+            ) : toll > 0 ? (
               <div className="text-[8px] text-rose-500/90 dark:text-rose-400/90 font-medium truncate" title={`Frete Motorista deduzindo pedágio (${formatBrl(totalDriverFreight)} - ${formatBrl(toll)} = ${formatBrl(Math.max(0, totalDriverFreight - toll))})`}>
                 Líq. Ped: {formatBrl(Math.max(0, totalDriverFreight - toll))}
               </div>
@@ -3035,6 +3045,12 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
                     )}
                   </div>
 
+                  {isDriverPlusToll && (
+                    <div className="text-[8px] text-amber-600/90 dark:text-amber-400/90 truncate mt-0.5 font-medium" title="Carga configurada como Frete + Pedágio: pago separadamente pelo cliente, não abate do frete nem do adiantamento/saldo.">
+                      Frete + Pedágio (pago à parte)
+                    </div>
+                  )}
+
                   {justSavedToll && (
                     <div className="mt-1 flex items-center gap-1 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 animate-in fade-in">
                       <Check className="w-3 h-3 text-emerald-600" />
@@ -3152,13 +3168,13 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
                   className="text-[8px] text-slate-400 dark:text-slate-500 truncate mt-0.5" 
                   title={
                     isShipmentPf
-                      ? `0,20% sobre frete (${formatBrl(driverFreight)}) - pedágio (${formatBrl(toll)}) - INSS (${formatBrl(inssRetidoPf)}) - SEST/SENAT (${formatBrl(sestSenatRetidoPf)}) = Base ${formatBrl(baseCiotFreight)}`
-                      : `0,20% sobre frete líquido (${formatBrl(driverFreight)}${toll > 0 ? ` - pedágio (${formatBrl(toll)})` : ''}) = Base ${formatBrl(baseCiotFreight)}`
+                      ? `0,20% sobre frete (${formatBrl(driverFreight)})${effectiveDriverToll > 0 ? ` - pedágio (${formatBrl(effectiveDriverToll)})` : ''} - INSS (${formatBrl(inssRetidoPf)}) - SEST/SENAT (${formatBrl(sestSenatRetidoPf)}) = Base ${formatBrl(baseCiotFreight)}`
+                      : `0,20% sobre frete líquido (${formatBrl(driverFreight)}${effectiveDriverToll > 0 ? ` - pedágio (${formatBrl(effectiveDriverToll)})` : ''}) = Base ${formatBrl(baseCiotFreight)}`
                   }
                 >
                   {isShipmentPf 
-                    ? `0,20% s/ Líq. (Mot-Ped-INSS-SEST)` 
-                    : (toll > 0 ? `0,20% s/ Mot.-Ped.` : `0,20% s/ Mot.`)}
+                    ? (effectiveDriverToll > 0 ? `0,20% s/ Líq. (Mot-Ped-INSS-SEST)` : `0,20% s/ Líq. (Mot-INSS-SEST)`)
+                    : (effectiveDriverToll > 0 ? `0,20% s/ Mot.-Ped.` : `0,20% s/ Mot.`)}
                 </div>
               )}
             </div>
@@ -3196,8 +3212,8 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
                 {isShipmentPf && inssPatronalMotorista > 0 ? `- ${formatBrl(inssPatronalMotorista)}` : 'R$ 0,00'}
               </div>
               {isShipmentPf && inssPatronalMotorista > 0 && (
-                <div className="text-[8px] text-slate-400 dark:text-slate-500 truncate mt-0.5" title={`4,00% do INSS Patronal / CPRB sobre o frete motorista líquido de pedágio (${formatBrl(driverFreight)} - ${formatBrl(toll)} = ${formatBrl(baseInssPatronal)})`}>
-                  4% s/ Frete Mot. - Pedágio
+                <div className="text-[8px] text-slate-400 dark:text-slate-500 truncate mt-0.5" title={effectiveDriverToll > 0 ? `4,00% do INSS Patronal / CPRB sobre o frete motorista líquido de pedágio (${formatBrl(driverFreight)} - ${formatBrl(effectiveDriverToll)} = ${formatBrl(baseInssPatronal)})` : `4,00% do INSS Patronal / CPRB sobre o frete motorista (${formatBrl(baseInssPatronal)})`}>
+                  {effectiveDriverToll > 0 ? '4% s/ Frete Mot. - Pedágio' : '4% s/ Frete Mot.'}
                 </div>
               )}
             </div>
@@ -3265,7 +3281,11 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
               <div className="text-xs font-bold font-mono text-rose-600 dark:text-rose-400">
                 - {formatBrl(totalDriverFreight)}
               </div>
-              {toll > 0 ? (
+              {toll > 0 && isDriverPlusToll ? (
+                <div className="text-[8px] text-emerald-600/90 dark:text-emerald-400/90 truncate mt-0.5 font-medium" title={`Frete configurado como "+ Pedágio": o vale-pedágio (${formatBrl(toll)}) é pago separadamente e não abate do frete.`}>
+                  Frete + Pedágio (sem abate)
+                </div>
+              ) : toll > 0 ? (
                 <div className="text-[8px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-medium" title={`Frete Motorista deduzindo pedágio: ${formatBrl(totalDriverFreight)} - ${formatBrl(toll)} = ${formatBrl(Math.max(0, totalDriverFreight - toll))}`}>
                   Líq. Pedágio: {formatBrl(Math.max(0, totalDriverFreight - toll))}
                 </div>

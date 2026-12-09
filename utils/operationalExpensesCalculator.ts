@@ -1,5 +1,5 @@
 import { Shipment, Cargo, OperationalExpenseItem, RealProfitData, RISK_QUERY_COST_MAP, ShipmentStatus, FreightCalculationType } from '../types';
-import { calculateTacTaxDeductions } from './freightCalculation';
+import { calculateTacTaxDeductions, isDriverFreightPlusToll, isCompanyFreightPlusToll } from './freightCalculation';
 import { StayRecord, extractCteNumberFromStay } from './toolStorage';
 import { isStayForShipment } from '../utils';
 
@@ -220,9 +220,15 @@ export function calculateShipmentExpenses(
            0));
   const toll = (!isNaN(rawToll) && rawToll >= 0 && rawToll <= 25000) ? rawToll : 0;
 
-  // Fretes líquidos de pedágio para apuração do Imposto Federal
-  const baseFreteEmpresaSemPedagio = Math.max(0, companyFreight - toll);
-  const baseFreteMotoristaSemPedagio = Math.max(0, driverFreight - toll);
+  // Configuração de pedágio da carga ("+ Pedágio" = pago separadamente pelo cliente, não abate do frete)
+  const isDriverPlusToll = isDriverFreightPlusToll(cargo, isShipmentPf ? 'PF' : 'PJ', shipment);
+  const isCompanyPlusToll = isCompanyFreightPlusToll(cargo);
+  const effectiveCompanyToll = isCompanyPlusToll ? 0 : toll;
+  const effectiveDriverToll = isDriverPlusToll ? 0 : toll;
+
+  // Fretes líquidos de pedágio para apuração do Imposto Federal (abate pedágio apenas quando incluso)
+  const baseFreteEmpresaSemPedagio = Math.max(0, companyFreight - effectiveCompanyToll);
+  const baseFreteMotoristaSemPedagio = Math.max(0, driverFreight - effectiveDriverToll);
 
   // 7. Imposto Federal Conforme Regime do Motorista (PF/PJ)
   // - PJ Real/Presumido: (frete empresa * 9,25%) - (frete motorista * 9,25%) = Valor do Imposto Federal
@@ -278,9 +284,9 @@ export function calculateShipmentExpenses(
     ? manualFederalTax
     : (isExportCargo ? 0 : impostoFederalMercadoInterno);
 
-  // 8. INSS Patronal / CPRB (4% sobre Frete Motorista - Pedágio se PF, Isento se PJ)
+  // 8. INSS Patronal / CPRB (4% sobre Frete Motorista - Pedágio se incluso e PF, Isento se PJ)
   // No complementar, pedágio é sempre 0 e NÃO é descontado
-  const baseInssPatronal = Math.max(0, driverFreight - toll);
+  const baseInssPatronal = Math.max(0, driverFreight - effectiveDriverToll);
   const inssPatronal = isShipmentPf && baseInssPatronal > 0 
     ? Number((baseInssPatronal * config.patronalPfRate).toFixed(2)) 
     : 0;
@@ -311,10 +317,10 @@ export function calculateShipmentExpenses(
     : 0;
   const totalInsurance = Number((insuranceAcidente + insuranceRoubo + insuranceRcv).toFixed(2));
 
-  // 10. CIOT (0,20% s/ Frete Líquido do Motorista: deduz pedágio e, para TAC/PF, retenções de INSS e SEST/SENAT)
-  let baseCiot = Math.max(0, driverFreight - toll);
+  // 10. CIOT (0,20% s/ Frete Líquido do Motorista: deduz pedágio somente se incluso e, para TAC/PF, retenções de INSS e SEST/SENAT)
+  let baseCiot = Math.max(0, driverFreight - effectiveDriverToll);
   if (isShipmentPf && baseCiot > 0) {
-    const tacTaxes = calculateTacTaxDeductions(driverFreight, toll);
+    const tacTaxes = calculateTacTaxDeductions(driverFreight, effectiveDriverToll);
     baseCiot = Math.max(0, baseCiot - tacTaxes.inss - tacTaxes.sestSenat);
   }
   const isCiotManual = Boolean((shipment.realProfitData as any)?.isCiotManual);
@@ -401,8 +407,8 @@ export function calculateShipmentExpenses(
   // 14.1 Crédito Gerado (Exportação):
   // - PF (TAC / Terceiro PF): 6,52834% s/ BC Serviço (ICMS 12% * 54,39%)
   // - PJ (Lucro Real / Presumido / Simples Nacional / MEI): 6,5136% s/ BC Crédito (ICMS 12% * 54,28%)
-  const baseCompanyFreightNoToll = Math.max(0, companyFreight - toll);
-  const baseDriverFreightNoToll = Math.max(0, driverFreight - toll);
+  const baseCompanyFreightNoToll = Math.max(0, companyFreight - effectiveCompanyToll);
+  const baseDriverFreightNoToll = Math.max(0, driverFreight - effectiveDriverToll);
   const exportCreditRate = isShipmentPf ? 0.0652834 : 0.065136;
   const isCreditManual = Boolean(
     shipment.isGeneratedCreditManual === true ||
@@ -487,8 +493,8 @@ export function calculateShipmentExpenses(
 
   if (ciot > 0) {
     const ciotLabel = isShipmentPf
-      ? `CIOT (0,20% s/ Frete Mot. - Pedágio - INSS - SEST/SENAT)`
-      : (toll > 0 ? `CIOT (0,20% s/ Frete Mot. - Pedágio)` : `CIOT (0,20% s/ Frete Motorista)`);
+      ? (effectiveDriverToll > 0 ? `CIOT (0,20% s/ Frete Mot. - Pedágio - INSS - SEST/SENAT)` : `CIOT (0,20% s/ Frete Mot. - INSS - SEST/SENAT)`)
+      : (effectiveDriverToll > 0 ? `CIOT (0,20% s/ Frete Mot. - Pedágio)` : `CIOT (0,20% s/ Frete Motorista)`);
     expenseItems.push({
       name: ciotLabel,
       value: ciot,

@@ -37,6 +37,44 @@ export const ADVANCE_ELIGIBLE_STATUSES: ShipmentStatus[] = [
 ];
 
 /**
+ * Retorna true quando a carga está configurada como "Frete por tonelada + Pedágio" para o motorista
+ * (pedágio pago separadamente pelo embarcador/cliente, fora da tarifa por tonelada).
+ * Nesse cenário, o vale-pedágio é apenas informativo e NÃO deve ser abatido do frete do motorista
+ * no cálculo de adiantamento, saldo, retenções TAC (PF), CIOT ou INSS Patronal.
+ */
+export function isDriverFreightPlusToll(
+  cargo?: Cargo | null,
+  driverFreightType?: 'PF' | 'PJ',
+  shipment?: Partial<Shipment> | null
+): boolean {
+  if (!cargo) return false;
+  const isExplicitPj =
+    driverFreightType === 'PJ' ||
+    shipment?.driverFreightType === 'PJ' ||
+    shipment?.anttModality === 'ETC';
+  const isPf =
+    !isExplicitPj &&
+    (driverFreightType === 'PF' ||
+      shipment?.driverFreightType === 'PF' ||
+      shipment?.anttModality === 'TAC');
+  const leg1 = cargo.freightLegs?.[0];
+  if (isPf) {
+    return Boolean(leg1?.driverFreightPfHasToll ?? cargo.driverFreightPfHasToll ?? false);
+  }
+  return Boolean(leg1?.driverFreightHasToll ?? cargo.driverFreightHasToll ?? false);
+}
+
+/**
+ * Retorna true quando o Frete Empresa da carga está configurado como "+ Pedágio"
+ * (pedágio pago separadamente além da tarifa por tonelada da empresa).
+ */
+export function isCompanyFreightPlusToll(cargo?: Cargo | null): boolean {
+  if (!cargo) return false;
+  const leg1 = cargo.freightLegs?.[0];
+  return Boolean(leg1?.companyFreightHasToll ?? cargo.companyFreightHasToll ?? false);
+}
+
+/**
  * Identifica se a forma de pagamento do embarque é via PIX (ex: "PIX - E-FRETE", "PIX").
  * Pagamentos por Depósito em Conta, SMS Carta Frete, Pagamento Livre, etc. retornam false.
  */
@@ -73,6 +111,7 @@ export function getShipmentPixAdvanceAndBalance(
 
   const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
   const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+  const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', s);
 
   const calc = calculateAdvanceAndBalance({
     driverFreightValue: driverVal,
@@ -81,6 +120,7 @@ export function getShipmentPixAdvanceAndBalance(
     tollValue: safeToll,
     advancePercentage: advPct,
     driverFreightType: isPf ? 'PF' : 'PJ',
+    tollPaidSeparately,
   });
 
   // 1. Adiantamento PIX (líquido de pedágio e, no PF 100%, líquido de INSS + SEST/SENAT + IRRF)
@@ -225,6 +265,7 @@ export function calculateAdvanceAndBalance({
   tollValue = 0,
   advancePercentage = 70,
   driverFreightType,
+  tollPaidSeparately = false,
 }: {
   driverFreightValue?: number;
   driverFreightRate?: number;
@@ -232,6 +273,7 @@ export function calculateAdvanceAndBalance({
   tollValue?: number;
   advancePercentage?: number;
   driverFreightType?: 'PF' | 'PJ';
+  tollPaidSeparately?: boolean;
 }): AdvanceAndBalanceResult {
   const safeDriverFreightVal = (driverFreightValue !== undefined && !isNaN(Number(driverFreightValue)) && Number(driverFreightValue) > 0)
     ? Number(driverFreightValue)
@@ -243,19 +285,20 @@ export function calculateAdvanceAndBalance({
   const totalFreight = safeDriverFreightVal > 0 ? safeDriverFreightVal : (safeRate * safeTonnage);
 
   const tagVal = Math.max(0, (!isNaN(Number(tollValue)) ? Number(tollValue) : 0));
+  const tollDeduction = tollPaidSeparately ? 0 : tagVal;
   const advPct = (advancePercentage !== undefined && !isNaN(Number(advancePercentage))) ? Math.min(100, Math.max(0, Number(advancePercentage))) : 70;
 
-  // Base do frete líquida de pedágio
-  const baseFreight = Math.max(0, totalFreight - tagVal);
+  // Base do frete: se pedágio incluso (padrão), abate o vale-pedágio; se frete + pedágio (pago à parte), NÃO abate
+  const baseFreight = Math.max(0, totalFreight - tollDeduction);
 
   // Valor do Adiantamento na Conta (antes de qualquer desconto de saldo)
   const grossAdvanceInAccountValue = Number((baseFreight * (advPct / 100)).toFixed(2));
 
   const is100Pct = advPct >= 100;
 
-  // Deduções fiscais de PF (TAC / Autônomo) - calculadas com base líquida de pedágio
+  // Deduções fiscais de PF (TAC / Autônomo) - abate pedágio apenas quando incluso no frete
   const isPf = driverFreightType === 'PF';
-  const tacTaxes = isPf ? calculateTacTaxDeductions(totalFreight, tagVal) : undefined;
+  const tacTaxes = isPf ? calculateTacTaxDeductions(totalFreight, tollDeduction) : undefined;
   
   // Retenções: INSS + SEST/SENAT + IRRF
   const inssRetido = tacTaxes ? tacTaxes.inss : 0;
@@ -270,8 +313,8 @@ export function calculateAdvanceAndBalance({
     ? Math.max(0, Number((grossAdvanceInAccountValue - totalTaxDeductions).toFixed(2)))
     : grossAdvanceInAccountValue;
 
-  // Total do adiantamento entregue (Conta + Tag Pedágio)
-  const totalAdvanceValue = Number((advanceInAccountValue + tagVal).toFixed(2));
+  // Total do adiantamento entregue (Conta + Tag Pedágio quando incluso; apenas Conta quando pedágio pago à parte)
+  const totalAdvanceValue = Number((advanceInAccountValue + tollDeduction).toFixed(2));
 
   // Saldo Original Contratual (Item 3.5.1 da Carta Frete)
   const originalBalanceValue = is100Pct ? 0 : Number((baseFreight * ((100 - advPct) / 100)).toFixed(2));
@@ -310,6 +353,7 @@ export function applyAdvanceCalculationToShipment(shipment: Shipment, cargo?: Ca
   const advPct = shipment.advancePercentage !== undefined ? shipment.advancePercentage : 70;
   const toll = shipment.tollValue || 0;
   const freightType = shipment.driverFreightType || (shipment.anttModality === 'TAC' ? 'PF' : 'PJ');
+  const tollPaidSeparately = isDriverFreightPlusToll(cargo, freightType, shipment);
 
   const result = calculateAdvanceAndBalance({
     driverFreightValue: totalFreight,
@@ -318,6 +362,7 @@ export function applyAdvanceCalculationToShipment(shipment: Shipment, cargo?: Ca
     tollValue: toll,
     advancePercentage: advPct,
     driverFreightType: freightType,
+    tollPaidSeparately,
   });
 
   return {
@@ -340,7 +385,7 @@ export function applyAdvanceCalculationToShipment(shipment: Shipment, cargo?: Ca
  *    - Para PF (TAC): advanceValue + tollValue + tacDeductions >= driverFreightValue - 2.00
  *    - Para PJ (ETC): advanceValue + tollValue >= driverFreightValue - 2.00
  */
-export function isShipment100PercentAdvance(shipment?: Partial<Shipment> | null): boolean {
+export function isShipment100PercentAdvance(shipment?: Partial<Shipment> | null, cargo?: Cargo | null): boolean {
   if (!shipment) return false;
 
   // 1. Porcentagem cadastrada >= 100%
@@ -373,11 +418,13 @@ export function isShipment100PercentAdvance(shipment?: Partial<Shipment> | null)
   const tollVal = Number(shipment.tollValue) || 0;
   if (freightVal > 0 && advVal > 0) {
     const isPf = shipment.driverFreightType === 'PF' || shipment.anttModality === 'TAC';
-    const tacDeductions = isPf ? calculateTacTaxDeductions(freightVal, tollVal) : null;
+    const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', shipment);
+    const effectiveToll = tollPaidSeparately ? 0 : tollVal;
+    const tacDeductions = isPf ? calculateTacTaxDeductions(freightVal, effectiveToll) : null;
     const totalDeductions = tacDeductions ? Number((tacDeductions.inss + tacDeductions.sestSenat + tacDeductions.irrf).toFixed(2)) : 0;
     
-    // Total pago na conta + pedágio em TAG + deduções fiscais de TAC retidas na fonte
-    const totalCovered = advVal + tollVal + totalDeductions;
+    // Total pago na conta + pedágio em TAG (quando incluso) + deduções fiscais de TAC retidas na fonte
+    const totalCovered = advVal + effectiveToll + totalDeductions;
     if (totalCovered >= freightVal - 2.00) {
       return true;
     }
