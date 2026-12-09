@@ -4545,9 +4545,9 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                           {isDriverPlusToll && (
                             <span
                               className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
-                              title="Carga configurada como Frete por tonelada + Pedágio: o vale-pedágio é informativo (pago separadamente) e não abate do cálculo de adiantamento e saldo."
+                              title="Carga configurada como Frete por tonelada + Pedágio: o vale-pedágio é pago diretamente pelo cliente (informativo) e não abate do cálculo de adiantamento e saldo."
                             >
-                              + Pedágio (Pago à parte)
+                              + Pedágio (Pago p/ cliente)
                             </span>
                           )}
                         </div>
@@ -4590,8 +4590,8 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                             </label>
                             <div className="flex items-center gap-1">
                               {isDriverPlusToll && (
-                                <span className="text-[9px] font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 px-1.5 py-0.5 rounded" title="Pedágio pago separadamente pelo cliente; não abate do frete">
-                                  Informativo
+                                <span className="text-[9px] font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 px-1.5 py-0.5 rounded" title="Informativo: vale-pedágio pago diretamente pelo cliente; não abate do frete">
+                                  Info • Pago p/ cliente
                                 </span>
                               )}
                               {isAgAdiantamento && (

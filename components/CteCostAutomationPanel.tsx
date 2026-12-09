@@ -2660,8 +2660,8 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
               {formatBrl(totalDriverFreight)}
             </div>
             {toll > 0 && isDriverPlusToll ? (
-              <div className="text-[8px] text-emerald-600/90 dark:text-emerald-400/90 font-medium truncate" title={`Frete configurado como "+ Pedágio": o vale-pedágio (${formatBrl(toll)}) é pago separadamente e não abate do frete do motorista.`}>
-                + Ped. à parte (sem abate)
+              <div className="text-[8px] text-emerald-600/90 dark:text-emerald-400/90 font-medium truncate" title={`Frete configurado como "+ Pedágio": o vale-pedágio (${formatBrl(toll)}) é pago diretamente pelo cliente e não abate do frete do motorista.`}>
+                + Ped. pago p/ cliente
               </div>
             ) : toll > 0 ? (
               <div className="text-[8px] text-rose-500/90 dark:text-rose-400/90 font-medium truncate" title={`Frete Motorista deduzindo pedágio (${formatBrl(totalDriverFreight)} - ${formatBrl(toll)} = ${formatBrl(Math.max(0, totalDriverFreight - toll))})`}>
@@ -3046,8 +3046,8 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
                   </div>
 
                   {isDriverPlusToll && (
-                    <div className="text-[8px] text-amber-600/90 dark:text-amber-400/90 truncate mt-0.5 font-medium" title="Carga configurada como Frete + Pedágio: pago separadamente pelo cliente, não abate do frete nem do adiantamento/saldo.">
-                      Frete + Pedágio (pago à parte)
+                    <div className="text-[8px] text-amber-600/90 dark:text-amber-400/90 truncate mt-0.5 font-medium" title="Carga configurada como Frete + Pedágio: pago diretamente pelo cliente, não abate do frete nem do adiantamento/saldo.">
+                      Pago direto p/ cliente
                     </div>
                   )}
 
@@ -3282,8 +3282,8 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
                 - {formatBrl(totalDriverFreight)}
               </div>
               {toll > 0 && isDriverPlusToll ? (
-                <div className="text-[8px] text-emerald-600/90 dark:text-emerald-400/90 truncate mt-0.5 font-medium" title={`Frete configurado como "+ Pedágio": o vale-pedágio (${formatBrl(toll)}) é pago separadamente e não abate do frete.`}>
-                  Frete + Pedágio (sem abate)
+                <div className="text-[8px] text-emerald-600/90 dark:text-emerald-400/90 truncate mt-0.5 font-medium" title={`Frete configurado como "+ Pedágio": o vale-pedágio (${formatBrl(toll)}) é pago diretamente pelo cliente e não abate do frete.`}>
+                  Ped. pago p/ cliente
                 </div>
               ) : toll > 0 ? (
                 <div className="text-[8px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-medium" title={`Frete Motorista deduzindo pedágio: ${formatBrl(totalDriverFreight)} - ${formatBrl(toll)} = ${formatBrl(Math.max(0, totalDriverFreight - toll))}`}>
