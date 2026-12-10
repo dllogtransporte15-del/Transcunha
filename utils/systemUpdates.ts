@@ -27,6 +27,44 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_09_v2_119_9',
+    version: 'v2.119.9',
+    date: '09/12/2026',
+    title: 'Barras de Filtros Unificadas em Linha Única (Histórico de Embarques e Cargas)',
+    summary: 'Unificados os filtros do Histórico de Embarques e do Histórico de Cargas em barras compactas de linha única, removendo campos duplicados e otimizando o espaço vertical das telas.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Filtros em Linha Única no Histórico de Embarques',
+        description: 'Os filtros de ID, CT-e, Solicitante, De/Até, Margem e o botão Filtros Avançados agora ficam reunidos em uma única barra compacta acima da tabela, eliminando campos duplicados.'
+      },
+      {
+        category: 'improvement',
+        title: 'Barra Compacta e Sofisticada no Histórico de Cargas',
+        description: 'Removido o painel superior duplicado (Origem, Destino, Cliente e Produto); Período (De → Até), Status, Filtros Avançados e Balanço Diário agora ficam unificados em uma única linha.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_09_v2_119_8',
+    version: 'v2.119.8',
+    date: '09/12/2026',
+    title: 'Leitura Automática do Usuário Emissor do CT-e (PDF e XML) na Coluna CTE',
+    summary: 'Aprimorada a extração e gravação automática do usuário responsável pela emissão do CT-e ("Usuario: ..." em USO EXCLUSIVO DO EMISSOR DO CT-E) tanto na leitura de PDF (DACTE) quanto de XML, com exibição direta abaixo da data e hora de emissão na tabela de embarques.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Extração Completa no Anexo, Sincronização e Backfill (PDF + XML)',
+        description: 'Ao anexar o CT-e (PDF ou XML) ou sincronizar documentos, o sistema extrai automaticamente o campo "Usuario:" (ex: FELIPE MIGUEL DE PAULA EDUARDO) e salva em cte_manifest_user.'
+      },
+      {
+        category: 'improvement',
+        title: 'Exibição Abaixo da Data/Hora de Emissão na Linha do Embarque',
+        description: 'O nome do usuário emissor do CT-e é exibido logo abaixo da data e horário de emissão na coluna CTE da tabela de embarques.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_09_v2_119_7',
     version: 'v2.119.7',
     date: '09/12/2026',

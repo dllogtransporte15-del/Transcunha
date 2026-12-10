@@ -6,6 +6,31 @@ import { extractOcNumberFromText } from './ocParser';
 export type { FreightBalanceCalculation, SubCteRecord };
 export { calculateFreightBalance };
 
+/**
+ * Extrai o nome do usuário responsável pela emissão/manifesto do CT-e a partir de texto (PDF DACTE ou XML xObs/ObsCont).
+ * Exemplos suportados:
+ * - "USO EXCLUSIVO DO EMISSOR DO CT-E ... Info.: Ag. Lcto: PRATAPOLIS / MG - MATRIZ; Tel: (35)99103-0469; Usuario: FELIPE MIGUEL DE PAULA EDUARDO;"
+ * - "Usuario: SAMANTHA CRISTINA FERREIRA DIAS;"
+ */
+export function extractManifestUserFromText(text?: string | null): string | undefined {
+  if (!text) return undefined;
+  const normalized = text.replace(/\u00A0/g, ' ');
+  const stopPattern = '(?:;|\\r?\\n|\\||EM\\s+CASO\\s+DE|RESERVADO\\s+AO\\s+FISCO|Tel\\s*:|Fone\\s*:|RNTRC|PLACA\\s*:|KM\\s+RODADO|$)';
+  const regexPrimary = new RegExp(
+    `USO\\s+EXCLUSIVO\\s+DO\\s+EMISSOR[\\s\\S]{0,600}?Usu[aá]rio\\s*:\\s*([A-ZÀ-Úa-zà-ú0-9\\s.'-]{3,90}?)${stopPattern}`,
+    'i'
+  );
+  const regexSecondary = new RegExp(
+    `(?:Ag\\.?\\s*Lcto[\\s\\S]{0,200}?)?Usu[aá]rio\\s*:\\s*([A-ZÀ-Úa-zà-ú0-9\\s.'-]{3,90}?)${stopPattern}`,
+    'i'
+  );
+  const match = normalized.match(regexPrimary) || normalized.match(regexSecondary);
+  if (!match?.[1]) return undefined;
+  const cleaned = match[1].replace(/\s+/g, ' ').replace(/[;,.\-:]+$/, '').trim();
+  if (cleaned.length < 3 || /^\d+$/.test(cleaned)) return undefined;
+  return cleaned;
+}
+
 // Configuração do Worker do PDF.js para ambiente de navegador/Vite
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
@@ -1444,15 +1469,10 @@ function parseDetailedText(text: string, declaredDocType: string = ''): Detailed
     };
   }
 
-  // Usuário manifestador do CT-e (ex: "USO EXCLUSIVO DO EMISSOR DO CT-E ... Usuario: SAMANTHA CRISTINA FERREIRA DIAS;")
-  const mManifestUser =
-    text.match(/USO\s+EXCLUSIVO\s+DO\s+EMISSOR[\s\S]{0,200}?Usu[aá]rio\s*:\s*([A-ZÀ-Úa-zà-ú0-9\s.'-]{3,80}?)(?:;|\r?\n|$)/i) ||
-    text.match(/Usu[aá]rio\s*:\s*([A-ZÀ-Ú0-9\s.'-]{3,80}?)(?:;|\r?\n|$)/i);
-  if (mManifestUser?.[1]) {
-    const cleanedUser = mManifestUser[1].replace(/\s+/g, ' ').trim();
-    if (cleanedUser.length >= 3) {
-      res.manifestUser = cleanedUser;
-    }
+  // Usuário manifestador/emissor do CT-e (ex: "USO EXCLUSIVO DO EMISSOR DO CT-E ... Usuario: FELIPE MIGUEL DE PAULA EDUARDO;")
+  const detectedManifestUser = extractManifestUserFromText(text);
+  if (detectedManifestUser) {
+    res.manifestUser = detectedManifestUser;
   }
 
   const extractDactePartyBlock = (
@@ -1981,6 +2001,20 @@ function parseDetailedXml(xmlText: string): DetailedDocumentData | null {
         ].filter(Boolean).join(' | ') || undefined,
       };
 
+      // Usuário emissor/manifestador do CT-e no XML (presente em <xObs>, <ObsCont>/<xTexto>, <infCpl> ou <infAdFisco>)
+      const xmlObsParts: string[] = [];
+      if (res.observacoesFiscais) xmlObsParts.push(res.observacoesFiscais);
+      const obsContNodes = Array.from(doc.getElementsByTagName('ObsCont'));
+      for (const node of obsContNodes) {
+        const xCampo = node.getAttribute('xCampo') || '';
+        const xTexto = getXmlTagValue(node, 'xTexto') || node.textContent || '';
+        if (xCampo || xTexto) xmlObsParts.push(`${xCampo}: ${xTexto}`);
+      }
+      const xmlManifestUser = extractManifestUserFromText(xmlObsParts.join('\n'));
+      if (xmlManifestUser) {
+        res.manifestUser = xmlManifestUser;
+      }
+
       // Identificação oficial do Tomador do Serviço no CT-e XML
       const tomaTag = getXmlTagValue(doc, 'toma');
       const toma4El = doc.getElementsByTagName('toma4')[0] || doc.getElementsByTagName('toma04')[0];
@@ -2232,6 +2266,7 @@ export async function extractDetailedDocData(
 export interface FiscalDocNumbers {
   cteNumber?: string;
   cteEmissionDate?: string;
+  cteManifestUser?: string;
   cteWeightKg?: number;
   cteTotalServiceValue?: number;
   subCtes?: SubCteRecord[];
@@ -2347,6 +2382,7 @@ export async function extractFiscalDocNumbers(
 
           if (detailed.docNumber && !result.cteNumber) result.cteNumber = detailed.docNumber;
           if (detailed.emissionDate && !result.cteEmissionDate) result.cteEmissionDate = detailed.emissionDate;
+          if (detailed.manifestUser && !result.cteManifestUser) result.cteManifestUser = detailed.manifestUser;
           if (detailed.carga?.pesoBrutoKg !== undefined && !result.cteWeightKg) {
             result.cteWeightKg = detailed.carga.pesoBrutoKg;
           } else if (detailed.carga?.pesoLiquidoKg !== undefined && !result.cteWeightKg) {
@@ -2607,6 +2643,7 @@ export async function extractFiscalDocNumbersFromUrls(
 
           if (detailed.docNumber && !result.cteNumber) result.cteNumber = detailed.docNumber;
           if (detailed.emissionDate && !result.cteEmissionDate) result.cteEmissionDate = detailed.emissionDate;
+          if (detailed.manifestUser && !result.cteManifestUser) result.cteManifestUser = detailed.manifestUser;
           if (detailed.carga?.pesoBrutoKg !== undefined && !result.cteWeightKg) {
             result.cteWeightKg = detailed.carga.pesoBrutoKg;
           } else if (detailed.carga?.pesoLiquidoKg !== undefined && !result.cteWeightKg) {

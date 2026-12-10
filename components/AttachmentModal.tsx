@@ -3018,7 +3018,14 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const totalDriverFreight = (calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
     ? calculatedDriverFreight
     : (Number(shipment.driverFreightValue) || calculatedDriverFreight);
-  const driverFreightNetOfToll = Math.max(0, totalDriverFreight - effectiveToll);
+  const isHeaderDriverPlusToll = isDriverFreightPlusToll(
+    cargo,
+    (shipment.driverFreightType === 'PF' || shipment.anttModality === 'TAC') ? 'PF' : 'PJ',
+    shipment
+  );
+  const driverFreightNetOfToll = isHeaderDriverPlusToll
+    ? totalDriverFreight
+    : Math.max(0, totalDriverFreight - effectiveToll);
   const calculatedCompanyFreight = (companyRate > 0 && ton > 0) ? Number((companyRate * ton).toFixed(2)) : 0;
   const totalCompanyFreight = (calculatedCompanyFreight > 0 && shipment.realProfitData?.companyFreight && Math.abs(shipment.realProfitData.companyFreight - calculatedCompanyFreight) > 5.00 && (shipment.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon))
     ? calculatedCompanyFreight
@@ -3112,7 +3119,7 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
               </div>
             )}
 
-            {/* Total Frete Motorista (Abatendo Pedágio) */}
+            {/* Total Frete Motorista (Abate Pedágio apenas quando incluso no frete) */}
             {!isClientUser && (
               <div className="bg-slate-800/90 p-2.5 rounded-xl border border-slate-700/70">
                 <div className="text-[10px] uppercase font-bold text-slate-400 flex items-center justify-between gap-1 mb-1">
@@ -3120,19 +3127,31 @@ const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     <DollarSign className="w-3.5 h-3.5 text-emerald-400" /> Total Frete Mtr
                   </span>
                   {effectiveToll > 0 && (
-                    <span className="text-[9px] font-bold text-amber-300 bg-amber-500/20 px-1 py-0.2 rounded border border-amber-500/40" title={`Pedágio abatido: ${formatCurrency(effectiveToll)}`}>
-                      - Pedágio
-                    </span>
+                    isHeaderDriverPlusToll ? (
+                      <span className="text-[9px] font-bold text-emerald-300 bg-emerald-500/20 px-1 py-0.2 rounded border border-emerald-500/40" title={`Frete + Pedágio: vale-pedágio (${formatCurrency(effectiveToll)}) pago diretamente pelo cliente, sem desconto no frete motorista.`}>
+                        + Ped. p/ cliente
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-bold text-amber-300 bg-amber-500/20 px-1 py-0.2 rounded border border-amber-500/40" title={`Pedágio abatido: ${formatCurrency(effectiveToll)}`}>
+                        - Pedágio
+                      </span>
+                    )
                   )}
                 </div>
                 <div className="font-black text-white text-xs">
                   {formatCurrency(driverFreightNetOfToll)}
                 </div>
                 {effectiveToll > 0 && (
-                  <div className="text-[10px] text-slate-400 mt-0.5 truncate" title={`Bruto: ${formatCurrency(totalDriverFreight)} | Pedágio Abatido: ${formatCurrency(effectiveToll)}`}>
-                    <span className="text-slate-500 line-through mr-1">{formatCurrency(totalDriverFreight)}</span>
-                    <span className="text-amber-400/90 font-medium">(-{formatCurrency(effectiveToll)})</span>
-                  </div>
+                  isHeaderDriverPlusToll ? (
+                    <div className="text-[10px] text-amber-400/90 mt-0.5 truncate" title={`Vale-pedágio informativo (${formatCurrency(effectiveToll)}) pago diretamente pelo cliente; não descontado do frete motorista.`}>
+                      Ped.: {formatCurrency(effectiveToll)} (pago p/ cliente)
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-slate-400 mt-0.5 truncate" title={`Bruto: ${formatCurrency(totalDriverFreight)} | Pedágio Abatido: ${formatCurrency(effectiveToll)}`}>
+                      <span className="text-slate-500 line-through mr-1">{formatCurrency(totalDriverFreight)}</span>
+                      <span className="text-amber-400/90 font-medium">(-{formatCurrency(effectiveToll)})</span>
+                    </div>
+                  )
                 )}
               </div>
             )}

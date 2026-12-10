@@ -81,7 +81,8 @@ export const DOCUMENT_METADATA_KEYS_SET = new Set([
   'mdfe_number', 'antt_modality', 'etc_tax_regime', 'driver_freight_type',
   'cte_tomador', 'cte_tomador_cnpj', 'tomador_nome', 'tomador_cnpj',
   'ordem_carregamento_numero', 'oc_number', 'chave_nfe', 'chave_cte', 'chave_mdfe',
-  'valor_pedagio', 'valor_adiantamento', 'valor_saldo'
+  'valor_pedagio', 'valor_adiantamento', 'valor_saldo',
+  'cte_manifest_user', 'cte_issuer_cnpj', 'issuer_cnpj', 'cte_access_key'
 ]);
 
 /**

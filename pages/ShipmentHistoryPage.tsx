@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import Header from '../components/Header';
 import ShipmentTable from '../components/ShipmentTable';
-import ShipmentHistoryFilter from '../components/ShipmentHistoryFilter';
+import ShipmentHistoryFilter, { ShipmentHistoryInlineFilters } from '../components/ShipmentHistoryFilter';
 import HistoryModal from '../components/HistoryModal';
 import AttachmentModal from '../components/AttachmentModal';
 import CargoDetailsModal from '../components/CargoDetailsModal';
@@ -236,6 +236,40 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
         onUpdatePrice={onUpdatePrice}
         onUpdateShipmentData={onUpdateShipmentData}
         onCreateShipment={onCreateShipment}
+        filterCte={filterCte}
+        onFilterCteChange={setFilterCte}
+        hideIdFilter={true}
+        hideSolicitanteFilter={true}
+        extraToolbarFilters={
+          <ShipmentHistoryInlineFilters
+            shipments={shipments}
+            users={users}
+            filterId={filterId}
+            onFilterIdChange={setFilterId}
+            filterSolicitante={filterSolicitante}
+            onFilterSolicitanteChange={setFilterSolicitante}
+            startDate={startDate}
+            onStartDateChange={setStartDate}
+            endDate={endDate}
+            onEndDateChange={setEndDate}
+            marginOperator={marginOperator}
+            onMarginOperatorChange={setMarginOperator}
+            marginValue={marginValue}
+            onMarginValueChange={setMarginValue}
+            hasActiveFilters={Boolean(filterId || filterSolicitante || startDate || endDate || marginOperator || marginValue || filterCte || filterNfe || filterMdfe)}
+            onClearAll={() => {
+              setFilterId('');
+              setFilterSolicitante('');
+              setStartDate('');
+              setEndDate('');
+              setMarginOperator('');
+              setMarginValue('');
+              setFilterCte('');
+              setFilterNfe('');
+              setFilterMdfe('');
+            }}
+          />
+        }
       />
       {selectedShipment && (
         <HistoryModal

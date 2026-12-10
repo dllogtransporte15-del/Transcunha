@@ -23,6 +23,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import MultiSelectDropdown from '../MultiSelectDropdown';
 import AttachmentModal from '../AttachmentModal';
+import { isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { openDocumentInNewTab } from '../../utils/documentViewer';
 import { getShipmentCte, getShipmentEffectiveDate, isCteApplicableForStatus, isStayForShipment, hasCteAttached, normalizeWeightTonnage } from '../../utils';
 import CteCostAutomationPanel from '../CteCostAutomationPanel';
@@ -468,7 +469,8 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
 
       const attachmentUrl = Array.isArray(saldoDoc) ? saldoDoc[0] : (typeof saldoDoc === 'string' ? saldoDoc : undefined);
       const toll = (s.tollValue !== undefined && s.tollValue !== null) ? Number(s.tollValue) || 0 : (s.realProfitData?.toll || 0);
-      const driverFreightNetToll = Math.max(0, driverFreight - toll);
+      const isDriverPlusToll = isDriverFreightPlusToll(cargo, (s.driverFreightType === 'PF' || s.anttModality === 'TAC') ? 'PF' : 'PJ', s);
+      const driverFreightNetToll = isDriverPlusToll ? driverFreight : Math.max(0, driverFreight - toll);
 
       return {
         shipment: s,

@@ -1360,7 +1360,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           // 3. Fallback: 4% sobre (Frete Motorista - Pedágio) para PF / TAC; PJ = R$ 0
           const isShipmentPf = (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
           if (!isShipmentPf) return 0;
-          const tollVal = s.tollValue || 0;
+          const tollVal = isDriverFreightPlusToll(cargo, 'PF', s) ? 0 : (s.tollValue || 0);
           const baseInss = Math.max(0, freteMotorista - tollVal);
           return baseInss > 0 ? Number((baseInss * 0.04).toFixed(2)) : 0;
         })(),

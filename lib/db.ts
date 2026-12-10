@@ -2181,7 +2181,8 @@ export async function backfillShipmentFiscalNumbers(
     if (forceAll) return true;
     const hasNum = docs.cte_number || row.cte_number;
     const hasDate = docs.cte_emission_date || row.cte_emission_date;
-    return !hasNum || !hasDate;
+    const hasManifestUser = docs.cte_manifest_user;
+    return !hasNum || !hasDate || (isCteApplicableForStatus(row.status) && !hasManifestUser);
   });
 
   let updated = 0;
@@ -2205,14 +2206,16 @@ export async function backfillShipmentFiscalNumbers(
       if (!canExtractCte) {
         delete extracted.cteNumber;
         delete extracted.cteEmissionDate;
+        delete extracted.cteManifestUser;
       }
-      const hasAny = extracted.cteNumber || extracted.cteEmissionDate || extracted.nfeNumber || extracted.mdfeNumber || extracted.ciotNumber;
+      const hasAny = extracted.cteNumber || extracted.cteEmissionDate || extracted.cteManifestUser || extracted.nfeNumber || extracted.mdfeNumber || extracted.ciotNumber;
 
       if (hasAny) {
         const updatedDocs = {
           ...docs,
           ...(extracted.cteNumber ? { cte_number: extracted.cteNumber } : {}),
           ...(extracted.cteEmissionDate ? { cte_emission_date: extracted.cteEmissionDate } : {}),
+          ...(extracted.cteManifestUser ? { cte_manifest_user: extracted.cteManifestUser } : {}),
           ...(extracted.nfeNumber ? { nfe_number: extracted.nfeNumber } : {}),
           ...(extracted.mdfeNumber ? { mdfe_number: extracted.mdfeNumber } : {}),
           ...(extracted.ciotNumber ? { ciot_number: extracted.ciotNumber, ciot: extracted.ciotNumber } : {}),

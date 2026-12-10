@@ -3255,6 +3255,9 @@ const App: React.FC = () => {
         if (canExtractCte && fiscalNums.cteEmissionDate && (hasCteFileInBatch || !extractedCteEmissionDate)) {
           extractedCteEmissionDate = fiscalNums.cteEmissionDate;
         }
+        if (canExtractCte && fiscalNums.cteManifestUser && (hasCteFileInBatch || !updatedDocuments.cte_manifest_user)) {
+          updatedDocuments.cte_manifest_user = fiscalNums.cteManifestUser;
+        }
         if (fiscalNums.ciotNumber) {
           extractedCiotNumber = fiscalNums.ciotNumber;
           updatedDocuments.ciot_number = fiscalNums.ciotNumber;
@@ -5624,7 +5627,7 @@ const App: React.FC = () => {
       if (status === ShipmentStatus.AguardandoNota) {
         keys.push('Nota Fiscal', 'nfe_number', 'nfeNumber');
       } else if (status === ShipmentStatus.AguardandoFiscal) {
-        keys.push('CT-e', 'CIOT', 'Ciot', 'XML do CT-e', 'MDF-e', 'Carta Frete', 'Outros', 'cte_number', 'cte_emission_date', 'mdfe_number', 'cteNumber', 'cteEmissionDate', 'mdfeNumber');
+        keys.push('CT-e', 'CIOT', 'Ciot', 'XML do CT-e', 'MDF-e', 'Carta Frete', 'Outros', 'cte_number', 'cte_emission_date', 'cte_manifest_user', 'mdfe_number', 'cteNumber', 'cteEmissionDate', 'mdfeNumber');
       } else if (status === ShipmentStatus.AguardandoSeguradora) {
         keys.push('risk_release_code', 'risk_query_type', 'risk_query_cost', 'riskReleaseCode', 'riskQueryType', 'riskQueryCost');
       } else if (status === ShipmentStatus.AguardandoAdiantamento) {
