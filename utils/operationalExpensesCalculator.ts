@@ -108,17 +108,21 @@ export function calculateShipmentExpenses(
         ? Number(shipment.realProfitData.companyFreight)
         : (calculatedCompanyFreight > 0 ? calculatedCompanyFreight : (shipment.driverFreightValue || 0)));
 
-  // 2. Frete Motorista (Frete Fechado usa o valor total direto, ignorando R$/ton)
+  // 2. Frete Motorista (Frete Fechado usa o valor total direto; por tonelada ignora realProfitData.driverFreight defasado após alteração de peso)
   const driverRate = shipment.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || 0;
   const calculatedDriverFreight = (!isFixedFreight && driverRate > 0 && tonnage > 0)
     ? Number((driverRate * tonnage).toFixed(2))
     : 0;
+  const savedRealDriverFreight = shipment.realProfitData?.driverFreight !== undefined && Number(shipment.realProfitData.driverFreight) > 0
+    ? Number(shipment.realProfitData.driverFreight)
+    : 0;
+  const isRealDriverFreightStale = !isFixedFreight && calculatedDriverFreight > 0 && savedRealDriverFreight > 0 && Math.abs(savedRealDriverFreight - calculatedDriverFreight) > 5.00;
   const driverFreight = isFixedFreight
-    ? (shipment.realProfitData?.driverFreight !== undefined && Number(shipment.realProfitData.driverFreight) > 0
-        ? Number(shipment.realProfitData.driverFreight)
+    ? (savedRealDriverFreight > 0
+        ? savedRealDriverFreight
         : (Number(shipment.driverFreightValue) || 0))
-    : (shipment.realProfitData?.driverFreight !== undefined && shipment.realProfitData.driverFreight > 0
-        ? shipment.realProfitData.driverFreight
+    : (savedRealDriverFreight > 0 && !isRealDriverFreightStale
+        ? savedRealDriverFreight
         : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
             ? calculatedDriverFreight
             : (Number(shipment.driverFreightValue) || calculatedDriverFreight)));

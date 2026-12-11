@@ -3620,10 +3620,11 @@ const App: React.FC = () => {
         isIcmsExempt: isCargoWithoutIcms ? true : (originalShipment.isIcmsExempt ?? (updatedDocuments.is_icms_exempt === true || updatedDocuments.isIcmsExempt === true)),
         icmsValue: isCargoWithoutIcms ? 0 : (icmsValue !== undefined ? icmsValue : originalShipment.icmsValue),
         codigoAtua: (codigoAtua !== undefined && codigoAtua !== null && String(codigoAtua).trim() !== '') ? String(codigoAtua).trim() : originalShipment.codigoAtua,
-        realProfitData: (realProfitData || originalShipment.realProfitData || extractedFiscalNums?.sestSenatValue !== undefined || icmsValue !== undefined || isCargoWithoutIcms || updatedCompanyFreight !== undefined)
+        realProfitData: (realProfitData || originalShipment.realProfitData || extractedFiscalNums?.sestSenatValue !== undefined || icmsValue !== undefined || isCargoWithoutIcms || updatedCompanyFreight !== undefined || (updatedDriverFreight !== originalShipment.driverFreightValue && updatedDriverFreight > 0))
           ? {
               ...(originalShipment.realProfitData || {}),
               ...(updatedCompanyFreight !== undefined ? { companyFreight: updatedCompanyFreight } : {}),
+              ...(updatedDriverFreight > 0 && updatedDriverFreight !== originalShipment.driverFreightValue ? { driverFreight: updatedDriverFreight } : {}),
               ...(realProfitData || {}),
               ...(extractedFiscalNums?.sestSenatValue !== undefined ? { sestSenat: extractedFiscalNums.sestSenatValue } : {}),
               ...(extractedFiscalNums?.inssRetidoValue !== undefined ? { inssRetido: extractedFiscalNums.inssRetidoValue } : {}),

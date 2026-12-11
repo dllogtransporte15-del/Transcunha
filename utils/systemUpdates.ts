@@ -27,6 +27,20 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_11_v2_120_3',
+    version: 'v2.120.3',
+    date: '11/12/2026',
+    title: 'Correção de Divergência do Frete Motorista Após Atualização de Peso Carregado',
+    summary: 'Corrigida a divergência onde o painel de Composição das Deduções exibia um valor antigo de Frete Motorista salvo em realProfitData.driverFreight após alteração do peso carregado (ex: 37,00 t → 38,47 t no embarque MUR-1133).',
+    items: [
+      {
+        category: 'fix',
+        title: 'Sincronização Automática de Frete Motorista com o Peso Real Carregado',
+        description: 'Ao atualizar a tonelagem carregada, realProfitData.driverFreight passa a ser sincronizado automaticamente junto com companyFreight. Além disso, o painel do CT-e e o motor operacional agora ignoram valores antigos defasados em embarques por tonelada, mantendo 100% de paridade entre o cabeçalho e a Composição das Deduções.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_11_v2_120_2',
     version: 'v2.120.2',
     date: '11/12/2026',

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shipment, ShipmentStatus, Cargo, RISK_QUERY_COST_MAP, HistoryLog, User, Client, UserProfile } from '../types';
+import { Shipment, ShipmentStatus, Cargo, RISK_QUERY_COST_MAP, HistoryLog, User, Client, UserProfile, FreightCalculationType } from '../types';
 import { extractDetailedDocData, isStrictNotaFiscalCategory } from '../utils/fiscalDocParser';
 import { upsertShipment } from '../lib/db';
 import { useToast } from '../hooks/useToast';
@@ -1706,12 +1706,19 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
 
   const driverRate = shipment.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || 0;
   const tonVal = Number(tonnage) || Number(shipment.shipmentTonnage) || 0;
-  const calculatedDriverFreight = (driverRate > 0 && tonVal > 0) ? Number((driverRate * tonVal).toFixed(2)) : 0;
-  const driverFreight = shipment.realProfitData?.driverFreight !== undefined && shipment.realProfitData.driverFreight > 0
-    ? shipment.realProfitData.driverFreight
-    : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
-        ? calculatedDriverFreight
-        : (Number(shipment.driverFreightValue) || calculatedDriverFreight));
+  const isFixedFreight = shipment.freightCalculationType === FreightCalculationType.Fixed || cargo?.freightCalculationType === FreightCalculationType.Fixed;
+  const calculatedDriverFreight = (!isFixedFreight && driverRate > 0 && tonVal > 0) ? Number((driverRate * tonVal).toFixed(2)) : 0;
+  const savedRealDriverFreight = shipment.realProfitData?.driverFreight !== undefined && Number(shipment.realProfitData.driverFreight) > 0
+    ? Number(shipment.realProfitData.driverFreight)
+    : 0;
+  const isRealDriverFreightStale = !isFixedFreight && calculatedDriverFreight > 0 && savedRealDriverFreight > 0 && Math.abs(savedRealDriverFreight - calculatedDriverFreight) > 5.00;
+  const driverFreight = isFixedFreight
+    ? (savedRealDriverFreight > 0 ? savedRealDriverFreight : (Number(shipment.driverFreightValue) || 0))
+    : (savedRealDriverFreight > 0 && !isRealDriverFreightStale
+        ? savedRealDriverFreight
+        : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
+            ? calculatedDriverFreight
+            : (Number(shipment.driverFreightValue) || calculatedDriverFreight)));
 
   // Configuração de pedágio da carga ("+ Pedágio" = pago à parte pelo cliente/embarcador, não abate do frete)
   const isDriverPlusToll = isDriverFreightPlusToll(cargo, isShipmentPf ? 'PF' : 'PJ', shipment);
