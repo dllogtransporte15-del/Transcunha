@@ -12,20 +12,48 @@ interface ThirdResultTabProps {
   shipments?: Shipment[];
   cargos?: Cargo[];
   transactions?: FinancialTransaction[];
+  sharedPeriodFilter?: StandardPeriodFilter;
+  sharedCustomStartDate?: string;
+  sharedCustomEndDate?: string;
+  onSharedPeriodFilterChange?: (val: StandardPeriodFilter) => void;
+  onSharedCustomStartDateChange?: (val: string) => void;
+  onSharedCustomEndDateChange?: (val: string) => void;
 }
 
 export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({ 
   data,
   shipments = [],
   cargos = [],
-  transactions = []
+  transactions = [],
+  sharedPeriodFilter,
+  sharedCustomStartDate,
+  sharedCustomEndDate,
+  onSharedPeriodFilterChange,
+  onSharedCustomStartDateChange,
+  onSharedCustomEndDateChange,
 }) => {
-  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
-  const [customStartDate, setCustomStartDate] = useState<string>(() => {
+  const [localPeriodFilter, setLocalPeriodFilter] = useState<StandardPeriodFilter>(sharedPeriodFilter ?? 'mes');
+  const [localCustomStartDate, setLocalCustomStartDate] = useState<string>(() => {
+    if (sharedCustomStartDate) return sharedCustomStartDate;
     const now = new Date();
     return toLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
   });
-  const [customEndDate, setCustomEndDate] = useState<string>(() => toLocalYmd(new Date()));
+  const [localCustomEndDate, setLocalCustomEndDate] = useState<string>(() => sharedCustomEndDate || toLocalYmd(new Date()));
+  const periodFilter = sharedPeriodFilter ?? localPeriodFilter;
+  const customStartDate = sharedCustomStartDate ?? localCustomStartDate;
+  const customEndDate = sharedCustomEndDate ?? localCustomEndDate;
+  const setPeriodFilter = (val: StandardPeriodFilter) => {
+    setLocalPeriodFilter(val);
+    onSharedPeriodFilterChange?.(val);
+  };
+  const setCustomStartDate = (val: string) => {
+    setLocalCustomStartDate(val);
+    onSharedCustomStartDateChange?.(val);
+  };
+  const setCustomEndDate = (val: string) => {
+    setLocalCustomEndDate(val);
+    onSharedCustomEndDateChange?.(val);
+  };
 
   const { startDate, endDate } = useMemo(
     () => getStandardPeriodRange(periodFilter, customStartDate, customEndDate),

@@ -446,6 +446,12 @@ interface AccountsPayableTabProps {
   currentUser?: User | null;
   onNavigateToInvoices?: () => void;
   initialSection?: 'all' | 'invoices' | 'cte' | 'manual' | 'leaders';
+  sharedPeriodFilter?: StandardPeriodFilter;
+  sharedCustomStartDate?: string;
+  sharedCustomEndDate?: string;
+  onSharedPeriodFilterChange?: (val: StandardPeriodFilter) => void;
+  onSharedCustomStartDateChange?: (val: string) => void;
+  onSharedCustomEndDateChange?: (val: string) => void;
 }
 
 export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
@@ -462,6 +468,12 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   currentUser,
   onNavigateToInvoices: _onNavigateToInvoices,
   initialSection = 'all',
+  sharedPeriodFilter,
+  sharedCustomStartDate,
+  sharedCustomEndDate,
+  onSharedPeriodFilterChange,
+  onSharedCustomStartDateChange,
+  onSharedCustomEndDateChange,
 }) => {
   // Sub-abas do Contas a Pagar (Empresa, Motoristas/Fretes, Avulsos, Folha e Impostos)
   const [activeSection, setActiveSection] = useState<'all' | 'invoices' | 'cte' | 'manual' | 'leaders' | 'taxes'>(initialSection);
@@ -502,11 +514,26 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     };
   }, [isTaxTypeDropdownOpen]);
 
-  // Filtro de Período (Presets OPZ rápidos)
-  const [periodPreset, setPeriodPreset] = useState<StandardPeriodFilter>('todos');
+  // Filtro de Período (sincronizado com o filtro global do Financeiro)
+  const [localPeriodPreset, setLocalPeriodPreset] = useState<StandardPeriodFilter>(sharedPeriodFilter ?? 'todos');
   const [showBankingSummary, setShowBankingSummary] = useState(false);
-  const [customStartDate, setCustomStartDate] = useState('');
-  const [customEndDate, setCustomEndDate] = useState('');
+  const [localCustomStartDate, setLocalCustomStartDate] = useState(sharedCustomStartDate ?? '');
+  const [localCustomEndDate, setLocalCustomEndDate] = useState(sharedCustomEndDate ?? '');
+  const periodPreset = sharedPeriodFilter ?? localPeriodPreset;
+  const customStartDate = sharedCustomStartDate ?? localCustomStartDate;
+  const customEndDate = sharedCustomEndDate ?? localCustomEndDate;
+  const setPeriodPreset = (val: StandardPeriodFilter) => {
+    setLocalPeriodPreset(val);
+    onSharedPeriodFilterChange?.(val);
+  };
+  const setCustomStartDate = (val: string) => {
+    setLocalCustomStartDate(val);
+    onSharedCustomStartDateChange?.(val);
+  };
+  const setCustomEndDate = (val: string) => {
+    setLocalCustomEndDate(val);
+    onSharedCustomEndDateChange?.(val);
+  };
 
   // Modal de Baixa de Pagamento e Anexação de Comprovante
   const [settlingItem, setSettlingItem] = useState<SettlingAccountItem | null>(null);
@@ -3832,6 +3859,12 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         <InvoicesManagementTab
           users={users}
           currentUser={currentUser}
+          sharedPeriodFilter={periodPreset}
+          sharedCustomStartDate={customStartDate}
+          sharedCustomEndDate={customEndDate}
+          onSharedPeriodFilterChange={setPeriodPreset}
+          onSharedCustomStartDateChange={setCustomStartDate}
+          onSharedCustomEndDateChange={setCustomEndDate}
           onOpenSettlement={(inv) => {
             handleOpenSettlementModal({
               id: inv.id,

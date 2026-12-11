@@ -45,7 +45,9 @@ import {
   Award,
   FileText,
   Sparkles,
+  List,
 } from 'lucide-react';
+import FinancialFieldBreakdownModal, { type FinancialBreakdownEntry } from './FinancialFieldBreakdownModal';
 
 type ExtendedPeriodFilter = StandardPeriodFilter;
 
@@ -57,6 +59,12 @@ interface SecondResultTabProps {
   users?: User[];
   branches?: Branch[];
   stays?: StayRecord[];
+  sharedPeriodFilter?: StandardPeriodFilter;
+  sharedCustomStartDate?: string;
+  sharedCustomEndDate?: string;
+  onSharedPeriodFilterChange?: (val: StandardPeriodFilter) => void;
+  onSharedCustomStartDateChange?: (val: string) => void;
+  onSharedCustomEndDateChange?: (val: string) => void;
 }
 
 export const SecondResultTab: React.FC<SecondResultTabProps> = ({
@@ -65,13 +73,35 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
   users = [],
   branches = [],
   stays = [],
+  sharedPeriodFilter,
+  sharedCustomStartDate,
+  sharedCustomEndDate,
+  onSharedPeriodFilterChange,
+  onSharedCustomStartDateChange,
+  onSharedCustomEndDateChange,
 }) => {
-  const [periodFilter, setPeriodFilter] = useState<ExtendedPeriodFilter>('mes');
-  const [customStartDate, setCustomStartDate] = useState<string>(() => {
+  const [localPeriodFilter, setLocalPeriodFilter] = useState<ExtendedPeriodFilter>(sharedPeriodFilter ?? 'mes');
+  const [localCustomStartDate, setLocalCustomStartDate] = useState<string>(() => {
+    if (sharedCustomStartDate) return sharedCustomStartDate;
     const now = new Date();
     return toLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
   });
-  const [customEndDate, setCustomEndDate] = useState<string>(() => toLocalYmd(new Date()));
+  const [localCustomEndDate, setLocalCustomEndDate] = useState<string>(() => sharedCustomEndDate || toLocalYmd(new Date()));
+  const periodFilter = sharedPeriodFilter ?? localPeriodFilter;
+  const customStartDate = sharedCustomStartDate ?? localCustomStartDate;
+  const customEndDate = sharedCustomEndDate ?? localCustomEndDate;
+  const setPeriodFilter = (val: ExtendedPeriodFilter) => {
+    setLocalPeriodFilter(val);
+    onSharedPeriodFilterChange?.(val);
+  };
+  const setCustomStartDate = (val: string) => {
+    setLocalCustomStartDate(val);
+    onSharedCustomStartDateChange?.(val);
+  };
+  const setCustomEndDate = (val: string) => {
+    setLocalCustomEndDate(val);
+    onSharedCustomEndDateChange?.(val);
+  };
 
   const [persistedConfig, setPersistedConfig] = useState<SecondResultPersistedConfig>(() =>
     getLocalSecondResultConfig()
@@ -79,6 +109,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
   const [editingSeguroAmbiental, setEditingSeguroAmbiental] = useState<string>('630.00');
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [activeBreakdown, setActiveBreakdown] = useState<{ key: string; title: string; subtitle?: string } | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -191,6 +222,28 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
     let comissaoVendedorExplicit = 0;
     let loadedVehiclesCount = 0;
 
+    const breakdowns: Record<string, FinancialBreakdownEntry[]> = {};
+    const pushBreakdown = (key: string, s: Shipment, cargo: Cargo | undefined, value: number, note?: string) => {
+      const num = Number(value || 0);
+      if (Math.abs(num) <= 0.0001) return;
+      if (!breakdowns[key]) breakdowns[key] = [];
+      const cteVal = getShipmentCte(s);
+      const route = cargo ? `${cargo.origin} → ${cargo.destination}` : (s.route || undefined);
+      const effDate = getShipmentEffectiveDate(s) || s.scheduledDate || '';
+      const dateStr = effDate ? effDate.split('-').reverse().join('/') : '-';
+      breakdowns[key].push({
+        shipmentId: s.id,
+        cteNumber: cteVal && cteVal !== '-' ? cteVal : (s.cteNumber || '-'),
+        date: dateStr,
+        clientName: (s.documents as any)?.cte_tomador || cargo?.clientId || '-',
+        driverName: s.driverName || '-',
+        plate: s.horsePlate || undefined,
+        route,
+        value: Number(num.toFixed(2)),
+        note,
+      });
+    };
+
     for (const s of validShipments) {
       const cargo = cargoMap.get(s.cargoId);
       const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
@@ -216,8 +269,14 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
       if (!hasCte) continue;
 
+      const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
+      const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+      const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', s);
+      const effectiveToll = tollPaidSeparately ? 0 : safeToll;
+
       loadedVehiclesCount += 1;
-      pedagioTotal += safeToll;
+      pedagioTotal += effectiveToll;
+      pushBreakdown('pedagio', s, cargo, effectiveToll);
 
       const baseFreightBruto =
         exp.companyFreight ||
@@ -226,9 +285,12 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           : s.driverFreightValue * 1.15);
       const freightBruto = baseFreightBruto + demurrageRev;
       faturamentoBruto += freightBruto;
+      pushBreakdown('faturamento_bruto', s, cargo, freightBruto);
 
-      // PIS / COFINS Débito & Crédito
-      debitoPisCofins += Number(exp.impostoFederal || freightBruto * 0.0365) + Number(exp.stayFederalTaxTotal || 0);
+      // PIS / COFINS Débito: usa exp.impostoFederal (mesma fonte única do card "Imposto Federal" e Planilha de Controladoria) + tributo federal de estadias
+      const debPisVal = Number(exp.impostoFederal ?? 0) + Number(exp.stayFederalTaxTotal || 0);
+      debitoPisCofins += debPisVal;
+      pushBreakdown('debito_piscofins', s, cargo, debPisVal);
       const autoOrRealCredit =
         s.realProfitData?.generatedCredit ?? (s.documents as any)?.generated_credit;
       const creditVal =
@@ -236,18 +298,20 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           ? Number(autoOrRealCredit)
           : Number(exp.generatedCredit || 0);
       creditoPisCofinsPeriodo += creditVal;
+      pushBreakdown('credito_piscofins', s, cargo, creditVal);
 
       // INSS Patronal
-      inssPatronalTotal += Number(exp.inssPatronal || 0);
+      const inssPatVal = Number(exp.inssPatronal || 0);
+      inssPatronalTotal += inssPatVal;
+      pushBreakdown('inss_patronal', s, cargo, inssPatVal);
 
       // INSS + SEST/SENAT PF
-      const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
-      const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
-      const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', s);
       if (isPf) {
         const driverVal = exp.driverFreight || Number(s.driverFreightValue || 0);
-        const tac = calculateTacTaxDeductions(driverVal, tollPaidSeparately ? 0 : safeToll);
-        inssSestSenatPfTotal += Number(tac.inss || 0) + Number(tac.sestSenat || 0);
+        const tac = calculateTacTaxDeductions(driverVal, effectiveToll);
+        const inssSestVal = Number(tac.inss || 0) + Number(tac.sestSenat || 0);
+        inssSestSenatPfTotal += inssSestVal;
+        pushBreakdown('inss_sest_pf', s, cargo, inssSestVal);
       }
 
       // Adiantamento e Saldo Líquidos depositados na conta do motorista (SEM pedágio, INSS e SEST/SENAT)
@@ -255,6 +319,8 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         const { advancePix, balancePix } = getShipmentPixAdvanceAndBalance(s, cargo);
         adiantamentoLiquidoTotal += advancePix;
         saldoLiquidoTotal += balancePix;
+        pushBreakdown('adiantamento_liquido', s, cargo, advancePix);
+        pushBreakdown('saldo_liquido', s, cargo, balancePix);
       } else {
         const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
         const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
@@ -269,35 +335,49 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           driverFreightType: isPf ? 'PF' : 'PJ',
           tollPaidSeparately,
         });
-        const netAdv = s.advanceValue !== undefined && s.advanceValue !== null ? Number(s.advanceValue) : advBal.advanceInAccountValue;
-        const netBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null ? Number(s.netBalanceValue) : advBal.balanceToReceiveValue;
-        adiantamentoLiquidoTotal += Math.max(0, netAdv);
-        saldoLiquidoTotal += Math.max(0, netBal);
+        const netAdv = Math.max(0, s.advanceValue !== undefined && s.advanceValue !== null ? Number(s.advanceValue) : advBal.advanceInAccountValue);
+        const netBal = Math.max(0, s.netBalanceValue !== undefined && s.netBalanceValue !== null ? Number(s.netBalanceValue) : advBal.balanceToReceiveValue);
+        adiantamentoLiquidoTotal += netAdv;
+        saldoLiquidoTotal += netBal;
+        pushBreakdown('adiantamento_liquido', s, cargo, netAdv);
+        pushBreakdown('saldo_liquido', s, cargo, netBal);
       }
 
       // ICMS por UF (Bruto)
       const icmsVal = Number(exp.icms || s.icmsValue || 0) + Number(exp.stayIcmsTotal || 0);
       const uf = resolveCteUf(s, cargo);
-      if (uf === 'GO') icmsGoBruto += icmsVal;
-      else if (uf === 'PR') icmsPrBruto += icmsVal;
-      else if (uf === 'SP') icmsSpBruto += icmsVal;
-      else icmsMgBruto += icmsVal;
+      if (uf === 'GO') { icmsGoBruto += icmsVal; pushBreakdown('icms_go', s, cargo, icmsVal); }
+      else if (uf === 'PR') { icmsPrBruto += icmsVal; pushBreakdown('icms_pr', s, cargo, icmsVal); }
+      else if (uf === 'SP') { icmsSpBruto += icmsVal; pushBreakdown('icms_sp', s, cargo, icmsVal); }
+      else { icmsMgBruto += icmsVal; pushBreakdown('icms_mg', s, cargo, icmsVal); }
+      pushBreakdown('icms_total', s, cargo, icmsVal, `UF: ${uf}`);
 
-      // Seguros Desvinculados (RCV 0,0125%, Acidente, Roubo)
-      seguroRcvTotal += Number(exp.insuranceRcvByRate || 0);
-      seguroAcidenteTotal += Number(exp.insuranceAcidente || 0);
-      seguroRouboTotal += Number(exp.insuranceRoubo || 0);
+      // Seguros Desvinculados (RCV 0,0125%, Acidente 0,0125%, Roubo 0,0125%)
+      const rcvVal = Number(exp.insuranceRcvByRate || 0);
+      const acidVal = Number(exp.insuranceAcidente || 0);
+      const rouboVal = Number(exp.insuranceRoubo || 0);
+      seguroRcvTotal += rcvVal;
+      seguroAcidenteTotal += acidVal;
+      seguroRouboTotal += rouboVal;
+      pushBreakdown('seguro_rcv', s, cargo, rcvVal);
+      pushBreakdown('seguro_acidente', s, cargo, acidVal);
+      pushBreakdown('seguro_roubo', s, cargo, rouboVal);
 
       // CIOT
-      ciotTotal += Number(exp.ciot || 0);
+      const ciotVal = Number(exp.ciot || 0);
+      ciotTotal += ciotVal;
+      pushBreakdown('ciot', s, cargo, ciotVal);
 
       // Bônus por Veículo (usina)
       const rawExtras = Array.isArray(s.driverExtraPayments) ? s.driverExtraPayments : [];
+      let bonusShipmentVal = 0;
       for (const extra of rawExtras) {
         if (/b[oô]nus|usina/i.test(String(extra.reason || ''))) {
-          bonusPorVeiculoTotal += Number(extra.amount || 0);
+          bonusShipmentVal += Number(extra.amount || 0);
         }
       }
+      bonusPorVeiculoTotal += bonusShipmentVal;
+      pushBreakdown('bonus_veiculo', s, cargo, bonusShipmentVal);
 
       // Prejuízo
       const netProfitWithStay = Number((exp.netProfit + (demurrageRev - demurragePaid)).toFixed(2));
@@ -307,12 +387,14 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         s.additionalCostValue ?? s.additionalCost?.value ?? (s.documents as any)?.additional_cost?.value ?? 0
       );
       if (explicitAddCost > 0 || isNegativeNetProfit) {
-        prejuizoTotal +=
+        const lossVal =
           explicitAddCost > 0 && isNegativeNetProfit
             ? Math.max(explicitAddCost, lossFromNet)
             : isNegativeNetProfit
             ? lossFromNet
             : explicitAddCost;
+        prejuizoTotal += lossVal;
+        pushBreakdown('prejuizo', s, cargo, lossVal);
       }
 
       // Comissões (Agência + Embarcador + Cliente + Vendedor + Unidade)
@@ -365,12 +447,17 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           ? Number(s.agencyCommissionValue)
           : exp.agencyCommission || 0;
 
+      const comComVal = exp.comissaoComercial || s.commercialCommission || 0;
+      const comUnidVal = freightBruto * 0.0035;
+      const comCliVal = s.realProfitData?.commission || 0;
+      const comVendVal = exp.salespersonCommission || 0;
       comissaoAgencias += agencyCommissionVal;
-      comissaoComercial += exp.comissaoComercial || s.commercialCommission || 0;
-      comissaoUnidade += freightBruto * 0.0035;
+      comissaoComercial += comComVal;
+      comissaoUnidade += comUnidVal;
       comissaoEmbarcador += shipperCommissionVal;
-      comissaoCliente += s.realProfitData?.commission || 0;
-      comissaoVendedorExplicit += exp.salespersonCommission || 0;
+      comissaoCliente += comCliVal;
+      comissaoVendedorExplicit += comVendVal;
+      pushBreakdown('total_comissoes', s, cargo, agencyCommissionVal + comComVal + comUnidVal + shipperCommissionVal + comCliVal + comVendVal);
     }
 
     // GR (Consultas GR no período, alinhado ao 1º Resultado e Gerenciadora de Risco)
@@ -391,6 +478,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         queryCost = 6.5;
       }
       grTotal += queryCost;
+      pushBreakdown('gr', s, cargoMap.get(s.cargoId), queryCost, s.riskQueryType || undefined);
     }
 
     // Comissão Embarcador por Veículo (FELIPE MIGUEL DE PAULA EDUARDO - R$ 3,00/caminhão) + Demais por Veículo
@@ -513,8 +601,30 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       totalDespesasOperacionais,
       lucroOperacionalBrutoReal,
       margemOperacionalRealPercent,
+      breakdowns,
     };
   }, [shipments, cargos, users, branches, stays, startDate, endDate, periodFilter, monthKey, prevMonthKey, persistedConfig]);
+
+  const renderDrilldownBtn = (key: string, title: string, subtitle?: string) => {
+    const count = calc.breakdowns[key]?.length || 0;
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setActiveBreakdown({ key, title, subtitle });
+        }}
+        className={`inline-flex items-center justify-center p-1 rounded-md transition-colors cursor-pointer shrink-0 ${
+          count > 0
+            ? 'text-blue-500 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-200 hover:bg-blue-100/80 dark:hover:bg-blue-900/40'
+            : 'text-slate-300 dark:text-slate-600 hover:text-slate-500'
+        }`}
+        title={`Ver embarques de ${title} (${count})`}
+      >
+        <List className="w-3.5 h-3.5" />
+      </button>
+    );
+  };
 
   const handleSaveSeguroAmbiental = async () => {
     setIsSavingConfig(true);
@@ -621,9 +731,12 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
             </h3>
           </div>
           <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 px-4 py-2.5 rounded-2xl text-right">
-            <span className="text-[10px] uppercase font-bold text-blue-600 dark:text-blue-400 block">
-              (+) Faturamento Bruto (Todas Filiais)
-            </span>
+            <div className="flex items-center justify-end gap-1.5">
+              <span className="text-[10px] uppercase font-bold text-blue-600 dark:text-blue-400">
+                (+) Faturamento Bruto (Todas Filiais)
+              </span>
+              {renderDrilldownBtn('faturamento_bruto', 'Faturamento Bruto', 'Todas Filiais')}
+            </div>
             <span className="text-xl font-black text-blue-900 dark:text-blue-100">
               {formatCurrency(calc.faturamentoBruto)}
             </span>
@@ -646,15 +759,21 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">Débito PIS/COFINS</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Débito PIS/COFINS</span>
+                {renderDrilldownBtn('debito_piscofins', 'Débito PIS/COFINS', 'Imposto Federal')}
+              </div>
               <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-0.5 block">
                 {formatCurrency(calc.debitoPisCofins)}
               </span>
             </div>
             <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                Crédito PIS/COFINS {calc.sobraMesAnterior > 0 ? '(Período + Anterior)' : ''}
-              </span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">
+                  Crédito PIS/COFINS {calc.sobraMesAnterior > 0 ? '(Período + Anterior)' : ''}
+                </span>
+                {renderDrilldownBtn('credito_piscofins', 'Crédito PIS/COFINS (Período)', 'Crédito de Exportação')}
+              </div>
               <span className="text-base font-black text-emerald-600 dark:text-emerald-400 mt-0.5 block">
                 {formatCurrency(calc.creditoPisCofinsTotal)}
               </span>
@@ -703,7 +822,10 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         {/* Bloco 1.2 — Encargos e Pagamentos Líquidos aos Motoristas */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">(-) INSS Patronal</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400">(-) INSS Patronal</span>
+              {renderDrilldownBtn('inss_patronal', 'INSS Patronal', '4% s/ Frete Mot. PF')}
+            </div>
             <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.inssPatronalTotal)}
             </span>
@@ -711,9 +833,12 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           </div>
 
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">
-              (-) INSS + SEST/SENAT PF
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400">
+                (-) INSS + SEST/SENAT PF
+              </span>
+              {renderDrilldownBtn('inss_sest_pf', 'INSS + SEST/SENAT PF', 'Retenções TAC / PF')}
+            </div>
             <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.inssSestSenatPfTotal)}
             </span>
@@ -721,9 +846,12 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           </div>
 
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">
-              (-) Adiantamento Líquido
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400">
+                (-) Adiantamento Líquido
+              </span>
+              {renderDrilldownBtn('adiantamento_liquido', 'Adiantamento Líquido', 'Depositado em conta')}
+            </div>
             <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.adiantamentoLiquidoTotal)}
             </span>
@@ -733,7 +861,10 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           </div>
 
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">(-) Saldo Líquido</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400">(-) Saldo Líquido</span>
+              {renderDrilldownBtn('saldo_liquido', 'Saldo Líquido', 'Depositado em conta')}
+            </div>
             <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.saldoLiquidoTotal)}
             </span>
@@ -752,18 +883,21 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             {[
-              { label: 'ICMS - MG', bruto: calc.icmsMgBruto, liquido: calc.icmsMgLiquido },
-              { label: 'ICMS - SP', bruto: calc.icmsSpBruto, liquido: calc.icmsSpLiquido },
-              { label: 'ICMS - GO', bruto: calc.icmsGoBruto, liquido: calc.icmsGoLiquido },
-              { label: 'ICMS - PR', bruto: calc.icmsPrBruto, liquido: calc.icmsPrLiquido },
+              { key: 'icms_mg', label: 'ICMS - MG', bruto: calc.icmsMgBruto, liquido: calc.icmsMgLiquido },
+              { key: 'icms_sp', label: 'ICMS - SP', bruto: calc.icmsSpBruto, liquido: calc.icmsSpLiquido },
+              { key: 'icms_go', label: 'ICMS - GO', bruto: calc.icmsGoBruto, liquido: calc.icmsGoLiquido },
+              { key: 'icms_pr', label: 'ICMS - PR', bruto: calc.icmsPrBruto, liquido: calc.icmsPrLiquido },
             ].map(ufItem => (
               <div
                 key={ufItem.label}
                 className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1.5"
               >
-                <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 block">
-                  {ufItem.label}
-                </span>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-black text-slate-700 dark:text-slate-200">
+                    {ufItem.label}
+                  </span>
+                  {renderDrilldownBtn(ufItem.key, ufItem.label, 'ICMS Bruto por embarque')}
+                </div>
                 <div>
                   <span className="text-[9.5px] uppercase text-slate-400 block">Bruto Total (Info)</span>
                   <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -782,9 +916,12 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
             ))}
 
             <div className="p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1.5">
-              <span className="text-[11px] font-black text-rose-800 dark:text-rose-200 block">
-                Total ICMS (Todas UFs)
-              </span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-black text-rose-800 dark:text-rose-200">
+                  Total ICMS (Todas UFs)
+                </span>
+                {renderDrilldownBtn('icms_total', 'Total ICMS (Todas UFs)', 'ICMS Bruto por embarque')}
+              </div>
               <div>
                 <span className="text-[9.5px] uppercase text-slate-500 dark:text-slate-400 block">
                   Total ICMS Bruto (Info)
@@ -858,7 +995,10 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {/* 1. Pedágio */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">(-) Pedágio</span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400">(-) Pedágio</span>
+              {renderDrilldownBtn('pedagio', 'Pedágio', 'Exclui pedágio pago p/ cliente')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.pedagioTotal)}
             </span>
@@ -867,10 +1007,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 2. Seguro RCV (0,0125%) */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <Shield className="w-3 h-3 text-blue-500" />
-              (-) Seguro RCV
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <Shield className="w-3 h-3 text-blue-500" />
+                (-) Seguro RCV
+              </span>
+              {renderDrilldownBtn('seguro_rcv', 'Seguro RCV', 'Alíquota 0,0125%')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.seguroRcvTotal)}
             </span>
@@ -879,10 +1022,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 3. Seguro Acidente */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <Shield className="w-3 h-3 text-amber-500" />
-              (-) Seguro Acidente
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <Shield className="w-3 h-3 text-amber-500" />
+                (-) Seguro Acidente
+              </span>
+              {renderDrilldownBtn('seguro_acidente', 'Seguro Acidente', 'Alíquota 0,0125%')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.seguroAcidenteTotal)}
             </span>
@@ -891,10 +1037,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 4. Seguro Roubo */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <Shield className="w-3 h-3 text-rose-500" />
-              (-) Seguro Roubo
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <Shield className="w-3 h-3 text-rose-500" />
+                (-) Seguro Roubo
+              </span>
+              {renderDrilldownBtn('seguro_roubo', 'Seguro Roubo', 'Alíquota 0,0125%')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.seguroRouboTotal)}
             </span>
@@ -932,10 +1081,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 6. CIOT */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <DollarSign className="w-3 h-3 text-indigo-500" />
-              (-) CIOT
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <DollarSign className="w-3 h-3 text-indigo-500" />
+                (-) CIOT
+              </span>
+              {renderDrilldownBtn('ciot', 'CIOT', '0,20% s/ Frete Mot.')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.ciotTotal)}
             </span>
@@ -944,10 +1096,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 7. GR */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <ShieldAlert className="w-3 h-3 text-orange-500" />
-              (-) GR (Gerenc. Risco)
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <ShieldAlert className="w-3 h-3 text-orange-500" />
+                (-) GR (Gerenc. Risco)
+              </span>
+              {renderDrilldownBtn('gr', 'GR (Gerenc. Risco)', 'Consultas no período')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.grTotal)}
             </span>
@@ -956,10 +1111,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 8. Bônus por Veículo */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <Award className="w-3 h-3 text-purple-500" />
-              (-) Bônus por Veículo
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <Award className="w-3 h-3 text-purple-500" />
+                (-) Bônus por Veículo
+              </span>
+              {renderDrilldownBtn('bonus_veiculo', 'Bônus por Veículo', 'Bônus operacional / usina')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.bonusPorVeiculoTotal)}
             </span>
@@ -968,10 +1126,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 9. Prejuízo */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <AlertTriangle className="w-3 h-3 text-rose-500" />
-              (-) Prejuízo
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3 text-rose-500" />
+                (-) Prejuízo
+              </span>
+              {renderDrilldownBtn('prejuizo', 'Prejuízo', 'Prejuízos no período')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.prejuizoTotal)}
             </span>
@@ -980,10 +1141,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           {/* 10. Total Comissões */}
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700">
-            <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
-              <Users className="w-3 h-3 text-cyan-500" />
-              (-) Total Comissões
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                <Users className="w-3 h-3 text-cyan-500" />
+                (-) Total Comissões
+              </span>
+              {renderDrilldownBtn('total_comissoes', 'Total Comissões', 'Comissões por embarque')}
+            </div>
             <span className="text-base font-black text-rose-600 dark:text-rose-400 mt-1 block">
               {formatCurrency(calc.totalComissoes)}
             </span>
@@ -1023,6 +1187,14 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           </div>
         </div>
       </div>
+
+      <FinancialFieldBreakdownModal
+        isOpen={Boolean(activeBreakdown)}
+        onClose={() => setActiveBreakdown(null)}
+        title={activeBreakdown?.title || ''}
+        subtitle={activeBreakdown?.subtitle}
+        entries={activeBreakdown ? (calc.breakdowns[activeBreakdown.key] || []) : []}
+      />
     </div>
   );
 };

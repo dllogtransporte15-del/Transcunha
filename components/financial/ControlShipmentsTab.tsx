@@ -80,6 +80,12 @@ interface ControlShipmentsTabProps {
   branches?: Branch[];
   stays?: StayRecord[];
   onNavigateToFiscal?: () => void;
+  sharedPeriodFilter?: StandardPeriodFilter;
+  sharedCustomStartDate?: string;
+  sharedCustomEndDate?: string;
+  onSharedPeriodFilterChange?: (val: StandardPeriodFilter) => void;
+  onSharedCustomStartDateChange?: (val: string) => void;
+  onSharedCustomEndDateChange?: (val: string) => void;
 }
 
 export interface TranscunhaBranchInfo {
@@ -554,6 +560,12 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   branches = [],
   stays = [],
   onNavigateToFiscal,
+  sharedPeriodFilter,
+  sharedCustomStartDate,
+  sharedCustomEndDate,
+  onSharedPeriodFilterChange,
+  onSharedCustomStartDateChange,
+  onSharedCustomEndDateChange,
 }) => {
   // Estado de dados mapeados e carregamento
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
@@ -593,12 +605,27 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     };
   }, []);
 
-  // Filtros e busca (rolagem contínua por período, sem quebra de páginas)
+  // Filtros e busca (sincronizado com o filtro global do Financeiro)
   const [searchTerm, setSearchTerm] = useState('');
-  const [periodFilter, setPeriodFilter] = useState<StandardPeriodFilter>('mes');
+  const [localPeriodFilter, setLocalPeriodFilter] = useState<StandardPeriodFilter>(sharedPeriodFilter ?? 'mes');
   const [dateFilterBasis, setDateFilterBasis] = useState<'smart' | 'emission' | 'boarding'>('smart');
-  const [customStartDate, setCustomStartDate] = useState<string>('');
-  const [customEndDate, setCustomEndDate] = useState<string>('');
+  const [localCustomStartDate, setLocalCustomStartDate] = useState<string>(sharedCustomStartDate ?? '');
+  const [localCustomEndDate, setLocalCustomEndDate] = useState<string>(sharedCustomEndDate ?? '');
+  const periodFilter = sharedPeriodFilter ?? localPeriodFilter;
+  const customStartDate = sharedCustomStartDate ?? localCustomStartDate;
+  const customEndDate = sharedCustomEndDate ?? localCustomEndDate;
+  const setPeriodFilter = (val: StandardPeriodFilter) => {
+    setLocalPeriodFilter(val);
+    onSharedPeriodFilterChange?.(val);
+  };
+  const setCustomStartDate = (val: string) => {
+    setLocalCustomStartDate(val);
+    onSharedCustomStartDateChange?.(val);
+  };
+  const setCustomEndDate = (val: string) => {
+    setLocalCustomEndDate(val);
+    onSharedCustomEndDateChange?.(val);
+  };
   const [showDatePickerPopup, setShowDatePickerPopup] = useState<boolean>(false);
   const [statusFilter, setStatusFilter] = useState('all');
   const [saldoFilter, setSaldoFilter] = useState('all');
@@ -1297,24 +1324,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           return opExp.icms || 0;
         })(),
 
-        // 2. DÉBITO PIS/CONFINS = Imposto Federal (Composição das Deduções)
-        debitoPisCofins: (() => {
-          // 1. Respeita edição manual (isFederalTaxManual) — mesma prioridade do painel
-          if (s.isFederalTaxManual === true || s.realProfitData?.isFederalTaxManual === true || (s.documents as any)?.is_federal_tax_manual === true) {
-            const manualVal = s.realProfitData?.federalTax !== undefined
-              ? s.realProfitData.federalTax
-              : ((s as any).federalTax !== undefined
-                  ? Number((s as any).federalTax)
-                  : (Number((s.documents as any)?.federal_tax) || Number((s.documents as any)?.imposto_federal) || 0));
-            return manualVal;
-          }
-          // 2. Se houver valor explicitamente salvo no realProfitData
-          if (s.realProfitData?.federalTax !== undefined && s.realProfitData.federalTax !== null) {
-            return s.realProfitData.federalTax;
-          }
-          // 3. Informação puxada do campo "Imposto Federal" via motor de despesas operacionais (0 em Exportação; Simples/PF/PJ em Mercado Interno)
-          return opExp.impostoFederal || 0;
-        })(),
+        // 2. DÉBITO PIS/CONFINS = Imposto Federal (Composição das Deduções — mesma fonte única do painel CT-e e Resultados 1/2)
+        // opExp.impostoFederal já respeita edição manual (isFederalTaxManual), zera em Exportação e apura PJ/Simples/PF em Mercado Interno.
+        debitoPisCofins: Number(opExp.impostoFederal ?? 0),
 
         // 3. CREDITO PIS/CONFINS = Crédito Gerado (Card CRÉDITO GERADO / Exportação / Ajuste Manual)
         creditoPisCofins: (() => {

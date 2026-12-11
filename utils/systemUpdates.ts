@@ -27,6 +27,58 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_11_v2_120_2',
+    version: 'v2.120.2',
+    date: '11/12/2026',
+    title: 'Correção na Soma de PIS/COFINS (Imposto Federal) no 1º e 2º Resultado Financeiro',
+    summary: 'Corrigida a divergência de PIS/COFINS entre a Planilha de Controladoria e os Resultados Financeiros 1 e 2: embarques com Imposto Federal zerado (como cargas de Exportação) estavam caindo indevidamente no fallback de 3,65% sobre o frete bruto.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Paridade 100% de PIS/COFINS com a Planilha de Controladoria',
+        description: 'Removido o fallback automático de 3,65% quando exp.impostoFederal é R$ 0,00 (Exportação/Isentos) no 1º e 2º Resultado Financeiro, garantindo que o valor somado de PIS/COFINS bata exatamente com a coluna DÉBITO PIS/COFINS da Planilha de Embarques.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_10_v2_120_1',
+    version: 'v2.120.1',
+    date: '10/12/2026',
+    title: 'Período Global Fixado ao Navegar Entre Abas do Módulo Financeiro',
+    summary: 'O filtro de período selecionado no cabeçalho do Módulo Financeiro (Todos, Ano, Dia, Semana, Mensal, Mês Anterior ou Personalizado) agora permanece fixado e sincronizado automaticamente ao navegar entre todas as abas inferiores.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Sincronização Bidirecional de Período em Todas as Abas Financeiras',
+        description: 'Ao selecionar um período no cabeçalho do Financeiro (ou em qualquer barra interna), Contas a Pagar, Notas Fiscais, Contas a Receber, 1º Resultado, 2º Resultado, 3º Resultado e Planilha de Embarques passam a exibir os resultados exatamente do período fixado, preservado inclusive durante a sessão.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_10_v2_120_0',
+    version: 'v2.120.0',
+    date: '10/12/2026',
+    title: 'Resultados Financeiros 1 e 2: Pedágio Pago p/ Cliente, Seguros Separados e Detalhamento por Embarque',
+    summary: 'Aprimorados os painéis de 1º e 2º Resultado Financeiro para excluir pedágios pagos diretamente pelo cliente da soma de pedágio, separar Taxa de Acidente (0,0125%) e Taxa de Roubo (0,0125%) em ambos os resultados e incluir botão de detalhamento em cada campo listando os embarques e valores do período filtrado.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Pedágio Pago pelo Cliente Fora dos Totais de Pedágio (1º e 2º Resultado)',
+        description: 'Quando a carga estiver configurada como "+ Pedágio" (pago diretamente pelo cliente ao motorista), o valor do vale-pedágio não é mais somado nos totalizadores de pedágio do 1º e do 2º Resultado Financeiro.'
+      },
+      {
+        category: 'improvement',
+        title: 'Separação de Seguro Acidente (0,0125%) e Seguro Roubo (0,0125%)',
+        description: 'O 1º Resultado Financeiro agora exibe separadamente Seguro Acidente (0,0125%) e Seguro Roubo (0,0125%), alinhado exatamente ao padrão do 2º Resultado.'
+      },
+      {
+        category: 'feature',
+        title: 'Botão de Detalhamento por Embarque em Todos os Campos',
+        description: 'Cada card de informação do 1º e do 2º Resultado (PIS/COFINS, ICMS por UF, Pedágio, INSS, GR, Seguros, CIOT, Comissões, Adiantamento, Saldo, Faturamento, etc.) agora conta com botão para abrir a lista completa dos embarques e valores que compõem aquele total no período filtrado.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_09_v2_119_9',
     version: 'v2.119.9',
     date: '09/12/2026',

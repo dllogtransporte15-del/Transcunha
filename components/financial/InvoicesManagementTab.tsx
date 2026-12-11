@@ -73,6 +73,12 @@ export interface InvoicesManagementTabProps {
   currentUser?: User | null;
   onNavigateToPayables?: () => void;
   onOpenSettlement?: (invoice: FinancialInvoice) => void;
+  sharedPeriodFilter?: StandardPeriodFilter;
+  sharedCustomStartDate?: string;
+  sharedCustomEndDate?: string;
+  onSharedPeriodFilterChange?: (val: StandardPeriodFilter) => void;
+  onSharedCustomStartDateChange?: (val: string) => void;
+  onSharedCustomEndDateChange?: (val: string) => void;
 }
 
 const NATURE_CONFIG: Record<InvoiceCostNature, { label: string; icon: React.ElementType; badgeClass: string }> = {
@@ -130,7 +136,13 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
   users = [],
   currentUser,
   onNavigateToPayables,
-  onOpenSettlement
+  onOpenSettlement,
+  sharedPeriodFilter,
+  sharedCustomStartDate,
+  sharedCustomEndDate,
+  onSharedPeriodFilterChange,
+  onSharedCustomStartDateChange,
+  onSharedCustomEndDateChange,
 }) => {
   // State: Dados principais
   const [invoices, setInvoices] = useState<FinancialInvoice[]>([]);
@@ -150,10 +162,25 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
   const [costCenterFilter, setCostCenterFilter] = useState<string>('all');
   const [userFilter, setUserFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [periodPreset, setPeriodPreset] = useState<StandardPeriodFilter>('hoje');
+  const [localPeriodPreset, setLocalPeriodPreset] = useState<StandardPeriodFilter>(sharedPeriodFilter ?? 'hoje');
   const [dateBasis, setDateBasis] = useState<'issue' | 'due' | 'created'>('issue');
-  const [customStartDate, setCustomStartDate] = useState('');
-  const [customEndDate, setCustomEndDate] = useState('');
+  const [localCustomStartDate, setLocalCustomStartDate] = useState(sharedCustomStartDate ?? '');
+  const [localCustomEndDate, setLocalCustomEndDate] = useState(sharedCustomEndDate ?? '');
+  const periodPreset = sharedPeriodFilter ?? localPeriodPreset;
+  const customStartDate = sharedCustomStartDate ?? localCustomStartDate;
+  const customEndDate = sharedCustomEndDate ?? localCustomEndDate;
+  const setPeriodPreset = (val: StandardPeriodFilter) => {
+    setLocalPeriodPreset(val);
+    onSharedPeriodFilterChange?.(val);
+  };
+  const setCustomStartDate = (val: string) => {
+    setLocalCustomStartDate(val);
+    onSharedCustomStartDateChange?.(val);
+  };
+  const setCustomEndDate = (val: string) => {
+    setLocalCustomEndDate(val);
+    onSharedCustomEndDateChange?.(val);
+  };
   const [onlyDuplicatesFilter, setOnlyDuplicatesFilter] = useState(false);
 
   // State: Modais

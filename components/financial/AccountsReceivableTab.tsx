@@ -82,6 +82,12 @@ interface AccountsReceivableTabProps {
   clients?: Client[];
   users?: User[];
   currentUser?: User | null;
+  sharedPeriodFilter?: StandardPeriodFilter;
+  sharedCustomStartDate?: string;
+  sharedCustomEndDate?: string;
+  onSharedPeriodFilterChange?: (val: StandardPeriodFilter) => void;
+  onSharedCustomStartDateChange?: (val: string) => void;
+  onSharedCustomEndDateChange?: (val: string) => void;
 }
 
 const STORAGE_CTE_RECEIVABLES_STATUS_KEY = 'transcunha_cte_receivables_status_v1';
@@ -96,6 +102,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   clients = [],
   users = [],
   currentUser,
+  sharedPeriodFilter,
+  sharedCustomStartDate,
+  sharedCustomEndDate,
+  onSharedPeriodFilterChange,
+  onSharedCustomStartDateChange,
+  onSharedCustomEndDateChange,
 }) => {
   // Sub-abas de Contas a Receber
   const [activeSection, setActiveSection] = useState<'all' | 'cte' | 'manual'>('all');
@@ -106,10 +118,25 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const [selectedClientId, setSelectedClientId] = useState<string>('all');
   const [cteSearchNumber, setCteSearchNumber] = useState('');
 
-  // Filtro de Período
-  const [periodPreset, setPeriodPreset] = useState<StandardPeriodFilter>('todos');
-  const [customStartDate, setCustomStartDate] = useState('');
-  const [customEndDate, setCustomEndDate] = useState('');
+  // Filtro de Período (sincronizado com o filtro global do Financeiro)
+  const [localPeriodPreset, setLocalPeriodPreset] = useState<StandardPeriodFilter>(sharedPeriodFilter ?? 'todos');
+  const [localCustomStartDate, setLocalCustomStartDate] = useState(sharedCustomStartDate ?? '');
+  const [localCustomEndDate, setLocalCustomEndDate] = useState(sharedCustomEndDate ?? '');
+  const periodPreset = sharedPeriodFilter ?? localPeriodPreset;
+  const customStartDate = sharedCustomStartDate ?? localCustomStartDate;
+  const customEndDate = sharedCustomEndDate ?? localCustomEndDate;
+  const setPeriodPreset = (val: StandardPeriodFilter) => {
+    setLocalPeriodPreset(val);
+    onSharedPeriodFilterChange?.(val);
+  };
+  const setCustomStartDate = (val: string) => {
+    setLocalCustomStartDate(val);
+    onSharedCustomStartDateChange?.(val);
+  };
+  const setCustomEndDate = (val: string) => {
+    setLocalCustomEndDate(val);
+    onSharedCustomEndDateChange?.(val);
+  };
 
   // Status de Baixa de CT-e em cache local
   const [cteStatusOverrides, setCteStatusOverrides] = useState<Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>>(() => {

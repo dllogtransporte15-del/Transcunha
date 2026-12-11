@@ -454,13 +454,39 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     };
   }, [isDemo, users, activeTab]);
 
-  // Filtro de período para os KPIs do cabeçalho (padrão: Mês Atual)
-  const [summaryPeriod, setSummaryPeriod] = useState<StandardPeriodFilter>('mes');
+  // Filtro de período global do Módulo Financeiro (fixado ao navegar entre todas as abas)
+  const [summaryPeriod, setSummaryPeriod] = useState<StandardPeriodFilter>(() => {
+    try {
+      const saved = sessionStorage.getItem('transcunha_fin_period_v1') as StandardPeriodFilter | null;
+      if (saved && ['todos', 'ano', 'hoje', 'semana', 'mes', 'mes_anterior', 'personalizado'].includes(saved)) {
+        return saved;
+      }
+    } catch {}
+    return 'mes';
+  });
   const [summaryCustomStart, setSummaryCustomStart] = useState<string>(() => {
+    try {
+      const saved = sessionStorage.getItem('transcunha_fin_custom_start_v1');
+      if (saved) return saved;
+    } catch {}
     const now = new Date();
     return toLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
   });
-  const [summaryCustomEnd, setSummaryCustomEnd] = useState<string>(() => toLocalYmd(new Date()));
+  const [summaryCustomEnd, setSummaryCustomEnd] = useState<string>(() => {
+    try {
+      const saved = sessionStorage.getItem('transcunha_fin_custom_end_v1');
+      if (saved) return saved;
+    } catch {}
+    return toLocalYmd(new Date());
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('transcunha_fin_period_v1', summaryPeriod);
+      sessionStorage.setItem('transcunha_fin_custom_start_v1', summaryCustomStart);
+      sessionStorage.setItem('transcunha_fin_custom_end_v1', summaryCustomEnd);
+    } catch {}
+  }, [summaryPeriod, summaryCustomStart, summaryCustomEnd]);
 
   const summaryDateRange = useMemo<{ startDate: string | null; endDate: string | null }>(() => {
     return getStandardPeriodRange(summaryPeriod, summaryCustomStart, summaryCustomEnd);
@@ -937,6 +963,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             branches={effectiveBranches}
             currentUser={_currentUser}
             initialSection={urlTab === 'invoices' ? 'invoices' : 'all'}
+            sharedPeriodFilter={summaryPeriod}
+            sharedCustomStartDate={summaryCustomStart}
+            sharedCustomEndDate={summaryCustomEnd}
+            onSharedPeriodFilterChange={setSummaryPeriod}
+            onSharedCustomStartDateChange={setSummaryCustomStart}
+            onSharedCustomEndDateChange={setSummaryCustomEnd}
           />
         )}
 
@@ -950,6 +982,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             clients={effectiveClients}
             users={effectiveUsers}
             currentUser={_currentUser}
+            sharedPeriodFilter={summaryPeriod}
+            sharedCustomStartDate={summaryCustomStart}
+            sharedCustomEndDate={summaryCustomEnd}
+            onSharedPeriodFilterChange={setSummaryPeriod}
+            onSharedCustomStartDateChange={setSummaryCustomStart}
+            onSharedCustomEndDateChange={setSummaryCustomEnd}
           />
         )}
 
@@ -976,6 +1014,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             branches={effectiveBranches}
             stays={effectiveStays}
             currentUser={_currentUser}
+            sharedPeriodFilter={summaryPeriod}
+            sharedCustomStartDate={summaryCustomStart}
+            sharedCustomEndDate={summaryCustomEnd}
+            onSharedPeriodFilterChange={setSummaryPeriod}
+            onSharedCustomStartDateChange={setSummaryCustomStart}
+            onSharedCustomEndDateChange={setSummaryCustomEnd}
           />
         )}
 
@@ -988,6 +1032,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             users={effectiveUsers}
             branches={effectiveBranches}
             stays={effectiveStays}
+            sharedPeriodFilter={summaryPeriod}
+            sharedCustomStartDate={summaryCustomStart}
+            sharedCustomEndDate={summaryCustomEnd}
+            onSharedPeriodFilterChange={setSummaryPeriod}
+            onSharedCustomStartDateChange={setSummaryCustomStart}
+            onSharedCustomEndDateChange={setSummaryCustomEnd}
           />
         )}
 
@@ -997,6 +1047,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             shipments={effectiveShipments}
             cargos={effectiveCargos}
             transactions={effectiveTransactions}
+            sharedPeriodFilter={summaryPeriod}
+            sharedCustomStartDate={summaryCustomStart}
+            sharedCustomEndDate={summaryCustomEnd}
+            onSharedPeriodFilterChange={setSummaryPeriod}
+            onSharedCustomStartDateChange={setSummaryCustomStart}
+            onSharedCustomEndDateChange={setSummaryCustomEnd}
           />
         )}
 
@@ -1014,6 +1070,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             branches={effectiveBranches}
             stays={effectiveStays}
             onNavigateToFiscal={() => handleTabChange('control-fiscal')}
+            sharedPeriodFilter={summaryPeriod}
+            sharedCustomStartDate={summaryCustomStart}
+            sharedCustomEndDate={summaryCustomEnd}
+            onSharedPeriodFilterChange={setSummaryPeriod}
+            onSharedCustomStartDateChange={setSummaryCustomStart}
+            onSharedCustomEndDateChange={setSummaryCustomEnd}
           />
         )}
 
