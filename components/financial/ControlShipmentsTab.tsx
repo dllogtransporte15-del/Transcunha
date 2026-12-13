@@ -7,7 +7,7 @@ import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { calculateRoadDistanceKm } from '../../utils/distance';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
-import { resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
+import { resolveShipmentIcmsGuiaAntecipada, BILLING_BRANCH_OPTIONS } from '../../utils/billingBranch';
 import type { StayRecord } from '../../utils/toolStorage';
 import { fetchProducts, fetchOwners, fetchVehicles } from '../../lib/db';
 import type { ShipmentControlItem } from '../../utils/financialCalculations';
@@ -67,6 +67,8 @@ import { getShipmentOcNumber } from '../../utils/ocParser';
 import { isGoiasOrigin, isMinasOrigin, isSpOrigin } from '../../utils/pdfGenerator';
 import { ControlFiscalModal } from './ControlFiscalModal';
 import { getFiscalDocuments, getFiscalKpisSummary, subscribeToFiscalControl } from '../../services/fiscalControlService';
+import { computeFinancialParityReport } from '../../utils/financialParityChecker';
+import { FinancialParityBanner } from './FinancialParityBanner';
 
 interface ControlShipmentsTabProps {
   items: ShipmentControlItem[];
@@ -80,6 +82,7 @@ interface ControlShipmentsTabProps {
   owners?: Owner[];
   branches?: Branch[];
   stays?: StayRecord[];
+  onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => Promise<void> | void;
   onNavigateToFiscal?: () => void;
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
@@ -561,6 +564,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   owners: propOwners = [],
   branches = [],
   stays = [],
+  onUpdateShipmentData,
   onNavigateToFiscal,
   sharedPeriodFilter,
   sharedCustomStartDate,
@@ -633,7 +637,10 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   const [saldoFilter, setSaldoFilter] = useState('all');
   const [columnFilters, setColumnFilters] = useState<Record<string, string[]>>({});
   const [openFilterColumnKey, setOpenFilterColumnKey] = useState<string | null>(null);
+  const [filterPopoverPos, setFilterPopoverPos] = useState<{ top: number; left: number } | null>(null);
+  const [draftFilterSelection, setDraftFilterSelection] = useState<string[] | undefined>(undefined);
   const [filterSearchQuery, setFilterSearchQuery] = useState<string>('');
+  const filterSearchInputRef = useRef<HTMLInputElement>(null);
   const [showFilterRow, setShowFilterRow] = useState<boolean>(true);
   const [onlyWithCte, setOnlyWithCte] = useState<boolean>(true);
   const [viewMode, setViewMode] = useState<'full' | 'summary'>('full');
@@ -706,16 +713,47 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     };
   }, [showDatePickerPopup]);
 
-  // Fechamento do popover de filtro de coluna ao clicar fora ou pressionar Escape
+  // Aplica o rascunho do filtro de coluna preservando a posição de rolagem horizontal da tabela
+  const applyDraftColumnFilter = useCallback((colKey: string | null, draftVal: string[] | undefined) => {
+    if (!colKey) return;
+    const savedScrollLeft = tableContainerRef.current?.scrollLeft ?? 0;
+    const savedScrollTop = tableContainerRef.current?.scrollTop ?? 0;
+    setColumnFilters(prev => {
+      if (draftVal === undefined) {
+        if (!(colKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[colKey];
+        return next;
+      }
+      return { ...prev, [colKey]: draftVal };
+    });
+    setOpenFilterColumnKey(null);
+    setFilterPopoverPos(null);
+    requestAnimationFrame(() => {
+      if (tableContainerRef.current) {
+        tableContainerRef.current.scrollLeft = savedScrollLeft;
+        tableContainerRef.current.scrollTop = savedScrollTop;
+      }
+    });
+  }, []);
+
+  // Fechamento do popover de filtro de coluna ao clicar fora (aplica seleção) ou pressionar Escape (cancela)
   useEffect(() => {
     if (!openFilterColumnKey) return;
+    // Foca o campo de busca sem rolar a página
+    requestAnimationFrame(() => {
+      filterSearchInputRef.current?.focus({ preventScroll: true });
+    });
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest('[data-filter-popover="true"]')) return;
-      setOpenFilterColumnKey(null);
+      applyDraftColumnFilter(openFilterColumnKey, draftFilterSelection);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenFilterColumnKey(null);
+      if (e.key === 'Escape') {
+        setOpenFilterColumnKey(null);
+        setFilterPopoverPos(null);
+      }
     };
     window.addEventListener('mousedown', handleClickOutside);
     window.addEventListener('keydown', handleKeyDown);
@@ -723,7 +761,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       window.removeEventListener('mousedown', handleClickOutside);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [openFilterColumnKey]);
+  }, [openFilterColumnKey, draftFilterSelection, applyDraftColumnFilter]);
 
   // Helper para identificar embarques cancelados
   const isShipmentCancelled = useCallback((s: Shipment): boolean => {
@@ -824,6 +862,20 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
   const productMap = useMemo(() => new Map(effectiveProducts.map(p => [p.id, p])), [effectiveProducts]);
   const cargoMap = useMemo(() => new Map(cargos.map(c => [c.id, c])), [cargos]);
+  const shipmentByIdMap = useMemo(() => new Map(shipments.map(s => [s.id, s])), [shipments]);
+
+  // Auditoria de sincronia entre a Planilha Controladoria e os Resultados Financeiros (1º e 2º)
+  const parityReport = useMemo(() => {
+    const range = getStandardPeriodRange(periodFilter, customStartDate, customEndDate);
+    return computeFinancialParityReport({
+      shipments,
+      cargos,
+      branches,
+      stays,
+      startDate: range.startDate || '',
+      endDate: range.endDate || '',
+    });
+  }, [shipments, cargos, branches, stays, periodFilter, customStartDate, customEndDate]);
   const clientMap = useMemo(() => new Map(clients.map(c => [c.id, c.razaoSocial || c.nomeFantasia || ''])), [clients]);
   const clientObjMap = useMemo(() => new Map(clients.map(c => [c.id, c])), [clients]);
   const userMap = useMemo(() => new Map(users.map(u => [u.id, u.name])), [users]);
@@ -1331,8 +1383,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         // 1b. GUIA ICMS: Guia Antecipada (origem em UF sem filial ativa) vs Apuração Filial — sincronizado com 1º e 2º Resultado
         guiaIcms: (() => {
           const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
+          const branchLabel = tcBranch.uf === 'MG' ? 'MATRIZ MG' : `FILIAL ${tcBranch.uf}`;
           if (guiaInfo.isGuiaAntecipada) {
-            return `GUIA ANTECIPADA${guiaInfo.originUf ? ` (${guiaInfo.originUf})` : ''}`;
+            return `GUIA ANTECIPADA (${guiaInfo.originUf ? `${guiaInfo.originUf} • ` : ''}${branchLabel})`;
           }
           return `APURAÇÃO FILIAL (${tcBranch.uf})`;
         })(),
@@ -2048,7 +2101,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 <th colSpan={9} className={`${isDark ? 'bg-gradient-to-r from-cyan-700 to-cyan-600' : 'bg-[#006e82]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Carga, Pedido & Logística</th>
                 <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-slate-700 to-slate-600' : 'bg-[#475569]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Cadastros & Controles</th>
                 <th colSpan={8} className={`${isDark ? 'bg-gradient-to-r from-amber-600 to-amber-500' : 'bg-[#b45309]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Tomador, Rota & Pesagem</th>
-                <th colSpan={7} className={`${isDark ? 'bg-gradient-to-r from-purple-700 to-purple-600' : 'bg-[#6b21a8]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Impostos & Deduções</th>
+                <th colSpan={9} className={`${isDark ? 'bg-gradient-to-r from-purple-700 to-purple-600' : 'bg-[#6b21a8]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Impostos & Deduções</th>
                 <th colSpan={5} className={`${isDark ? 'bg-gradient-to-r from-indigo-700 to-indigo-600' : 'bg-[#3730a3]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Frete & Acerto Motorista</th>
                 <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-emerald-700 to-emerald-600' : 'bg-[#15803d]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Adiantamentos & Saldo</th>
                 <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-rose-700 to-rose-600' : 'bg-[#9f1239]'} text-white py-2.5 px-3 shadow-xs drop-shadow-sm font-black`}>Fechamento, CIOT, Quebra & Valor Total</th>
@@ -2067,17 +2120,31 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                     ? `sticky left-[140px] z-40 ${isDark ? 'bg-slate-900 border-r-2 border-indigo-500/80 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.3)]' : 'bg-[#004b87] text-yellow-300 border-r-2 border-black'} w-[75px] min-w-[75px] max-w-[75px]` 
                     : (col.width || 'min-w-[85px]');
 
+                  const isParityDivergent = parityReport.divergentColKeys.has(col.key as string);
+                  const parityFieldInfo = isParityDivergent
+                    ? parityReport.fields.find(f => f.spreadsheetColKey === (col.key as string) && f.isDivergent)
+                    : undefined;
+
                   return (
                     <th 
                       key={col.key}
                       onClick={() => handleSort(col.key)}
                       className={`px-1.5 py-1.5 border-r ${isDark ? 'border-slate-800 hover:bg-indigo-950/70 hover:text-indigo-300' : 'border-black/30 hover:bg-[#00386b] text-white font-black'} cursor-pointer transition-all select-none whitespace-normal text-center align-middle ${stickyClass} ${
                         isSorted ? (isDark ? 'bg-indigo-900/40 text-indigo-300 ring-1 ring-inset ring-indigo-500/40' : 'bg-[#00386b] text-yellow-300 ring-1 ring-inset ring-yellow-400') : ''
-                      }`}
-                      title={col.key === 'cteHoras' ? `CT-e: Ordenação ${sortConfig?.direction === 'asc' ? 'Crescente (▲)' : 'Decrescente (▼)'}. Clique para alternar.` : (col.tooltip || col.label)}
+                      } ${isParityDivergent ? 'ring-1 ring-inset ring-amber-400/80' : ''}`}
+                      title={
+                        parityFieldInfo
+                          ? `⚠ DIVERGÊNCIA COM RESULTADO FINANCEIRO: Planilha R$ ${parityFieldInfo.spreadsheetValue.toFixed(2)} vs Resultado R$ ${parityFieldInfo.resultValue.toFixed(2)} (Dif: R$ ${parityFieldInfo.diff.toFixed(2)})`
+                          : (col.key === 'cteHoras' ? `CT-e: Ordenação ${sortConfig?.direction === 'asc' ? 'Crescente (▲)' : 'Decrescente (▼)'}. Clique para alternar.` : (col.tooltip || col.label))
+                      }
                     >
                       <div className="flex items-center justify-center gap-1 text-center whitespace-normal leading-[1.15]">
                         <span className="break-words font-black tracking-tight">{col.label}</span>
+                        {isParityDivergent && (
+                          <span className="text-amber-400 font-black text-[10px] shrink-0" title="Campo com divergência em relação aos Resultados Financeiros">
+                            ⚠
+                          </span>
+                        )}
                         {isSorted && (
                           <span className="text-amber-300 font-black text-xs shrink-0 drop-shadow-sm">
                             {sortConfig.direction === 'asc' ? '▲' : '▼'}
@@ -2159,8 +2226,22 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setOpenFilterColumnKey(prev => prev === col.key ? null : col.key);
+                              if (openFilterColumnKey === col.key) {
+                                applyDraftColumnFilter(col.key, draftFilterSelection);
+                                return;
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const popoverWidth = 285;
+                              const popoverHeight = 360;
+                              const left = Math.max(8, Math.min(rect.left, window.innerWidth - popoverWidth - 8));
+                              const spaceBelow = window.innerHeight - rect.bottom;
+                              const top = spaceBelow >= popoverHeight || spaceBelow >= 220
+                                ? rect.bottom + 4
+                                : Math.max(8, rect.top - popoverHeight - 4);
+                              setFilterPopoverPos({ top, left });
+                              setDraftFilterSelection(columnFilters[col.key] !== undefined ? [...columnFilters[col.key]] : undefined);
                               setFilterSearchQuery('');
+                              setOpenFilterColumnKey(col.key);
                             }}
                             className={`w-full flex items-center justify-between gap-1 px-1.5 py-0.5 text-[10px] rounded border outline-none font-bold transition-all shadow-xs cursor-pointer truncate ${
                               isDark 
@@ -2182,88 +2263,93 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                             <span className="text-[8px] opacity-70 shrink-0">▼</span>
                           </button>
 
-                          {/* Popover de Múltipla Seleção */}
-                          {isOpen && (
-                            <div
-                              data-filter-popover="true"
-                              onClick={(e) => e.stopPropagation()}
-                              className={`absolute top-full mt-1 z-50 min-w-[230px] max-w-[290px] w-max rounded-xl shadow-2xl border p-2.5 text-left font-sans ${
-                                isDark 
-                                  ? 'bg-slate-900 border-slate-700 text-slate-100 shadow-2xl ring-1 ring-white/10' 
-                                  : 'bg-white border-slate-300 text-slate-900 shadow-2xl ring-1 ring-black/15'
-                              } ${colIdx > 40 ? 'right-0' : 'left-0'}`}
-                            >
-                              {/* Topo do Popover */}
-                              <div className={`flex items-center justify-between pb-1.5 mb-1.5 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'} gap-2`}>
-                                <div className="truncate">
-                                  <p className={`text-[11px] font-extrabold truncate ${isDark ? 'text-white' : 'text-slate-900'}`} title={col.label}>
-                                    {col.label}
-                                  </p>
-                                  <p className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                                    {isFiltered ? `${selectedList.length} de ${opts.length} selecionados` : `${opts.length} opções disponíveis`}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setOpenFilterColumnKey(null)}
-                                  className={`p-1 rounded-lg transition-colors cursor-pointer text-xs leading-none font-bold ${
+                          {/* Popover de Múltipla Seleção via Portal fixo (nunca desloca a tabela ao marcar/desmarcar) */}
+                          {isOpen && filterPopoverPos && typeof document !== 'undefined' && createPortal(
+                            (() => {
+                              const draftIsFiltered = draftFilterSelection !== undefined;
+                              const draftList = draftFilterSelection || [];
+                              const draftIsAllSelected = !draftIsFiltered || (opts.length > 0 && draftList.length === opts.length);
+                              const activeSearch = filterSearchQuery.trim();
+                              const filteredOpts = activeSearch
+                                ? opts.filter(o => normalize(o).includes(normalize(activeSearch)))
+                                : opts;
+                              const allFilteredChecked = filteredOpts.length > 0 && filteredOpts.every(o => !draftIsFiltered || draftList.includes(o));
+
+                              return (
+                                <div
+                                  data-filter-popover="true"
+                                  onClick={(e) => e.stopPropagation()}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  style={{
+                                    position: 'fixed',
+                                    top: `${filterPopoverPos.top}px`,
+                                    left: `${filterPopoverPos.left}px`,
+                                    zIndex: 9999999,
+                                  }}
+                                  className={`w-[280px] rounded-xl shadow-2xl border p-2.5 text-left font-sans ${
                                     isDark 
-                                      ? 'text-slate-400 hover:text-white hover:bg-slate-800' 
-                                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                                      ? 'bg-slate-900 border-slate-700 text-slate-100 shadow-2xl ring-1 ring-white/10' 
+                                      : 'bg-white border-slate-300 text-slate-900 shadow-2xl ring-1 ring-black/15'
                                   }`}
-                                  title="Fechar"
                                 >
-                                  ✕
-                                </button>
-                              </div>
+                                  {/* Topo do Popover */}
+                                  <div className={`flex items-center justify-between pb-1.5 mb-1.5 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'} gap-2`}>
+                                    <div className="truncate">
+                                      <p className={`text-[11px] font-extrabold truncate ${isDark ? 'text-white' : 'text-slate-900'}`} title={col.label}>
+                                        {col.label}
+                                      </p>
+                                      <p className={`text-[10px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                        {draftIsFiltered ? `${draftList.length} de ${opts.length} selecionados` : `${opts.length} opções disponíveis`}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenFilterColumnKey(null);
+                                        setFilterPopoverPos(null);
+                                      }}
+                                      className={`p-1 rounded-lg transition-colors cursor-pointer text-xs leading-none font-bold ${
+                                        isDark 
+                                          ? 'text-slate-400 hover:text-white hover:bg-slate-800' 
+                                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                                      }`}
+                                      title="Fechar sem alterar"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
 
-                              {/* Campo de Busca Rápida */}
-                              {opts.length > 5 && (
-                                <div className="mb-2">
-                                  <input
-                                    type="text"
-                                    autoFocus
-                                    value={filterSearchQuery}
-                                    onChange={(e) => setFilterSearchQuery(e.target.value)}
-                                    placeholder="Pesquisar opções..."
-                                    className={`w-full px-2 py-1 text-xs rounded-lg border outline-none font-sans font-medium ${
-                                      isDark 
-                                        ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-400 focus:border-indigo-500' 
-                                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-500 focus:border-blue-600 focus:bg-white'
-                                    }`}
-                                  />
-                                </div>
-                              )}
+                                  {/* Campo de Busca Rápida */}
+                                  {opts.length > 5 && (
+                                    <div className="mb-2">
+                                      <input
+                                        ref={filterSearchInputRef}
+                                        type="text"
+                                        value={filterSearchQuery}
+                                        onChange={(e) => setFilterSearchQuery(e.target.value)}
+                                        placeholder="Pesquisar opções..."
+                                        className={`w-full px-2 py-1 text-xs rounded-lg border outline-none font-sans font-medium ${
+                                          isDark 
+                                            ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-400 focus:border-indigo-500' 
+                                            : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-500 focus:border-blue-600 focus:bg-white'
+                                        }`}
+                                      />
+                                    </div>
+                                  )}
 
-                              {/* Ações Rápidas: Marcar Tudo / Desmarcar Tudo */}
-                              {(() => {
-                                const activeSearch = filterSearchQuery.trim();
-                                const currentFilteredOpts = activeSearch
-                                  ? opts.filter(o => normalize(o).includes(normalize(activeSearch)))
-                                  : opts;
-
-                                return (
+                                  {/* Ações Rápidas: Marcar Tudo / Desmarcar Tudo */}
                                   <div className={`flex items-center justify-between gap-1 mb-2 pb-1.5 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'} text-[10px]`}>
                                     <button
                                       type="button"
                                       onClick={() => {
                                         if (activeSearch) {
-                                          setColumnFilters(prev => {
-                                            const current = prev[col.key] !== undefined ? prev[col.key] : [...opts];
-                                            const combined = Array.from(new Set([...current, ...currentFilteredOpts]));
-                                            if (combined.length === opts.length) {
-                                              const next = { ...prev };
-                                              delete next[col.key];
-                                              return next;
-                                            }
-                                            return { ...prev, [col.key]: combined };
+                                          setDraftFilterSelection(prev => {
+                                            const current = prev !== undefined ? prev : [...opts];
+                                            const combined = Array.from(new Set([...current, ...filteredOpts]));
+                                            return combined.length === opts.length ? undefined : combined;
                                           });
                                         } else {
-                                          setColumnFilters(prev => {
-                                            const next = { ...prev };
-                                            delete next[col.key];
-                                            return next;
-                                          });
+                                          setDraftFilterSelection(undefined);
                                         }
                                       }}
                                       className={`px-2 py-0.5 rounded font-bold transition-colors cursor-pointer ${
@@ -2278,16 +2364,12 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                       type="button"
                                       onClick={() => {
                                         if (activeSearch) {
-                                          setColumnFilters(prev => {
-                                            const current = prev[col.key] !== undefined ? prev[col.key] : [...opts];
-                                            const remaining = current.filter(item => !currentFilteredOpts.includes(item));
-                                            return { ...prev, [col.key]: remaining };
+                                          setDraftFilterSelection(prev => {
+                                            const current = prev !== undefined ? prev : [...opts];
+                                            return current.filter(item => !filteredOpts.includes(item));
                                           });
                                         } else {
-                                          setColumnFilters(prev => ({
-                                            ...prev,
-                                            [col.key]: []
-                                          }));
+                                          setDraftFilterSelection([]);
                                         }
                                       }}
                                       className={`px-2 py-0.5 rounded font-bold transition-colors cursor-pointer ${
@@ -2299,165 +2381,120 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                       {activeSearch ? 'Desmarcar Filtrados' : 'Desmarcar Todos'}
                                     </button>
                                   </div>
-                                );
-                              })()}
 
-                              {/* Lista de Checkboxes */}
-                              <div className="max-h-52 overflow-y-auto space-y-0.5 pr-0.5 text-xs">
-                                {(() => {
-                                  const activeSearch = filterSearchQuery.trim();
-                                  const filteredOpts = activeSearch
-                                    ? opts.filter(o => normalize(o).includes(normalize(activeSearch)))
-                                    : opts;
-
-                                  const allFilteredChecked = filteredOpts.length > 0 && filteredOpts.every(o => !isFiltered || selectedList.includes(o));
-
-                                  return (
-                                    <>
-                                      {/* Opção Geral: (Selecionar Tudo) */}
-                                      <label className={`flex items-center gap-2 px-1.5 py-1 rounded cursor-pointer font-bold ${
-                                        isDark 
-                                          ? 'text-slate-100 hover:bg-slate-800/80' 
-                                          : 'text-slate-900 hover:bg-slate-100'
-                                      }`}>
-                                        <input
-                                          type="checkbox"
-                                          checked={activeSearch ? allFilteredChecked : isAllSelected}
-                                          onChange={(e) => {
-                                            const checked = e.target.checked;
-                                            if (activeSearch) {
-                                              setColumnFilters(prev => {
-                                                const current = prev[col.key] !== undefined ? prev[col.key] : [...opts];
-                                                let nextList: string[];
-                                                if (checked) {
-                                                  nextList = Array.from(new Set([...current, ...filteredOpts]));
-                                                } else {
-                                                  nextList = current.filter(item => !filteredOpts.includes(item));
-                                                }
-                                                if (nextList.length === opts.length) {
-                                                  const next = { ...prev };
-                                                  delete next[col.key];
-                                                  return next;
-                                                }
-                                                return { ...prev, [col.key]: nextList };
-                                              });
-                                            } else {
-                                              if (checked) {
-                                                setColumnFilters(prev => {
-                                                  const next = { ...prev };
-                                                  delete next[col.key];
-                                                  return next;
-                                                });
-                                              } else {
-                                                setColumnFilters(prev => ({ ...prev, [col.key]: [] }));
-                                              }
-                                            }
-                                          }}
-                                          className={`rounded w-3.5 h-3.5 cursor-pointer shrink-0 ${
-                                            isDark 
-                                              ? 'border-slate-600 bg-slate-800 text-indigo-500 focus:ring-indigo-500' 
-                                              : 'border-slate-400 bg-white text-blue-600 focus:ring-blue-500'
-                                          }`}
-                                        />
-                                        <span className="truncate">
-                                          {activeSearch ? '(Selecionar Filtrados)' : '(Selecionar Tudo)'}
-                                        </span>
-                                      </label>
-
-                                      {filteredOpts.length === 0 ? (
-                                        <p className={`text-[11px] italic py-2 text-center ${isDark ? 'text-slate-500' : 'text-slate-500'}`}>
-                                          Nenhuma opção encontrada
-                                        </p>
-                                      ) : (
-                                        filteredOpts.map(opt => {
-                                          const isChecked = !isFiltered ? true : selectedList.includes(opt);
-
-                                          return (
-                                            <label 
-                                              key={opt}
-                                              className={`flex items-center gap-2 px-1.5 py-1 rounded cursor-pointer transition-colors ${
-                                                isDark 
-                                                  ? 'text-slate-100 hover:bg-slate-800/80' 
-                                                  : 'text-slate-900 hover:bg-slate-100'
-                                              }`}
-                                              title={opt}
-                                            >
-                                              <input
-                                                type="checkbox"
-                                                checked={isChecked}
-                                                onChange={(e) => {
-                                                  const checked = e.target.checked;
-                                                  setColumnFilters(prev => {
-                                                    const current = prev[col.key] !== undefined ? prev[col.key] : [...opts];
-                                                    let nextList: string[];
-                                                    if (checked) {
-                                                      nextList = Array.from(new Set([...current, opt]));
-                                                    } else {
-                                                      nextList = current.filter(item => item !== opt);
-                                                    }
-
-                                                    // Se marcou todos os itens existentes, remove a chave para não pesar
-                                                    if (nextList.length === opts.length) {
-                                                      const updated = { ...prev };
-                                                      delete updated[col.key];
-                                                      return updated;
-                                                    }
-
-                                                    return { ...prev, [col.key]: nextList };
-                                                  });
-                                                }}
-                                                className={`rounded w-3.5 h-3.5 cursor-pointer shrink-0 ${
-                                                  isDark 
-                                                    ? 'border-slate-600 bg-slate-800 text-indigo-500 focus:ring-indigo-500' 
-                                                    : 'border-slate-400 bg-white text-blue-600 focus:ring-blue-500'
-                                                }`}
-                                              />
-                                              <span className={`truncate flex-1 font-bold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
-                                                {opt}
-                                              </span>
-                                            </label>
-                                          );
-                                        })
-                                      )}
-                                    </>
-                                  );
-                                })()}
-                              </div>
-
-                              {/* Rodapé com Reset e Botão OK */}
-                              <div className={`mt-2 pt-2 border-t flex items-center justify-between gap-2 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                                {isFiltered ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setColumnFilters(prev => {
-                                        const next = { ...prev };
-                                        delete next[col.key];
-                                        return next;
-                                      });
-                                    }}
-                                    className={`text-[10px] underline font-bold cursor-pointer transition-colors ${
+                                  {/* Lista de Checkboxes */}
+                                  <div className="max-h-52 overflow-y-auto space-y-0.5 pr-0.5 text-xs">
+                                    {/* Opção Geral: (Selecionar Tudo) */}
+                                    <label className={`flex items-center gap-2 px-1.5 py-1 rounded cursor-pointer font-bold ${
                                       isDark 
-                                        ? 'text-slate-400 hover:text-white' 
-                                        : 'text-slate-600 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    Limpar filtro
-                                  </button>
-                                ) : <span />}
-                                <button
-                                  type="button"
-                                  onClick={() => setOpenFilterColumnKey(null)}
-                                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer ${
-                                    isDark 
-                                      ? 'bg-indigo-600 hover:bg-indigo-500 text-white' 
-                                      : 'bg-blue-600 hover:bg-blue-700 text-white'
-                                  }`}
-                                >
-                                  OK
-                                </button>
-                              </div>
-                            </div>
+                                        ? 'text-slate-100 hover:bg-slate-800/80' 
+                                        : 'text-slate-900 hover:bg-slate-100'
+                                    }`}>
+                                      <input
+                                        type="checkbox"
+                                        checked={activeSearch ? allFilteredChecked : draftIsAllSelected}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          if (activeSearch) {
+                                            setDraftFilterSelection(prev => {
+                                              const current = prev !== undefined ? prev : [...opts];
+                                              const nextList = checked
+                                                ? Array.from(new Set([...current, ...filteredOpts]))
+                                                : current.filter(item => !filteredOpts.includes(item));
+                                              return nextList.length === opts.length ? undefined : nextList;
+                                            });
+                                          } else {
+                                            setDraftFilterSelection(checked ? undefined : []);
+                                          }
+                                        }}
+                                        className={`rounded w-3.5 h-3.5 cursor-pointer shrink-0 ${
+                                          isDark 
+                                            ? 'border-slate-600 bg-slate-800 text-indigo-500 focus:ring-indigo-500' 
+                                            : 'border-slate-400 bg-white text-blue-600 focus:ring-blue-500'
+                                        }`}
+                                      />
+                                      <span className="truncate">
+                                        {activeSearch ? '(Selecionar Filtrados)' : '(Selecionar Tudo)'}
+                                      </span>
+                                    </label>
+
+                                    {filteredOpts.length === 0 ? (
+                                      <p className={`text-[11px] italic py-2 text-center ${isDark ? 'text-slate-500' : 'text-slate-500'}`}>
+                                        Nenhuma opção encontrada
+                                      </p>
+                                    ) : (
+                                      filteredOpts.map(opt => {
+                                        const isChecked = !draftIsFiltered ? true : draftList.includes(opt);
+
+                                        return (
+                                          <label 
+                                            key={opt}
+                                            className={`flex items-center gap-2 px-1.5 py-1 rounded cursor-pointer transition-colors ${
+                                              isDark 
+                                                ? 'text-slate-100 hover:bg-slate-800/80' 
+                                                : 'text-slate-900 hover:bg-slate-100'
+                                            }`}
+                                            title={opt}
+                                          >
+                                            <input
+                                              type="checkbox"
+                                              checked={isChecked}
+                                              onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setDraftFilterSelection(prev => {
+                                                  const current = prev !== undefined ? prev : [...opts];
+                                                  const nextList = checked
+                                                    ? Array.from(new Set([...current, opt]))
+                                                    : current.filter(item => item !== opt);
+                                                  return nextList.length === opts.length ? undefined : nextList;
+                                                });
+                                              }}
+                                              className={`rounded w-3.5 h-3.5 cursor-pointer shrink-0 ${
+                                                isDark 
+                                                  ? 'border-slate-600 bg-slate-800 text-indigo-500 focus:ring-indigo-500' 
+                                                  : 'border-slate-400 bg-white text-blue-600 focus:ring-blue-500'
+                                              }`}
+                                            />
+                                            <span className={`truncate flex-1 font-bold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                                              {opt}
+                                            </span>
+                                          </label>
+                                        );
+                                      })
+                                    )}
+                                  </div>
+
+                                  {/* Rodapé com Reset e Botão OK */}
+                                  <div className={`mt-2 pt-2 border-t flex items-center justify-between gap-2 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                                    {(draftIsFiltered || isFiltered) ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => applyDraftColumnFilter(col.key, undefined)}
+                                        className={`text-[10px] underline font-bold cursor-pointer transition-colors ${
+                                          isDark 
+                                            ? 'text-slate-400 hover:text-white' 
+                                            : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                      >
+                                        Limpar filtro
+                                      </button>
+                                    ) : <span />}
+                                    <button
+                                      type="button"
+                                      onClick={() => applyDraftColumnFilter(col.key, draftFilterSelection)}
+                                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer ${
+                                        isDark 
+                                          ? 'bg-indigo-600 hover:bg-indigo-500 text-white' 
+                                          : 'bg-blue-600 hover:bg-blue-700 text-white'
+                                      }`}
+                                    >
+                                      OK
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })(),
+                            document.body
                           )}
                         </div>
                       </th>
@@ -2478,7 +2515,14 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                       <span className={`font-semibold text-sm ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                         Nenhum embarque localizado com os filtros informados.
                       </span>
-                      {activeColumnFiltersCount > 0 && (
+                      {/* Indicador de Auditoria de Sincronia (Planilha × Resultados Financeiros) */}
+            <FinancialParityBanner
+              report={parityReport}
+              contextLabel="Planilha × Resultados"
+              hasActiveExtraFilters={activeColumnFiltersCount > 0 || statusFilter !== 'all' || saldoFilter !== 'all' || Boolean(searchTerm.trim())}
+            />
+
+            {activeColumnFiltersCount > 0 && (
                         <button
                           onClick={handleClearAllFilters}
                           className="px-3 py-1 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-500 cursor-pointer mt-1"
@@ -3189,34 +3233,106 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         const norm = String(raw || '').toUpperCase().trim();
                         const isSp = norm.includes('0002-73') || norm.includes('FILIAL SP');
                         const isGo = norm.includes('0004-35') || norm.includes('FILIAL GO');
+                        const isPr = norm.includes('0003-54') || norm.includes('FILIAL PR');
 
                         const cnpjStr = isSp 
                           ? '36.203.306/0002-73' 
                           : isGo 
-                          ? '36.203.306/0004-35' 
+                          ? '36.203.306/0004-35'
+                          : isPr
+                          ? '36.203.306/0003-54'
                           : '36.203.306/0001-92';
 
                         const branchTag = isSp 
                           ? 'FILIAL SP' 
                           : isGo 
-                          ? 'FILIAL GO' 
+                          ? 'FILIAL GO'
+                          : isPr
+                          ? 'FILIAL PR'
                           : 'MATRIZ';
+
+                        const currentUf: 'MG' | 'SP' | 'GO' | 'PR' = isSp ? 'SP' : isGo ? 'GO' : isPr ? 'PR' : 'MG';
 
                         const badgeStyle = isSp
                           ? 'bg-[#ea580c] text-white border-orange-700'
                           : isGo
                           ? 'bg-purple-700 text-white border-purple-800'
+                          : isPr
+                          ? 'bg-cyan-700 text-white border-cyan-800'
                           : (isDark ? 'bg-emerald-800 text-yellow-300 border-emerald-600' : 'bg-[#005c00] text-yellow-300 border-green-800');
+
+                        const shipmentObj = shipmentByIdMap.get(row.id);
 
                         cellContent = (
                           <div className="flex flex-col items-center justify-center text-center py-0.5 leading-tight select-text" title={`Transportadora: Transcunha\nCNPJ: ${cnpjStr}\nUnidade: ${branchTag}`}>
                             <span className={`font-mono font-black text-[10px] tracking-tight ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
                               {cnpjStr}
                             </span>
-                            <span className={`text-[8.5px] font-black uppercase px-1.5 py-0.2 rounded mt-0.5 inline-block shadow-xs border ${badgeStyle}`}>
-                              {branchTag}
-                            </span>
+                            {onUpdateShipmentData && shipmentObj ? (
+                              <select
+                                value={currentUf}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => {
+                                  const nextUf = e.target.value as 'MG' | 'SP' | 'GO' | 'PR';
+                                  const opt = BILLING_BRANCH_OPTIONS.find(o => o.uf === nextUf);
+                                  if (!opt) return;
+                                  const nextDocs = {
+                                    ...(shipmentObj.documents || {}),
+                                    cte_issuer_cnpj: opt.cnpjDigits,
+                                    issuer_cnpj: opt.cnpjDigits,
+                                    emitente_cnpj: opt.cnpjDigits,
+                                  };
+                                  onUpdateShipmentData(shipmentObj.id, { documents: nextDocs }, { silent: true });
+                                }}
+                                title="Alterar Filial Faturadora (sincroniza automaticamente com 1º e 2º Resultado)"
+                                className={`text-[8.5px] font-black uppercase px-1.5 py-0.2 rounded mt-0.5 shadow-xs border cursor-pointer outline-none ${badgeStyle}`}
+                              >
+                                <option value="MG" className="bg-slate-900 text-white">MATRIZ (MG)</option>
+                                <option value="SP" className="bg-slate-900 text-white">FILIAL SP</option>
+                                <option value="GO" className="bg-slate-900 text-white">FILIAL GO</option>
+                                <option value="PR" className="bg-slate-900 text-white">FILIAL PR</option>
+                              </select>
+                            ) : (
+                              <span className={`text-[8.5px] font-black uppercase px-1.5 py-0.2 rounded mt-0.5 inline-block shadow-xs border ${badgeStyle}`}>
+                                {branchTag}
+                              </span>
+                            )}
                           </div>
+                        );
+                      } else if (col.key === 'guiaIcms') {
+                        const guiaStr = String(raw || '-');
+                        const isAntecipada = guiaStr.toUpperCase().includes('ANTECIPADA');
+                        const shipmentObj = shipmentByIdMap.get(row.id);
+
+                        cellContent = onUpdateShipmentData && shipmentObj ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const nextVal = !isAntecipada;
+                              const nextDocs = {
+                                ...(shipmentObj.documents || {}),
+                                icms_guia_antecipada: nextVal,
+                              };
+                              onUpdateShipmentData(shipmentObj.id, { documents: nextDocs }, { silent: true });
+                            }}
+                            title="Clique para alternar entre Guia Antecipada e Apuração Filial (sincroniza com 1º e 2º Resultado)"
+                            className={`px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase border transition-all cursor-pointer ${
+                              isAntecipada
+                                ? (isDark ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30' : 'bg-amber-200 text-amber-950 border-amber-600 hover:bg-amber-300')
+                                : (isDark ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/25' : 'bg-white/80 text-slate-900 border-slate-500 hover:bg-white')
+                            }`}
+                          >
+                            {guiaStr}
+                          </button>
+                        ) : (
+                          <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase border inline-block ${
+                            isAntecipada
+                              ? (isDark ? 'bg-amber-500/20 text-amber-300 border-amber-500/50' : 'bg-amber-200 text-amber-950 border-amber-600')
+                              : (isDark ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40' : 'bg-white/80 text-slate-900 border-slate-500')
+                          }`}>
+                            {guiaStr}
+                          </span>
                         );
                       } else if (!isDark) {
                         const normStr = String(raw || '').toUpperCase().trim();
@@ -3709,6 +3825,13 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 CT-e: {sortConfig?.key === 'cteHoras' && sortConfig.direction === 'asc' ? 'Crescente (▲)' : 'Decrescente (▼)'}
               </span>
             </button>
+
+            {/* Indicador de Auditoria de Sincronia (Planilha × Resultados Financeiros) */}
+            <FinancialParityBanner
+              report={parityReport}
+              contextLabel="Planilha × Resultados"
+              hasActiveExtraFilters={activeColumnFiltersCount > 0 || statusFilter !== 'all' || saldoFilter !== 'all' || Boolean(searchTerm.trim())}
+            />
 
             {activeColumnFiltersCount > 0 && (
               <button

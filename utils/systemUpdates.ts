@@ -27,6 +27,44 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_13_v2_120_8',
+    version: 'v2.120.8',
+    date: '13/12/2026',
+    title: 'Estabilização do Menu de Filtros da Planilha Controladoria',
+    summary: 'Corrigido o deslocamento da tela e da tabela ao marcar ou desmarcar opções nos filtros de coluna da Planilha Embarque Controladoria.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Menu de Filtro Fixo sem Movimento de Tela',
+        description: 'O menu de seleção múltipla dos filtros agora abre em posição fixa (Portal) fora da tabela e acumula as seleções em rascunho até clicar em OK ou fora do menu, preservando a rolagem horizontal da planilha sem nenhum salto visual.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_13_v2_120_7',
+    version: 'v2.120.7',
+    date: '13/12/2026',
+    title: 'Sincronia Automática de Filial/Guia ICMS na Planilha e Auditoria de Divergências entre Telas',
+    summary: 'Edições na Filial Faturadora e na Guia de ICMS agora refletem imediatamente na Planilha Embarque Controladoria (incluindo edição direta na planilha) e um novo monitor de auditoria alerta automaticamente quando campos espelhados entre a Planilha e os Resultados Financeiros apresentarem divergências.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Sincronia de Filial Faturadora e Guia ICMS na Planilha Controladoria',
+        description: 'A coluna GUIA ICMS agora exibe a filial faturadora mesmo em embarques de Guia Antecipada (ex: "GUIA ANTECIPADA (TO • FILIAL GO)"), a coluna TRANSPORTADORA passou a reconhecer a Filial PR e ambas permitem edição direta na planilha em sincronia automática com o 1º e 2º Resultado.'
+      },
+      {
+        category: 'fix',
+        title: 'Alinhamento do Cabeçalho "Impostos & Deduções"',
+        description: 'Corrigido o colSpan da faixa de categoria "Impostos & Deduções" na Planilha Embarque Controladoria para cobrir exatamente todas as 9 colunas do grupo até "VL. CIOT" e "CUSTO FINANCEIRO".'
+      },
+      {
+        category: 'feature',
+        title: 'Monitor de Auditoria e Alerta de Divergências entre Telas',
+        description: 'Adicionado indicador automático de sincronia na Planilha Controladoria, 1º Resultado e 2º Resultado que compara 14 campos espelhados (Frete Bruto, ICMS Total e por Filial, Guia Antecipada, PIS/COFINS, Patronal 4%, INSS/SEST SENAT, VL. CIOT, Custo Financeiro e Pedágio), destacando divergências > R$ 0,05 com lista dos embarques divergentes e aviso no cabeçalho da coluna.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_12_v2_120_6',
     version: 'v2.120.6',
     date: '12/12/2026',

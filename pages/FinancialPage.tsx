@@ -1073,6 +1073,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             owners={effectiveOwners}
             branches={effectiveBranches}
             stays={effectiveStays}
+            onUpdateShipmentData={onUpdateShipmentData}
             onNavigateToFiscal={() => handleTabChange('control-fiscal')}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
