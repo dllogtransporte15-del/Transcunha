@@ -27,6 +27,58 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_12_v2_120_6',
+    version: 'v2.120.6',
+    date: '12/12/2026',
+    title: 'Identificação Automática de ICMS "Guia Antecipada" (UFs sem Filial) em Sincronia com a Controladoria',
+    summary: 'Implementada a classificação automática de Guias de ICMS Pagas Antecipadamente sempre que o embarque iniciar em uma UF sem filial/CNPJ ativo da Transcunha (fora de MG, SP, GO e PR), com card dedicado no 1º e 2º Resultado, alternância na lista de detalhamento e coluna GUIA ICMS sincronizada na Planilha de Embarques.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Classificação Automática "Guia Antecipada" por UF de Origem',
+        description: 'Embarques iniciados em estados sem filial ativa (ex: TO, BA, MT, MS, DF) são identificados automaticamente como "Guia Antecipada" em vez de entrarem na apuração mensal das filiais (MG, SP, GO, PR), podendo também ser ajustados manualmente na lista de detalhamento.'
+      },
+      {
+        category: 'feature',
+        title: 'Card ICMS Guia Antecipada no 1º e 2º Resultado + Coluna GUIA ICMS na Planilha',
+        description: 'O 1º Resultado, o 2º Resultado e a Planilha de Embarques (Controladoria) agora compartilham exatamente a mesma regra via coluna GUIA ICMS e card dedicado de Guia Antecipada.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_12_v2_120_5',
+    version: 'v2.120.5',
+    date: '12/12/2026',
+    title: 'Edição da Filial / CNPJ Responsável pelo Faturamento do CT-e',
+    summary: 'Adicionado seletor editável de Filial Faturadora (Matriz MG, Filial SP, Filial GO e Filial PR) tanto no modal de detalhamento dos Resultados Financeiros 1 e 2 quanto nos Detalhes do Embarque, permitindo corrigir imediatamente o CNPJ emissor e realocar ICMS e faturamento entre filiais.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Troca Rápida de Filial Faturadora no Detalhamento Financeiro',
+        description: 'Ao abrir a lista de embarques em qualquer card do 1º ou 2º Resultado (como ICMS MG/GO/SP/PR ou Faturamento por CNPJ), agora é possível alterar diretamente a Filial Faturadora (MG 0001-92, SP 0002-73, GO 0004-35 ou PR 0003-54) com atualização imediata.'
+      },
+      {
+        category: 'feature',
+        title: 'Campo Filial Faturadora (CNPJ CT-e) nos Detalhes do Embarque',
+        description: 'Adicionado o campo editável Filial Faturadora (CNPJ CT-e) no modal de Detalhes do Embarque, refletindo automaticamente no 1º Resultado, 2º Resultado e Planilha de Controladoria.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_12_v2_120_4',
+    version: 'v2.120.4',
+    date: '12/12/2026',
+    title: 'Exclusão de Pedágio Pago pelo Cliente na Planilha de Controladoria',
+    summary: 'Corrigida a coluna PEDÁGIO e o valor de Frete Motorista em Conta na Planilha de Embarques (Controladoria) para desconsiderar pedágios pagos diretamente pelo cliente em cargas "+ Pedágio".',
+    items: [
+      {
+        category: 'fix',
+        title: 'Pedágio Pago p/ Cliente Fora da Soma na Planilha de Embarques',
+        description: 'Embarques de cargas configuradas como "+ Pedágio" (pago diretamente pelo cliente) não entram mais na coluna nem no totalizador de PEDÁGIO da Planilha de Controladoria e não abatem do Frete Motorista em Conta.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_11_v2_120_3',
     version: 'v2.120.3',
     date: '11/12/2026',

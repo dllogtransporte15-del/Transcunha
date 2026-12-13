@@ -55,6 +55,7 @@ export interface TranscunhaSpreadsheetRow {
   // AJ - AO: Impostos & Deduções
   freteBrutoEmpresa: number;
   icms: number;
+  guiaIcms?: string;
   debitoPisCofins: number;
   creditoPisCofins: number;
   patronal4: number;

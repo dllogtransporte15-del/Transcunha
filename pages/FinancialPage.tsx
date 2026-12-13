@@ -54,6 +54,7 @@ interface FinancialPageProps {
   owners?: Owner[];
   stays?: StayRecord[];
   profilePermissions?: ProfilePermissions;
+  onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => Promise<void> | void;
 }
 
 const STORAGE_TRANSACTIONS_KEY = 'transcunha_financial_transactions';
@@ -73,6 +74,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
   owners = [],
   stays = [],
   profilePermissions = INITIAL_PERMISSIONS,
+  onUpdateShipmentData,
 }) => {
   const { showToast } = useToast();
   const isDemo = isDemoUser(_currentUser);
@@ -1014,6 +1016,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             branches={effectiveBranches}
             stays={effectiveStays}
             currentUser={_currentUser}
+            onUpdateShipmentData={onUpdateShipmentData}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
             sharedCustomEndDate={summaryCustomEnd}
@@ -1032,6 +1035,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             users={effectiveUsers}
             branches={effectiveBranches}
             stays={effectiveStays}
+            onUpdateShipmentData={onUpdateShipmentData}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
             sharedCustomEndDate={summaryCustomEnd}

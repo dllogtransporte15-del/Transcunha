@@ -395,6 +395,10 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
       ciotNumber: shipment.ciotNumber || shipment.ciot || (getShipmentCiotNumber(shipment) !== '-' ? getShipmentCiotNumber(shipment) : ''),
       ciot: shipment.ciot || shipment.ciotNumber || (getShipmentCiotNumber(shipment) !== '-' ? getShipmentCiotNumber(shipment) : ''),
       statusPendingObservation: shipment.statusPendingObservation || '',
+      documents: {
+        ...(shipment.documents || {}),
+        cte_issuer_cnpj: (shipment.documents as any)?.cte_issuer_cnpj || (shipment.documents as any)?.issuer_cnpj || '',
+      },
     });
     setIsEditingData(true);
   };
@@ -774,6 +778,31 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
                                     placeholder="Ex: 520.038.012.363/9057"
                                 />
                             </div>
+                            <div>
+                                <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Filial Faturadora (CNPJ CT-e)</label>
+                                <select
+                                    className="w-full mt-1 p-1.5 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                    value={(editedData.documents as any)?.cte_issuer_cnpj || ''}
+                                    onChange={e => {
+                                        const cnpj = e.target.value;
+                                        setEditedData({
+                                            ...editedData,
+                                            documents: {
+                                                ...(shipment.documents || {}),
+                                                ...(editedData.documents || {}),
+                                                cte_issuer_cnpj: cnpj || undefined,
+                                                issuer_cnpj: cnpj || undefined,
+                                            }
+                                        });
+                                    }}
+                                >
+                                    <option value="">Automático (conforme CT-e / Origem)</option>
+                                    <option value="36203306000192">Matriz (MG) — 36.203.306/0001-92</option>
+                                    <option value="36203306000273">Filial SP — 36.203.306/0002-73</option>
+                                    <option value="36203306000435">Filial GO — 36.203.306/0004-35</option>
+                                    <option value="36203306000354">Filial PR — 36.203.306/0003-54</option>
+                                </select>
+                            </div>
                         </>
                     ) : (
                         <>
@@ -868,6 +897,22 @@ const ShipmentDetailsModal: React.FC<ShipmentDetailsModalProps> = ({
                                             <p className="text-sm font-bold text-blue-600 dark:text-blue-400">{cte}</p>
                                             {cteDate && <p className="text-xs text-gray-500 dark:text-gray-400">Emissão: {cteDate}</p>}
                                         </div>
+                                    );
+                                })()}
+                            </DetailItem>
+                            <DetailItem label="Filial Faturadora (CNPJ CT-e)">
+                                {(() => {
+                                    const cnpj = String((shipment.documents as any)?.cte_issuer_cnpj || (shipment.documents as any)?.issuer_cnpj || '').replace(/\D/g, '');
+                                    const labelMap: Record<string, string> = {
+                                        '36203306000192': 'Matriz (MG) — 36.203.306/0001-92',
+                                        '36203306000273': 'Filial SP — 36.203.306/0002-73',
+                                        '36203306000435': 'Filial GO — 36.203.306/0004-35',
+                                        '36203306000354': 'Filial PR — 36.203.306/0003-54',
+                                    };
+                                    return (
+                                        <p className="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                                            {labelMap[cnpj] || 'Automático (conforme CT-e / Origem)'}
+                                        </p>
                                     );
                                 })()}
                             </DetailItem>

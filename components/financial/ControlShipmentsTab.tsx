@@ -7,6 +7,7 @@ import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { calculateRoadDistanceKm } from '../../utils/distance';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
+import { resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
 import type { StayRecord } from '../../utils/toolStorage';
 import { fetchProducts, fetchOwners, fetchVehicles } from '../../lib/db';
 import type { ShipmentControlItem } from '../../utils/financialCalculations';
@@ -516,6 +517,7 @@ export const SPREADSHEET_COLUMNS: SpreadsheetColDef[] = [
   // 6. Impostos & Deduções
   { key: 'freteBrutoEmpresa', label: 'FRETE BRUTO EMPRESA', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[95px] max-w-[110px]', isCalculated: true, align: 'right' },
   { key: 'icms', label: 'ICMS', tooltip: 'ICMS: ICMS Destacado no CT-e / Isento / Cálculo de ICMS', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[75px] max-w-[85px]', align: 'right' },
+  { key: 'guiaIcms', label: 'GUIA ICMS', tooltip: 'GUIA ICMS: Guia Antecipada quando o embarque inicia em UF sem filial ativa (ou ajuste manual), sincronizada com os Resultados Financeiros', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'text', width: 'min-w-[120px] max-w-[140px]', align: 'center' },
   { key: 'debitoPisCofins', label: 'DÉBITO PIS/COFINS', tooltip: 'DÉBITO PIS/COFINS: Imposto Federal (Composição das Deduções)', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[85px] max-w-[95px]', align: 'right' },
   { key: 'creditoPisCofins', label: 'CRÉDITO PIS/COFINS', tooltip: 'CRÉDITO PIS/COFINS: Crédito Gerado (Exportação / Ajuste Manual)', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[85px] max-w-[95px]', align: 'right' },
   { key: 'patronal4', label: 'PATRONAL 4%', tooltip: 'PATRONAL 4%: INSS Patronal / CPRB (4% sobre Frete Motorista - Pedágio se PF)', category: 'Impostos & Deduções', categoryColor: 'bg-purple-700', type: 'currency', width: 'min-w-[80px] max-w-[90px]', align: 'right' },
@@ -1045,10 +1047,12 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const freteBruto = Number((peso * tarifaEmpresa).toFixed(2));
       const tarifaMotorista = s.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || (peso > 0 ? Number((s.driverFreightValue / peso).toFixed(2)) : 0);
       const freteMotorista = s.driverFreightValue || Number((peso * tarifaMotorista).toFixed(2));
-      const pedagioMotorista = s.tollValue || 0;
+      const isExplicitPjRow = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
+      const isPfRow = !isExplicitPjRow && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+      const isTollClientPaid = isDriverFreightPlusToll(cargo, isPfRow ? 'PF' : 'PJ', s);
+      const pedagioMotorista = isTollClientPaid ? 0 : (s.tollValue || 0);
 
-      // Valor do Frete Motorista em Conta Bancária: não considera os valores de pedágio (tag/vale-pedágio),
-      // considerando apenas os valores creditados/pagos na conta bancária do motorista.
+      // Valor do Frete Motorista em Conta Bancária: abate pedágio apenas quando incluso no frete (não abate quando pago pelo cliente)
       const freteMotoristaConta = Math.max(0, freteMotorista - pedagioMotorista);
 
       const pesoChegada = normalizeWeightTonnage(s.unloadedTonnage || 0);
@@ -1265,7 +1269,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         destino: cidadeDestino,
         eixo: getVehicleAxlesCount(s.vehicleSetType),
         modeloVeiculo: s.vehicleSetType || '',
-        pedagio: s.tollValue || 0,
+        pedagio: pedagioMotorista,
         peso,
 
         // --- Impostos & Deduções: sincronizados com a lógica do CteCostAutomationPanel e DocumentExtractedDataModal ---
@@ -1322,6 +1326,15 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           if (icmsDoc > 0) return icmsDoc;
           // 3. Informação do campo "ICMS Destacado" apurada pelo motor operacional
           return opExp.icms || 0;
+        })(),
+
+        // 1b. GUIA ICMS: Guia Antecipada (origem em UF sem filial ativa) vs Apuração Filial — sincronizado com 1º e 2º Resultado
+        guiaIcms: (() => {
+          const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
+          if (guiaInfo.isGuiaAntecipada) {
+            return `GUIA ANTECIPADA${guiaInfo.originUf ? ` (${guiaInfo.originUf})` : ''}`;
+          }
+          return `APURAÇÃO FILIAL (${tcBranch.uf})`;
         })(),
 
         // 2. DÉBITO PIS/CONFINS = Imposto Federal (Composição das Deduções — mesma fonte única do painel CT-e e Resultados 1/2)

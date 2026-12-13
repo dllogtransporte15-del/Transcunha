@@ -82,7 +82,7 @@ export const DOCUMENT_METADATA_KEYS_SET = new Set([
   'cte_tomador', 'cte_tomador_cnpj', 'tomador_nome', 'tomador_cnpj',
   'ordem_carregamento_numero', 'oc_number', 'chave_nfe', 'chave_cte', 'chave_mdfe',
   'valor_pedagio', 'valor_adiantamento', 'valor_saldo',
-  'cte_manifest_user', 'cte_issuer_cnpj', 'issuer_cnpj', 'cte_access_key'
+  'cte_manifest_user', 'cte_issuer_cnpj', 'issuer_cnpj', 'cte_access_key', 'icms_guia_antecipada'
 ]);
 
 /**

@@ -139,3 +139,41 @@ export function getBillingBranchByKey(key?: string | null): BillingBranchOption 
   const k = String(key).trim().toLowerCase() as BillingBranchKey;
   return BILLING_BRANCH_OPTIONS[k] || null;
 }
+
+export interface IcmsGuiaAntecipadaInfo {
+  isGuiaAntecipada: boolean;
+  originUf: string;
+  isManualOverride: boolean;
+}
+
+/**
+ * Identifica se o ICMS do embarque é "Guia Antecipada" (GNRE / recolhimento antecipado obrigatório):
+ * - Regra automática: sempre que o embarque iniciar em uma UF onde a Transcunha NÃO possui filial/CNPJ ativo
+ *   (UF fora de MG, SP, GO e PR — ex: TO, BA, MT, MS, DF, etc.), o sistema classifica automaticamente como "Guia Antecipada".
+ * - Permite sobrescrita manual via `shipment.documents.icms_guia_antecipada` (`true` ou `false`).
+ */
+export function resolveShipmentIcmsGuiaAntecipada(
+  shipment: { route?: string; documents?: any },
+  cargo?: { origin?: string; originLocation?: string } | null
+): IcmsGuiaAntecipadaInfo {
+  const docs: any = shipment?.documents || {};
+  const routeOrigin = shipment?.route ? String(shipment.route).split(/->|→| x /i)[0] : '';
+  const originUf = extractOriginUfFromTexts(cargo?.origin || routeOrigin, cargo?.originLocation);
+
+  if (typeof docs.icms_guia_antecipada === 'boolean') {
+    return {
+      isGuiaAntecipada: docs.icms_guia_antecipada,
+      originUf,
+      isManualOverride: true,
+    };
+  }
+
+  const hasActiveBranchInOrigin = Boolean(originUf && UF_TO_BILLING_BRANCH[originUf]);
+  const isGuiaAntecipada = Boolean(originUf && !hasActiveBranchInOrigin);
+
+  return {
+    isGuiaAntecipada,
+    originUf,
+    isManualOverride: false,
+  };
+}

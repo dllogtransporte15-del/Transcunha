@@ -40,6 +40,7 @@ import FinancialFieldBreakdownModal, { type FinancialBreakdownEntry } from './Fi
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { resolveTranscunhaBranch } from './ControlShipmentsTab';
+import { resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
 import { 
   getShipmentEffectiveDate, 
   parseDateToYmd, 
@@ -63,6 +64,7 @@ export interface FirstResultTabProps {
   branches?: Branch[];
   stays?: StayRecord[];
   currentUser?: User | null;
+  onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => Promise<void> | void;
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
   sharedCustomEndDate?: string;
@@ -80,6 +82,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
   branches = [],
   stays = [],
   currentUser = null,
+  onUpdateShipmentData,
   sharedPeriodFilter,
   sharedCustomStartDate,
   sharedCustomEndDate,
@@ -456,6 +459,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
     let icmsPr = 0;
     let icmsSp = 0;
     let icmsMg = 0;
+    let icmsGuiaAntecipada = 0;
     let pisCofinsTotal = 0;
     let pedagioTotal = 0;
     let inssTotal = 0;
@@ -533,6 +537,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const route = cargo ? `${cargo.origin} → ${cargo.destination}` : (s.route || undefined);
       const effDate = getShipmentEffectiveDate(s) || s.scheduledDate || '';
       const dateStr = effDate ? effDate.split('-').reverse().join('/') : '-';
+      const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
       breakdowns[key].push({
         shipmentId: s.id,
         cteNumber: cteVal && cteVal !== '-' ? cteVal : (s.cteNumber || '-'),
@@ -543,6 +548,9 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         route,
         value: Number(num.toFixed(2)),
         note,
+        billingBranchUf: resolveCteUf(s, cargo),
+        isGuiaAntecipada: guiaInfo.isGuiaAntecipada,
+        originUf: guiaInfo.originUf,
       });
     };
 
@@ -781,11 +789,15 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
       const freightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
 
-      // ICMS dividido pelo CNPJ da Filial faturadora (GO, PR, SP, MG)
+      // ICMS dividido por Filial (GO, PR, SP, MG) ou Guia Antecipada (quando origem é UF sem filial ativa)
       const icmsVal = Number(exp.icms || s.icmsValue || 0);
       icmsTotal += icmsVal;
       const uf = resolveCteUf(s, cargo);
-      if (uf === 'GO') { icmsGo += icmsVal; pushBreakdown('tax_icms_go', s, cargo, icmsVal); }
+      const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
+      if (guiaInfo.isGuiaAntecipada) {
+        icmsGuiaAntecipada += icmsVal;
+        pushBreakdown('tax_icms_guia_antecipada', s, cargo, icmsVal, guiaInfo.originUf ? `Origem: ${guiaInfo.originUf}` : 'Guia Antecipada');
+      } else if (uf === 'GO') { icmsGo += icmsVal; pushBreakdown('tax_icms_go', s, cargo, icmsVal); }
       else if (uf === 'PR') { icmsPr += icmsVal; pushBreakdown('tax_icms_pr', s, cargo, icmsVal); }
       else if (uf === 'SP') { icmsSp += icmsVal; pushBreakdown('tax_icms_sp', s, cargo, icmsVal); }
       else { icmsMg += icmsVal; pushBreakdown('tax_icms_mg', s, cargo, icmsVal); }
@@ -1064,6 +1076,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         icmsPr,
         icmsSp,
         icmsMg,
+        icmsGuiaAntecipada,
         pisCofins: pisCofinsTotal,
         pedagio: taxPedagioTotal,
         inss: inssTotal,
@@ -1582,6 +1595,19 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
               {formatCurrency(calculated.impostosCustos.icmsSp)}
             </div>
             <span className="text-[10px] text-slate-400 mt-1 font-medium">Filial SP</span>
+          </div>
+
+          {/* 1e. ICMS Guia Antecipada (UFs sem filial ativa) */}
+          <div className="flex flex-col text-center">
+            <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 mb-1 truncate" title="Guias de ICMS pagas antecipadamente (embarques iniciados em UFs sem filial/CNPJ ativo)">
+              <ShieldCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              {renderEditableLabel('tax_icms_guia_antecipada', 'ICMS Guia Antec.')}
+              {renderDrilldownBtn('tax_icms_guia_antecipada', 'ICMS Guia Antecipada', 'GNRE • UFs sem filial ativa')}
+            </div>
+            <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-amber-900 dark:text-amber-200">
+              {formatCurrency(calculated.impostosCustos.icmsGuiaAntecipada)}
+            </div>
+            <span className="text-[10px] text-amber-600/90 dark:text-amber-400/90 mt-1 font-medium">Guia Antecipada</span>
           </div>
 
           {/* 2. PIS/COFINS */}
@@ -2169,6 +2195,25 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         title={activeBreakdown?.title || ''}
         subtitle={activeBreakdown?.subtitle}
         entries={activeBreakdown ? (calculated.breakdowns[activeBreakdown.key] || []) : []}
+        onChangeBillingBranch={onUpdateShipmentData ? async (shipmentId, cnpjDigits) => {
+          const target = shipments.find(s => s.id === shipmentId);
+          if (!target) return;
+          const nextDocs = {
+            ...(target.documents || {}),
+            cte_issuer_cnpj: cnpjDigits,
+            issuer_cnpj: cnpjDigits,
+          };
+          await onUpdateShipmentData(shipmentId, { documents: nextDocs });
+        } : undefined}
+        onToggleGuiaAntecipada={onUpdateShipmentData ? async (shipmentId, nextValue) => {
+          const target = shipments.find(s => s.id === shipmentId);
+          if (!target) return;
+          const nextDocs = {
+            ...(target.documents || {}),
+            icms_guia_antecipada: nextValue,
+          };
+          await onUpdateShipmentData(shipmentId, { documents: nextDocs });
+        } : undefined}
       />
     </div>
   );
