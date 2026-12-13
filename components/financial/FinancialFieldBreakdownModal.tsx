@@ -107,7 +107,7 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[85vh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-5xl max-h-[85vh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

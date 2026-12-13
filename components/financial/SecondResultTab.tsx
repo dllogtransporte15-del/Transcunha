@@ -351,18 +351,23 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         pushBreakdown('saldo_liquido', s, cargo, netBal);
       }
 
-      // ICMS por UF (Bruto) ou Guia Antecipada (quando origem é UF sem filial ativa)
+      // ICMS por Filial Faturadora (Bruto); embarques de UF sem filial também entram no resumo informativo de Guia Antecipada
       const icmsVal = Number(exp.icms || s.icmsValue || 0) + Number(exp.stayIcmsTotal || 0);
       const uf = resolveCteUf(s, cargo);
       const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
+      const guiaNote = guiaInfo.isGuiaAntecipada
+        ? (guiaInfo.originUf ? `Guia Antecipada • Origem ${guiaInfo.originUf}` : 'Guia Antecipada')
+        : undefined;
+      if (uf === 'GO') { icmsGoBruto += icmsVal; pushBreakdown('icms_go', s, cargo, icmsVal, guiaNote); }
+      else if (uf === 'PR') { icmsPrBruto += icmsVal; pushBreakdown('icms_pr', s, cargo, icmsVal, guiaNote); }
+      else if (uf === 'SP') { icmsSpBruto += icmsVal; pushBreakdown('icms_sp', s, cargo, icmsVal, guiaNote); }
+      else { icmsMgBruto += icmsVal; pushBreakdown('icms_mg', s, cargo, icmsVal, guiaNote); }
+
       if (guiaInfo.isGuiaAntecipada) {
         icmsGuiaAntecipadaBruto += icmsVal;
         pushBreakdown('icms_guia_antecipada', s, cargo, icmsVal, guiaInfo.originUf ? `Origem: ${guiaInfo.originUf}` : 'Guia Antecipada');
-      } else if (uf === 'GO') { icmsGoBruto += icmsVal; pushBreakdown('icms_go', s, cargo, icmsVal); }
-      else if (uf === 'PR') { icmsPrBruto += icmsVal; pushBreakdown('icms_pr', s, cargo, icmsVal); }
-      else if (uf === 'SP') { icmsSpBruto += icmsVal; pushBreakdown('icms_sp', s, cargo, icmsVal); }
-      else { icmsMgBruto += icmsVal; pushBreakdown('icms_mg', s, cargo, icmsVal); }
-      pushBreakdown('icms_total', s, cargo, icmsVal, guiaInfo.isGuiaAntecipada ? `Guia Antecipada (${guiaInfo.originUf || 'Outra UF'})` : `UF: ${uf}`);
+      }
+      pushBreakdown('icms_total', s, cargo, icmsVal, guiaInfo.isGuiaAntecipada ? `Filial ${uf} • Guia Antec. (${guiaInfo.originUf || 'Outra UF'})` : `UF: ${uf}`);
 
       // Seguros Desvinculados (RCV 0,0125%, Acidente 0,0125%, Roubo 0,0125%)
       const rcvVal = Number(exp.insuranceRcvByRate || 0);
@@ -535,14 +540,14 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
     const pisCofinsAPagar = Math.max(0, Number((debitoPisCofins - creditoPisCofinsTotal).toFixed(2)));
     const sobraCreditoProximoMes = Math.max(0, Number((creditoPisCofinsTotal - debitoPisCofins).toFixed(2)));
 
-    // ICMS Líquido com 20% de desconto (Bruto * 0.80)
+    // ICMS Líquido com 20% de desconto (Bruto * 0.80) — Guia Antecipada é informativo (já incluso na Filial Faturadora, sem duplicidade no total)
     const icmsMgLiquido = Number((icmsMgBruto * 0.8).toFixed(2));
     const icmsSpLiquido = Number((icmsSpBruto * 0.8).toFixed(2));
     const icmsGoLiquido = Number((icmsGoBruto * 0.8).toFixed(2));
     const icmsPrLiquido = Number((icmsPrBruto * 0.8).toFixed(2));
     const icmsGuiaAntecipadaLiquido = Number((icmsGuiaAntecipadaBruto * 0.8).toFixed(2));
-    const totalIcmsBruto = icmsMgBruto + icmsSpBruto + icmsGoBruto + icmsPrBruto + icmsGuiaAntecipadaBruto;
-    const totalIcmsLiquido = icmsMgLiquido + icmsSpLiquido + icmsGoLiquido + icmsPrLiquido + icmsGuiaAntecipadaLiquido;
+    const totalIcmsBruto = icmsMgBruto + icmsSpBruto + icmsGoBruto + icmsPrBruto;
+    const totalIcmsLiquido = icmsMgLiquido + icmsSpLiquido + icmsGoLiquido + icmsPrLiquido;
 
     // ETAPA 1: Lucro Bruto Depois dos Impostos
     const lucroBrutoDepoisImpostos =

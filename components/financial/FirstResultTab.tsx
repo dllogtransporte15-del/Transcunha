@@ -789,18 +789,23 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
       const freightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
 
-      // ICMS dividido por Filial (GO, PR, SP, MG) ou Guia Antecipada (quando origem é UF sem filial ativa)
+      // ICMS dividido pela Filial Faturadora (GO, PR, SP, MG); embarques de UF sem filial também entram no resumo informativo de Guia Antecipada
       const icmsVal = Number(exp.icms || s.icmsValue || 0);
       icmsTotal += icmsVal;
       const uf = resolveCteUf(s, cargo);
       const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
+      const guiaNote = guiaInfo.isGuiaAntecipada
+        ? (guiaInfo.originUf ? `Guia Antecipada • Origem ${guiaInfo.originUf}` : 'Guia Antecipada')
+        : undefined;
+      if (uf === 'GO') { icmsGo += icmsVal; pushBreakdown('tax_icms_go', s, cargo, icmsVal, guiaNote); }
+      else if (uf === 'PR') { icmsPr += icmsVal; pushBreakdown('tax_icms_pr', s, cargo, icmsVal, guiaNote); }
+      else if (uf === 'SP') { icmsSp += icmsVal; pushBreakdown('tax_icms_sp', s, cargo, icmsVal, guiaNote); }
+      else { icmsMg += icmsVal; pushBreakdown('tax_icms_mg', s, cargo, icmsVal, guiaNote); }
+
       if (guiaInfo.isGuiaAntecipada) {
         icmsGuiaAntecipada += icmsVal;
         pushBreakdown('tax_icms_guia_antecipada', s, cargo, icmsVal, guiaInfo.originUf ? `Origem: ${guiaInfo.originUf}` : 'Guia Antecipada');
-      } else if (uf === 'GO') { icmsGo += icmsVal; pushBreakdown('tax_icms_go', s, cargo, icmsVal); }
-      else if (uf === 'PR') { icmsPr += icmsVal; pushBreakdown('tax_icms_pr', s, cargo, icmsVal); }
-      else if (uf === 'SP') { icmsSp += icmsVal; pushBreakdown('tax_icms_sp', s, cargo, icmsVal); }
-      else { icmsMg += icmsVal; pushBreakdown('tax_icms_mg', s, cargo, icmsVal); }
+      }
 
       // PIS/COFINS (Imposto Federal): usa exp.impostoFederal (mesma fonte única do card "Imposto Federal" e Planilha de Controladoria)
       const pisCofinsVal = Number(exp.impostoFederal ?? 0);
@@ -1607,7 +1612,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-amber-900 dark:text-amber-200">
               {formatCurrency(calculated.impostosCustos.icmsGuiaAntecipada)}
             </div>
-            <span className="text-[10px] text-amber-600/90 dark:text-amber-400/90 mt-1 font-medium">Guia Antecipada</span>
+            <span className="text-[10px] text-amber-600/90 dark:text-amber-400/90 mt-1 font-medium">Info • Incluso na Filial</span>
           </div>
 
           {/* 2. PIS/COFINS */}
