@@ -315,7 +315,7 @@ export function calculateShipmentExpenses(
   const insuranceRoubo = insuranceBaseValue > 0 
     ? Number((insuranceBaseValue * config.insuranceRouboRate).toFixed(2)) 
     : 0;
-  const insuranceRcv = isComplementar ? 0 : config.insuranceRcvPerLoad;
+  const insuranceRcv = config.insuranceRcvPerLoad;
   const insuranceRcvByRate = (!isComplementar && insuranceBaseValue > 0)
     ? Number((insuranceBaseValue * config.insuranceRcvRate).toFixed(2))
     : 0;

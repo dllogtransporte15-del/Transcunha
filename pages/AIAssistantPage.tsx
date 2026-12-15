@@ -25,7 +25,7 @@ const AIAssistantPage: React.FC = () => {
     try {
       const ai = new GoogleGenAI({ apiKey });
       const response = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
+        model: 'gemini-3.5-flash-lite',
         contents: [
             ...messages.map(m => ({
                 role: m.role as any,

@@ -54,6 +54,11 @@ import {
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { computeFinancialParityReport } from '../../utils/financialParityChecker';
 import { FinancialParityBanner } from './FinancialParityBanner';
+import {
+  fetchSecondResultConfig,
+  saveSecondResultConfig,
+  getLocalSecondResultConfig,
+} from '../../services/secondResultService';
 
 const STORAGE_CARD_LABELS_KEY = 'transcunha_first_result_card_labels_v1';
 
@@ -92,17 +97,34 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
   onSharedCustomStartDateChange,
   onSharedCustomEndDateChange,
 }) => {
-  const canEditLabels = isAdminUser(currentUser);
+  const canEditLabels =
+    isAdminUser(currentUser) ||
+    currentUser?.profile === UserProfile.Financeiro ||
+    currentUser?.profile === UserProfile.Gerencia;
 
   const [customLabels, setCustomLabels] = useState<Record<string, string>>(() => {
     try {
+      const remoteLocal = getLocalSecondResultConfig().firstResultCardLabels;
       const saved = localStorage.getItem(STORAGE_CARD_LABELS_KEY);
-      if (saved) return JSON.parse(saved);
+      const parsedLocal = saved ? JSON.parse(saved) : {};
+      return { ...(remoteLocal || {}), ...(parsedLocal || {}) };
     } catch {}
     return {};
   });
   const [editingLabelKey, setEditingLabelKey] = useState<string | null>(null);
   const [editingLabelValue, setEditingLabelValue] = useState<string>('');
+
+  useEffect(() => {
+    let mounted = true;
+    fetchSecondResultConfig().then(cfg => {
+      if (mounted && cfg.firstResultCardLabels && Object.keys(cfg.firstResultCardLabels).length > 0) {
+        setCustomLabels(prev => ({ ...prev, ...cfg.firstResultCardLabels }));
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -120,16 +142,21 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
   const saveEditingLabel = (key: string) => {
     const trimmed = editingLabelValue.trim();
-    setCustomLabels(prev => {
-      const next = { ...prev };
-      if (trimmed) {
-        next[key] = trimmed;
-      } else {
-        delete next[key];
-      }
-      return next;
-    });
+    const next = { ...customLabels };
+    if (trimmed) {
+      next[key] = trimmed;
+    } else {
+      delete next[key];
+    }
+    setCustomLabels(next);
     setEditingLabelKey(null);
+    // Persiste no banco de dados (Supabase)
+    fetchSecondResultConfig().then(cfg => {
+      saveSecondResultConfig({
+        ...cfg,
+        firstResultCardLabels: next,
+      });
+    });
   };
 
   const renderEditableLabel = (key: string, defaultLabel: string, className = '') => {
@@ -778,6 +805,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
     // Seção de Impostos e Deduções apurada dinamicamente a partir do taxFilteredShipments
     let taxPedagioTotal = 0;
+    let taxLoadedVehiclesCount = 0;
     for (const s of taxFilteredShipments) {
       const cargo = cargoMap.get(s.cargoId);
       // Pedágio (Vale-Pedágio): NÃO soma quando pago diretamente pelo cliente (cargas "+ Pedágio")
@@ -800,11 +828,12 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
       if (!hasCte) continue;
 
+      taxLoadedVehiclesCount += 1;
       const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
       const freightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
 
-      // ICMS dividido pela Filial Faturadora (GO, PR, SP, MG); embarques de UF sem filial também entram no resumo informativo de Guia Antecipada
-      const icmsVal = Number(exp.icms || s.icmsValue || 0);
+      // ICMS dividido estritamente entre os 4 estados/filiais oficiais (GO, PR, SP, MG) — sem duplicidade
+      const icmsVal = Number(exp.icms || s.icmsValue || 0) + Number(exp.stayIcmsTotal || 0);
       icmsTotal += icmsVal;
       const uf = resolveCteUf(s, cargo);
       const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
@@ -818,7 +847,6 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
 
       if (guiaInfo.isGuiaAntecipada) {
         icmsGuiaAntecipada += icmsVal;
-        pushBreakdown('tax_icms_guia_antecipada', s, cargo, icmsVal, guiaInfo.originUf ? `Origem: ${guiaInfo.originUf}` : 'Guia Antecipada');
       }
 
       // PIS/COFINS (Imposto Federal): usa exp.impostoFederal (mesma fonte única do card "Imposto Federal" e Planilha de Controladoria)
@@ -831,10 +859,10 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       inssTotal += inssPatVal;
       pushBreakdown('tax_inss', s, cargo, inssPatVal);
 
-      // Seguro RCF das deduções
-      const segRcfVal = Number(exp.insuranceRcv || 0);
+      // Seguro RCV: exatamente R$ 5,00 por veículo/viagem (Qtd. Veículos × R$ 5,00 — sincronizado com Deduções e Resultado 2)
+      const segRcfVal = 5.00;
       seguroRcfTotal += segRcfVal;
-      pushBreakdown('tax_seguro_rcf', s, cargo, segRcfVal);
+      pushBreakdown('tax_seguro_rcf', s, cargo, segRcfVal, 'R$ 5,00 / veículo');
 
       // Seguro Acidente (0,0125%) e Seguro Roubo (0,0125%) separados (igual ao Resultado 2)
       const segAcidenteVal = Number(exp.insuranceAcidente || 0);
@@ -1096,6 +1124,7 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         icmsSp,
         icmsMg,
         icmsGuiaAntecipada,
+        taxLoadedVehiclesCount,
         pisCofins: pisCofinsTotal,
         pedagio: taxPedagioTotal,
         inss: inssTotal,
@@ -1622,19 +1651,6 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             <span className="text-[10px] text-slate-400 mt-1 font-medium">Filial SP</span>
           </div>
 
-          {/* 1e. ICMS Guia Antecipada (UFs sem filial ativa) */}
-          <div className="flex flex-col text-center">
-            <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 mb-1 truncate" title="Guias de ICMS pagas antecipadamente (embarques iniciados em UFs sem filial/CNPJ ativo)">
-              <ShieldCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              {renderEditableLabel('tax_icms_guia_antecipada', 'ICMS Guia Antec.')}
-              {renderDrilldownBtn('tax_icms_guia_antecipada', 'ICMS Guia Antecipada', 'GNRE • UFs sem filial ativa')}
-            </div>
-            <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-amber-900 dark:text-amber-200">
-              {formatCurrency(calculated.impostosCustos.icmsGuiaAntecipada)}
-            </div>
-            <span className="text-[10px] text-amber-600/90 dark:text-amber-400/90 mt-1 font-medium">Info • Incluso na Filial</span>
-          </div>
-
           {/* 2. PIS/COFINS */}
           <div className="flex flex-col text-center">
             <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
@@ -1687,17 +1703,19 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
             <span className="text-[10px] text-slate-400 mt-1 font-medium">Consultas GR</span>
           </div>
 
-          {/* 6. Seguro RCF */}
+          {/* 6. Seguro RCV (Qtd. Veículos × R$ 5,00) */}
           <div className="flex flex-col text-center">
             <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
               <Shield className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-              {renderEditableLabel('tax_seguro_rcf', 'Seguro RCF')}
-              {renderDrilldownBtn('tax_seguro_rcf', 'Seguro RCF / RCV')}
+              {renderEditableLabel('tax_seguro_rcf', 'Seguro RCV')}
+              {renderDrilldownBtn('tax_seguro_rcf', 'Seguro RCV', `${calculated.impostosCustos.taxLoadedVehiclesCount} veíc. × R$ 5,00`)}
             </div>
             <div className="bg-slate-100 dark:bg-slate-800/80 rounded-xl p-2 min-h-[42px] flex items-center justify-center text-xs font-bold text-slate-800 dark:text-white">
               {formatCurrency(calculated.impostosCustos.seguroRcf)}
             </div>
-            <span className="text-[10px] text-slate-400 mt-1 font-medium">RCF / RCV</span>
+            <span className="text-[10px] text-slate-400 mt-1 font-medium">
+              {calculated.impostosCustos.taxLoadedVehiclesCount} veíc. × R$ 5,00
+            </span>
           </div>
 
           {/* 7a. Seguro Acidente (0,0125%) */}

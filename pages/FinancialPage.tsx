@@ -15,7 +15,8 @@ import {
   FileText,
   ShieldCheck,
   ShieldAlert,
-  Lock
+  Lock,
+  Wallet
 } from 'lucide-react';
 import { isDemoUser, can, INITIAL_PERMISSIONS } from '../auth';
 import { useToast } from '../hooks/useToast';
@@ -29,6 +30,7 @@ import { ThirdResultTab } from '../components/financial/ThirdResultTab';
 import { ControlShipmentsTab } from '../components/financial/ControlShipmentsTab';
 import { ControlBankingTab } from '../components/financial/ControlBankingTab';
 import { ControlFiscalTab } from '../components/financial/ControlFiscalTab';
+import { FinancialManagementTab } from '../components/financial/FinancialManagementTab';
 
 import { 
   calculateFirstResult, 
@@ -41,6 +43,12 @@ import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
 import { getShipmentPixAdvanceAndBalance, isShipment100PercentAdvance } from '../utils/freightCalculation';
 import { taxTransactionService } from '../services/taxTransactionService';
 import { financialInvoiceService } from '../services/financialInvoiceService';
+import {
+  fetchTreasuryConfig,
+  getLocalTreasuryConfig,
+  subscribeToTreasuryConfig,
+  type TreasuryManagementConfig,
+} from '../services/treasuryManagementService';
 
 interface FinancialPageProps {
   shipments: Shipment[];
@@ -86,6 +94,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     'receivables', 
     'invoices', 
     'ofx', 
+    'treasury',
     'result-1', 
     'result-2', 
     'result-3', 
@@ -119,6 +128,20 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     }
     return INITIAL_BANK_ACCOUNTS;
   });
+
+  // Saldos bancários sincronizados via Extrato Bancário / Tesouraria (Supabase)
+  const [treasuryConfig, setTreasuryConfig] = useState<TreasuryManagementConfig>(() =>
+    getLocalTreasuryConfig()
+  );
+
+  useEffect(() => {
+    if (isDemo) return;
+    fetchTreasuryConfig().then(setTreasuryConfig);
+    const unsub = subscribeToTreasuryConfig(() => {
+      fetchTreasuryConfig().then(setTreasuryConfig);
+    });
+    return unsub;
+  }, [isDemo]);
 
   // State: Transactions
   const [transactions, setTransactions] = useState<FinancialTransaction[]>(() => {
@@ -294,15 +317,51 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         const res = await taxTransactionService.fetchRemoteTaxTransactions();
         if (isMounted && res.success && Array.isArray(res.transactions)) {
           setTransactions(prev => {
-            const remoteMap = new Map<string, FinancialTransaction>();
-            res.transactions.forEach(t => remoteMap.set(t.id, t));
+            const txSignature = (t: FinancialTransaction) =>
+              [
+                t.type || '',
+                String(t.description || '').trim().toLowerCase(),
+                Number(t.amount || 0).toFixed(2),
+                t.dueDate || '',
+                t.taxType || '',
+              ].join('|');
 
-            // Transações na nuvem são prioritárias; mantém transações locais que ainda não estejam na nuvem
-            const merged = [...res.transactions];
-            prev.forEach(p => {
-              if (!remoteMap.has(p.id)) {
-                merged.push(p);
+            // Deduplica os próprios registros remotos caso existam cópias criadas em paralelo pelo bug anterior (< 5s de diferença)
+            const remoteById = new Map<string, FinancialTransaction>();
+            const remoteBySig = new Map<string, FinancialTransaction>();
+            const dedupedRemote: FinancialTransaction[] = [];
+
+            // Prioriza registros já pagos ou com comprovante anexado
+            const sortedRemote = [...res.transactions].sort((a, b) => {
+              const scoreA = (a.status === FinancialTransactionStatus.Pago ? 4 : 0) + (a.receiptFileUrl ? 2 : 0) + (a.attachmentUrl ? 1 : 0);
+              const scoreB = (b.status === FinancialTransactionStatus.Pago ? 4 : 0) + (b.receiptFileUrl ? 2 : 0) + (b.attachmentUrl ? 1 : 0);
+              return scoreB - scoreA;
+            });
+
+            for (const t of sortedRemote) {
+              if (!t || !t.id || remoteById.has(t.id)) continue;
+              const sig = txSignature(t);
+              const existing = remoteBySig.get(sig);
+              if (existing) {
+                const tsA = Date.parse(existing.createdAt || '') || 0;
+                const tsB = Date.parse(t.createdAt || '') || 0;
+                // Se foi criado no mesmo minuto (< 60s) com exatamente a mesma assinatura, descarta a cópia duplicada
+                if (tsA > 0 && tsB > 0 && Math.abs(tsA - tsB) < 60000) {
+                  continue;
+                }
               }
+              remoteById.set(t.id, t);
+              remoteBySig.set(sig, t);
+              dedupedRemote.push(t);
+            }
+
+            // Mantém transações locais que ainda não estejam na nuvem (nem por ID nem por assinatura idêntica)
+            const merged = [...dedupedRemote];
+            prev.forEach(p => {
+              if (!p || !p.id) return;
+              if (remoteById.has(p.id)) return;
+              if (remoteBySig.has(txSignature(p))) return;
+              merged.push(p);
             });
             return merged;
           });
@@ -326,24 +385,32 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
   }, []);
 
   // Financial Handlers
-  const handleAddTransaction = (t: Omit<FinancialTransaction, 'id' | 'createdAt'>) => {
+  const handleAddTransaction = (t: Omit<FinancialTransaction, 'id' | 'createdAt'> & { id?: string; createdAt?: string }) => {
     if (isDemo) {
       showToast('Acesso restrito: alterações financeiras não são permitidas no perfil Demonstração.', 'warning');
       return;
     }
+    const alreadyPersistedId = typeof (t as any)?.id === 'string' && (t as any).id.trim() !== '' ? (t as any).id.trim() : '';
     const isTax = (t as any).taxType || (t.category && t.category.toLowerCase().includes('imposto'));
     const prefix = isTax ? 'tax' : 'tx';
     const newTx: FinancialTransaction = {
       ...t,
-      id: `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      createdAt: new Date().toISOString()
+      id: alreadyPersistedId || `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      createdAt: (t as any)?.createdAt || new Date().toISOString()
     };
-    setTransactions(prev => [newTx, ...prev]);
-
-    // Persiste imediatamente na nuvem Supabase e notifica outros usuários via Realtime
-    taxTransactionService.saveTaxTransaction(newTx, _currentUser).catch(err => {
-      console.warn('[FinancialPage] Erro ao persistir transação na nuvem:', err);
+    setTransactions(prev => {
+      if (prev.some(item => item.id === newTx.id)) {
+        return prev.map(item => item.id === newTx.id ? newTx : item);
+      }
+      return [newTx, ...prev];
     });
+
+    // Só persiste na nuvem se ainda NÃO veio salvo do taxTransactionService (evita gravar 2 cópias com IDs diferentes!)
+    if (!alreadyPersistedId) {
+      taxTransactionService.saveTaxTransaction(newTx, _currentUser).catch(err => {
+        console.warn('[FinancialPage] Erro ao persistir transação na nuvem:', err);
+      });
+    }
   };
 
   const handleUpdateStatus = (id: string, status: FinancialTransactionStatus) => {
@@ -496,7 +563,11 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
   // High level Financial KPIs
   const summaryKpis = useMemo(() => {
-    const totalBankBalance = bankAccounts.reduce((sum, a) => sum + (a.active ? a.currentBalance : 0), 0);
+    const treasuryBankTotal = isDemo
+      ? 0
+      : (treasuryConfig.bankAccounts || []).reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    const legacyBankTotal = bankAccounts.reduce((sum, a) => sum + (a.active ? a.currentBalance : 0), 0);
+    const totalBankBalance = treasuryBankTotal !== 0 ? treasuryBankTotal : legacyBankTotal;
 
     const isInSummaryRange = (dateStr?: string | null) => {
       if (!summaryDateRange.startDate && !summaryDateRange.endDate) return true;
@@ -760,15 +831,47 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     if (!_currentUser) return allTabsConfig;
     return allTabsConfig.filter(tab => {
       const pageKey = `financial-${tab.id}` as Page;
-      return can('read', _currentUser, pageKey, profilePermissions);
+      if (can('read', _currentUser, pageKey, profilePermissions)) return true;
+      if (tab.id === 'treasury') {
+        return (
+          can('read', _currentUser, 'financial-payables', profilePermissions) ||
+          can('read', _currentUser, 'financial-result-1', profilePermissions)
+        );
+      }
+      return false;
     });
   }, [_currentUser, profilePermissions]);
 
   useEffect(() => {
+    if (activeTab === 'treasury') return;
     if (tabsConfig.length > 0 && !tabsConfig.some(t => t.id === activeTab)) {
       handleTabChange(tabsConfig[0].id);
     }
   }, [tabsConfig, activeTab]);
+
+  // Janela totalmente independente para Gestão Financeira / Tesouraria (sem o banner e sem a barra de subjanelas do Financeiro)
+  if (activeTab === 'treasury') {
+    return (
+      <div className="space-y-6">
+        <FinancialManagementTab
+          shipments={effectiveShipments}
+          cargos={effectiveCargos}
+          clients={effectiveClients}
+          transactions={effectiveTransactions}
+          users={effectiveUsers}
+          branches={effectiveBranches}
+          stays={effectiveStays}
+          currentUser={_currentUser}
+          sharedPeriodFilter={summaryPeriod}
+          sharedCustomStartDate={summaryCustomStart}
+          sharedCustomEndDate={summaryCustomEnd}
+          onSharedPeriodFilterChange={setSummaryPeriod}
+          onSharedCustomStartDateChange={setSummaryCustomStart}
+          onSharedCustomEndDateChange={setSummaryCustomEnd}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

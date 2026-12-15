@@ -27,6 +27,205 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_15_v2_122_4',
+    version: 'v2.122.4',
+    date: '15/12/2026',
+    title: 'Baixa de Pagamento com Conta Bancária Vinculada à Tesouraria e Janela Ampliada',
+    summary: 'A janela "Dar Baixa / Registrar Pagamento" ficou 30% maior e agora exige a Conta Bancária do Pagamento, listando as contas cadastradas na Gestão Financeira (Tesouraria) e vinculando automaticamente cada gasto à conta de saída.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Janela de Baixa 30% Maior',
+        description: 'O modal de baixa/registro de pagamento do Contas a Pagar foi ampliado em 30% para melhor leitura dos campos de ajuste financeiro, quitação e comprovante.'
+      },
+      {
+        category: 'feature',
+        title: 'Conta Bancária do Pagamento Integrada à Tesouraria',
+        description: 'O campo de conta de saída lista as contas bancárias da Gestão Financeira (com os nomes renomeados), permite cadastrar uma nova conta direto na baixa e reconhece automaticamente o banco lido no comprovante (ex.: Sicredi).'
+      },
+      {
+        category: 'feature',
+        title: 'Saídas Pagas por Conta na Gestão Financeira',
+        description: 'Cada conta bancária da Tesouraria exibe o total de saídas pagas no período com listagem analítica dos gastos, além de um alerta para pagamentos sem conta bancária vinculada.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_122_3',
+    version: 'v2.122.3',
+    date: '14/12/2026',
+    title: 'Anexo de Extrato Bancário com Sincronização Automática de Saldo (OFX, PDF, Planilha e Imagem)',
+    summary: 'Novo campo inteligente na Gestão Financeira (Tesouraria) e na Controladoria Bancária para anexar extratos bancários e sincronizar automaticamente o saldo da conta com vínculo do arquivo no Supabase.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Leitura Automática de Saldo em Extratos (.OFX, .PDF, .CSV/.XLSX e Imagem)',
+        description: 'Identifica automaticamente o banco (Sicoob, Itaú, Bradesco, Caixa, Santander, Sicredi, BB, etc.), agência/conta, data de referência e saldo final extraído via tag oficial <LEDGERBAL> do OFX, coluna Saldo em planilhas ou leitura inteligente Gemini AI em PDFs e fotos.'
+      },
+      {
+        category: 'improvement',
+        title: 'Anexo Persistente e Sincronia Unificada de Saldo Bancário',
+        description: 'Armazena o extrato anexado no Supabase Storage com link direto em cada conta bancária e sincroniza em tempo real o saldo entre Gestão Financeira (Tesouraria), Controladoria Bancária e o indicador global Saldo Bancário do Financeiro.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_122_2',
+    version: 'v2.122.2',
+    date: '14/12/2026',
+    title: 'Carregamento Otimizado (15 em 15 com "Exibir mais") em Contas a Pagar, Contas a Receber e Controladoria Fiscal',
+    summary: 'As listagens padrão de Contas a Pagar, Contas a Receber e Controladoria Fiscal agora carregam inicialmente 15 linhas com botão "Exibir mais (+15)" para carregamento mais leve, mantendo a exibição completa sempre que qualquer filtro for aplicado.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Paginação Incremental (15 em 15) com Respeito Total aos Filtros',
+        description: 'Aplicado limite inicial de 15 registros com botão "Exibir mais (+15)" e "Mostrar todos" nas telas de Contas a Pagar, Contas a Receber e Controladoria Fiscal; ao aplicar busca, período, status ou categoria, todos os registros filtrados são exibidos automaticamente.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_122_1',
+    version: 'v2.122.1',
+    date: '14/12/2026',
+    title: 'Gestão Financeira / Tesouraria como Janela Independente no Menu Financeiro',
+    summary: 'Movida a opção "Gestão Financeira / Tesouraria" para o menu dropdown Financeiro logo abaixo de "Controladoria Bancária", abrindo como uma janela independente sem as subjanelas do Financeiro.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Menu Financeiro e Janela Independente de Tesouraria',
+        description: 'Removida das subjanelas ao lado do 1º Resultado e posicionada no menu Financeiro abaixo de Controladoria Bancária, exibindo a tela de Gestão Financeira de forma totalmente independente.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_122_0',
+    version: 'v2.122.0',
+    date: '14/12/2026',
+    title: 'Nova Aba Independente "Gestão Financeira" (Tesouraria & Fluxo de Caixa Real)',
+    summary: 'Lançado o módulo independente de Gestão Financeira no menu Financeiro, focado em Tesouraria e Fluxo de Caixa Real: disponibilidade bancária e limites editáveis, Contas a Receber (Previsto vs. Recebido), Contas a Pagar (Vencidos e A Vencer), Saídas Efetivadas apenas com comprovante bancário, Denominador Real do Caixa e auditoria analítica em drawer lateral.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Disponibilidade Bancária, Limites e Edição Inline com Ícone de Lápis',
+        description: 'Contas Sicoob, Itaú, Bradesco, Caixa (CEF) e Santander com saldos e nomes editáveis (além de adicionar novas contas), limites Randon/Sicoob e Rotativo/Cheque Especial, tudo persistido no Supabase.'
+      },
+      {
+        category: 'feature',
+        title: 'Fluxo de Caixa Real Integrado a Contas a Pagar, Contas a Receber e Comprovantes',
+        description: 'Totalmente isolado dos cálculos fiscais de CT-e do 1º e 2º Resultado: soma automaticamente nas Saídas Pagas apenas lançamentos baixados com comprovante bancário, com Termômetro de Evolução Mês a Mês, toggle "Fatura Atualizada: Sim/Não" e Denominador Real do Caixa.'
+      },
+      {
+        category: 'feature',
+        title: 'Auditoria Analítica Interativa por Drawer Lateral',
+        description: 'Clicar em qualquer card totalizador ou no botão "Conferir Boleto + Fatura (Sistema / Planilha)" abre um drawer lateral pesquisável com todos os títulos, datas, comprovantes e valores que compõem o saldo.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_121_4',
+    version: 'v2.121.4',
+    date: '14/12/2026',
+    title: 'Sincronia de Adiantamento e Saldo (PIX, Carta Frete e Depósito) entre Planilha, Resultado 1 e Resultado 2',
+    summary: 'Corrigida a divergência de ~R$ 104 mil entre o Resultado 1/Planilha e o Resultado 2, passando a contabilizar também pagamentos via SMS Carta Frete e Depósito em Conta, além de corrigir o adiantamento dos 4 embarques "+ Pedágio" que tinham desconto antigo de pedágio (ex.: CT-e 2194).',
+    items: [
+      {
+        category: 'fix',
+        title: 'Inclusão de SMS Carta Frete e Depósito em Conta na Planilha e Resultado 1',
+        description: 'getShipmentPixAdvanceAndBalance agora apura Adiantamento e Saldo líquidos para todas as formas de pagamento reais ao motorista (PIX, SMS Carta Frete e Depósito em Conta), alinhando Planilha Controladoria, Resultado 1 e Resultado 2.'
+      },
+      {
+        category: 'fix',
+        title: 'Blindagem e Correção de Adiantamento em Cargas "+ Pedágio"',
+        description: 'Corrigidos no banco os embarques MUR-1133 (CT-e 2194 → R$ 3.231,48), FEL-1161 (CT-e 2196), MUR-1106 (CT-e 2193) e MUR-1098 (CT-e 2192), e adicionada proteção para impedir que valores antigos com pedágio abatido sobrescrevam o cálculo correto.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_121_3',
+    version: 'v2.121.3',
+    date: '14/12/2026',
+    title: 'Correção de Duplicação Automática de Guias Tributárias e Notas Fiscais no Contas a Pagar',
+    summary: 'Corrigido o bug que gravava duas cópias com IDs diferentes toda vez que uma guia tributária era lançada ou importada, além de blindar o lançamento de Notas Fiscais contra duplo clique e salvamentos simultâneos.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Eliminação de Gravação Dupla em Guias Tributárias (Impostos)',
+        description: 'Corrigido handleAddTransaction em FinancialPage.tsx para preservar o ID original já salvo pelo taxTransactionService sem gerar um segundo ID nem re-salvar uma cópia duplicada na nuvem.'
+      },
+      {
+        category: 'fix',
+        title: 'Deduplicação Automática na Leitura e Fila Serializada de Notas Fiscais',
+        description: 'Adicionada deduplicação automática de cópias geradas pelo bug anterior (priorizando sempre o lançamento pago ou com comprovante), trava contra duplo clique em InvoicesManagementTab.tsx e fila serializada em financialInvoiceService.ts.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_121_2',
+    version: 'v2.121.2',
+    date: '14/12/2026',
+    title: 'Correção ao Salvar Faturas e Anexos no Contas a Receber',
+    summary: 'Corrigido o erro "Could not find the profile_name column of profile_permissions in the schema cache" que impedia gravar faturas e anexos de boletos no Contas a Receber.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Gravação de Faturas e Anexos no Contas a Receber',
+        description: 'Removido o campo inexistente profile_name do payload de upsert em receivablesCloudService.ts, restaurando o salvamento na nuvem de faturas, boletos e anexos em PDF/imagem.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_121_1',
+    version: 'v2.121.1',
+    date: '14/12/2026',
+    title: 'Exibição do Número do CT-e Complementar na Planilha Controladoria',
+    summary: 'Corrigida a leitura do número do CT-e para embarques complementares (ex.: TAL-1095 → CT-e 2187 e TAL-1096 → CT-e 2186), evitando que a coluna CTE exibisse o ID do embarque.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Leitura de complementar_cte_number e anexo CT-e Complementar',
+        description: 'A função getShipmentCte agora consulta também complementar_cte_number e o anexo "CT-e Complementar" quando cte_number estiver vazio, exibindo corretamente o número fiscal do CT-e em toda a Planilha e nos Resultados.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_121_0',
+    version: 'v2.121.0',
+    date: '14/12/2026',
+    title: 'Filtros Separados de Transportadora (Usuário × CNPJ), ICMS sem Duplicidade, Guia Antecipada 20% e Seguro RCV Unificado',
+    summary: 'Separados os filtros de Transportadora por Usuário/Agência e por CNPJ Emissor do CT-e na Planilha, removida a duplicidade do card auxiliar de ICMS com linha dedicada de Guia Antecipada (20%) no Resultado 2, unificado o Seguro RCV (Qtd. Veículos × R$ 5,00) nas Deduções e Resultados 1 e 2, e persistida no banco a edição de rótulos dos cards.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Separação: Transportadora (Filtro por Usuário) × Transportadora (Filtro por CNPJ)',
+        description: 'Na Planilha Embarque Controladoria e nos filtros superiores, a coluna de usuário/agência preserva regras de comissão, enquanto a nova coluna e filtro "Transportadora (Filtro por CNPJ)" isola estritamente os CT-es e impostos (ICMS, PIS/COFINS, Patronal 4% e INSS/SEST SENAT) do CNPJ emissor selecionado.'
+      },
+      {
+        category: 'fix',
+        title: 'ICMS sem Duplicidade e Linha Dedicada de Guia Antecipada (20%) no Resultado 2',
+        description: 'Removido o card redundante de ICMS no Resultado 1 e na grade superior do Resultado 2 (mantendo apenas os 4 estados oficiais MG, SP, GO, PR com ICMS Bruto idêntico). Criada linha horizontal dedicada no Resultado 2 exibindo ICMS Bruto (100%), Abatimento (20%) e Guia Líquida (80%) por rota interestadual.'
+      },
+      {
+        category: 'fix',
+        title: 'Seguro RCV Unificado (Qtd. Veículos × R$ 5,00) e Rótulos Editáveis no Banco',
+        description: 'Seguro RCV padronizado como R$ 5,00 por veículo nas Deduções (separado de Acidente e Roubo), Resultado 1 e Resultado 2. Ícone de lápis para renomear títulos de cards agora funciona e persiste no Supabase tanto no Resultado 1 quanto no Resultado 2.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_14_v2_120_9',
+    version: 'v2.120.9',
+    date: '14/12/2026',
+    title: 'Conexão da Nova Chave API Gemini e Atualização para Gemini 3.5 Flash Lite',
+    summary: 'Nova chave VITE_GEMINI_API_KEY conectada e validada, priorizando o modelo gemini-3.5-flash-lite nos módulos de OCR fiscal, faturas, boletos e Assistente IA.',
+    items: [
+      {
+        category: 'improvement',
+        title: 'Modelo Gemini 3.5 Flash Lite Priorizado nos Serviços de IA',
+        description: 'Atualizados os serviços de leitura de faturas/boletos, notas fiscais e Assistente IA para usar gemini-3.5-flash-lite como modelo principal, eliminando falhas 404 de modelos legados.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_13_v2_120_8',
     version: 'v2.120.8',
     date: '13/12/2026',

@@ -453,11 +453,11 @@ Retorne ESTRITAMENTE um JSON válido no formato abaixo, sem tags markdown:
 }`;
 
     const modelsToTry = [
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
-      'gemini-flash-latest'
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite'
     ];
 
     let responseText: string | undefined;

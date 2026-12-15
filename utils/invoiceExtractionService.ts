@@ -634,11 +634,11 @@ Retorne ESTRITAMENTE um JSON válido no formato cru (sem blocos markdown \`\`\`j
 }`;
 
     const modelsToTry = [
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
-      'gemini-flash-latest'
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite'
     ];
 
     const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
@@ -1374,11 +1374,11 @@ Retorne ESTRITAMENTE um JSON válido no formato cru (sem markdown ou blocos de c
 }`;
 
     const modelsToTry = [
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
       'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
-      'gemini-flash-latest'
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite'
     ];
 
     const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;

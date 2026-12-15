@@ -85,18 +85,16 @@ export function isShipmentPixPayment(s: Pick<Shipment, 'paymentMethod'>): boolea
 }
 
 /**
- * Retorna os valores reais de Adiantamento e Saldo pagos via PIX para um embarque:
- * - Se a forma de pagamento não for PIX, retorna 0 em ambos os campos.
- * - Desconsidera Vale-Pedágio (Tag) e, para Pessoa Física (PF / TAC), garante a exclusão
- *   das retenções fiscais (INSS, SEST/SENAT e IRRF) para não somar descontos como valor pago via PIX.
+ * Retorna os valores reais de Adiantamento e Saldo pagos ao motorista para um embarque
+ * (cobre PIX, SMS Carta Frete e Depósito em Conta, mantendo sincronia entre Planilha, Resultado 1 e Resultado 2):
+ * - Desconsidera Vale-Pedágio (Tag) quando incluso no frete e, para Pessoa Física (PF / TAC), garante a exclusão
+ *   das retenções fiscais (INSS, SEST/SENAT e IRRF) para não somar descontos como valor depositado.
  */
 export function getShipmentPixAdvanceAndBalance(
   s: Shipment,
   cargo?: Cargo
 ): { isPix: boolean; advancePix: number; balancePix: number } {
-  if (!isShipmentPixPayment(s)) {
-    return { isPix: false, advancePix: 0, balancePix: 0 };
-  }
+  const isPix = isShipmentPixPayment(s);
 
   const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
   const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
@@ -134,6 +132,18 @@ export function getShipmentPixAdvanceAndBalance(
     ? rawSavedAdv
     : calc.advanceInAccountValue;
 
+  // Blindagem para cargas "+ Pedágio" (pago à parte pelo cliente): se o adiantamento gravado no banco
+  // ainda refletir o cálculo antigo com pedágio abatido, usa o valor correto sem desconto do pedágio
+  if (tollPaidSeparately && safeToll > 0 && driverVal > 0 && rawSavedAdv !== null && !isNaN(rawSavedAdv)) {
+    const legacyWithTollDeducted = Number((Math.max(0, driverVal - safeToll) * (advPct / 100)).toFixed(2));
+    if (
+      Math.abs(rawSavedAdv - legacyWithTollDeducted) <= 1.50 &&
+      Math.abs(rawSavedAdv - calc.advanceInAccountValue) > 1.50
+    ) {
+      advancePix = calc.advanceInAccountValue;
+    }
+  }
+
   if (isPf && advPct >= 100 && advancePix > calc.advanceInAccountValue + 0.05) {
     advancePix = calc.advanceInAccountValue;
   }
@@ -160,7 +170,7 @@ export function getShipmentPixAdvanceAndBalance(
   }
   balancePix = Math.max(0, Number(balancePix.toFixed(2)));
 
-  return { isPix: true, advancePix, balancePix };
+  return { isPix, advancePix, balancePix };
 }
 
 /**

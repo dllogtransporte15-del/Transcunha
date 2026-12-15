@@ -236,8 +236,24 @@ export function getShipmentCte(shipment?: { status?: any; cteNumber?: string; do
     return directNum;
   }
 
+  // 2b. CT-e Complementar (quando o embarque é complementar e o número está salvo em complementar_cte_number)
+  const compNum = String(
+    (shipment as any).complementarCteNumber ||
+    shipment.documents?.complementar_cte_number ||
+    shipment.documents?.complementarCteNumber ||
+    ''
+  ).trim();
+  if (compNum && compNum !== '-') {
+    return compNum;
+  }
+
   // 3. Fallback: extração a partir dos anexos (removendo prefixo de timestamp de upload para evitar números falsos)
-  const cteDocs = shipment.documents?.['CT-e'] || shipment.documents?.['CT-E'] || shipment.documents?.['cte'] || shipment.documents?.['Cte'];
+  const cteDocs =
+    shipment.documents?.['CT-e'] ||
+    shipment.documents?.['CT-E'] ||
+    shipment.documents?.['cte'] ||
+    shipment.documents?.['Cte'] ||
+    shipment.documents?.['CT-e Complementar'];
   if (Array.isArray(cteDocs) && cteDocs.length > 0) {
     const extractedList: string[] = [];
     for (const item of cteDocs) {

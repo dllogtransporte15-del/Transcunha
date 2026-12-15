@@ -36,6 +36,7 @@ export interface TranscunhaSpreadsheetRow {
   
   // V - AA: Cadastros & Controles
   transportadora: string;
+  transportadoraCnpj?: string;
   cadastro: string;
   matrizFilial: string;
   liberacao: string;

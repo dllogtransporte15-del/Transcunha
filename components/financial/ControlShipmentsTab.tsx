@@ -267,6 +267,95 @@ export function resolveTranscunhaBranch(
 }
 
 /**
+ * Identifica a Transportadora / Unidade Operacional vinculada ao USUÁRIO / AGÊNCIA do embarque
+ * (preserva integralmente regras de comissão e vínculo de agências, independente do CNPJ emissor do CT-e).
+ */
+export function resolveUserOperationBranch(
+  s: Shipment,
+  cargo?: Cargo | null,
+  userMap?: Map<string, User>,
+  branchesList?: Branch[]
+): { key: 'matriz' | 'sp' | 'go' | 'pr'; label: string; unitName: string; uf: 'MG' | 'SP' | 'GO' | 'PR' } {
+  const sid = (s.id || '').toUpperCase();
+  if (sid.startsWith('RAF-')) {
+    return { key: 'sp', label: 'FILIAL SP (AG. SP)', unitName: 'FILIAL SP', uf: 'SP' };
+  }
+  if (sid.startsWith('MAU-') || sid.startsWith('MUR-')) {
+    return { key: 'go', label: 'FILIAL GO (AG. GO)', unitName: 'FILIAL GO', uf: 'GO' };
+  }
+
+  const checkUser = (userId?: string): 'sp' | 'go' | 'pr' | null => {
+    if (!userId || !userMap) return null;
+    const u = userMap.get(userId);
+    const leaderId = u?.agencyLeaderId;
+    const leader = leaderId ? userMap.get(leaderId) : undefined;
+    const name = `${u?.name || ''} ${leader?.name || ''}`
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const email = `${u?.email || ''} ${leader?.email || ''}`.toUpperCase();
+    const id = userId.toUpperCase();
+    const lid = (leaderId || '').toUpperCase();
+
+    if (
+      id === 'USR-294' ||
+      lid === 'USR-294' ||
+      id === 'USR-1007' ||
+      name.includes('MAURICIO') ||
+      name.includes('MURILO') ||
+      email.includes('MAURICIO') ||
+      email.includes('MURILO')
+    ) {
+      return 'go';
+    }
+    if (
+      id === 'USR-106' ||
+      id === 'USR-107' ||
+      lid === 'USR-106' ||
+      lid === 'USR-107' ||
+      name.includes('RAFAEL PINHEIRO') ||
+      name.includes('RAFAEL TARANTELLI') ||
+      email.includes('PINHEIRO') ||
+      email.includes('TARANTELLI')
+    ) {
+      return 'sp';
+    }
+    return null;
+  };
+
+  const byUser = checkUser(s.embarcadorId) || checkUser(s.createdById) || checkUser(cargo?.createdById);
+  if (byUser === 'sp') return { key: 'sp', label: 'FILIAL SP (AG. SP)', unitName: 'FILIAL SP', uf: 'SP' };
+  if (byUser === 'go') return { key: 'go', label: 'FILIAL GO (AG. GO)', unitName: 'FILIAL GO', uf: 'GO' };
+
+  const opBranchId =
+    s.branchId ||
+    (s.embarcadorId ? userMap?.get(s.embarcadorId)?.branchId : undefined) ||
+    (s.createdById ? userMap?.get(s.createdById)?.branchId : undefined) ||
+    cargo?.branchId;
+
+  if (opBranchId && branchesList && branchesList.length > 0) {
+    const b = branchesList.find(item => item.id === opBranchId);
+    if (b) {
+      const txt = `${b.name || ''} ${b.city || ''} ${b.state || ''}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (txt.includes('goias') || txt.includes('catalao') || (b.state || '').toUpperCase() === 'GO') {
+        return { key: 'go', label: 'FILIAL GO (AG. GO)', unitName: 'FILIAL GO', uf: 'GO' };
+      }
+      if (txt.includes('sao paulo') || (b.state || '').toUpperCase() === 'SP') {
+        return { key: 'sp', label: 'FILIAL SP (AG. SP)', unitName: 'FILIAL SP', uf: 'SP' };
+      }
+      if (txt.includes('parana') || txt.includes('cambara') || (b.state || '').toUpperCase() === 'PR') {
+        return { key: 'pr', label: 'FILIAL PR (AG. PR)', unitName: 'FILIAL PR', uf: 'PR' };
+      }
+    }
+  }
+
+  return { key: 'matriz', label: 'MATRIZ (MG)', unitName: 'MATRIZ', uf: 'MG' };
+}
+
+/**
  * Determina a quantidade de eixos do veículo do embarque conforme a regra operacional da Transcunha:
  * - Rodotrem / Rodotrem (3x3): Basculante - 9 eixos
  * - LS Simples: Basculante - 5 eixos
@@ -500,7 +589,8 @@ export const SPREADSHEET_COLUMNS: SpreadsheetColDef[] = [
   { key: 'tipoCarga', label: 'TIPO', category: 'Carga, Pedido & Logística', categoryColor: 'bg-cyan-700', type: 'text', width: 'min-w-[80px] max-w-[105px]', align: 'center' },
 
   // 4. Cadastros & Controles
-  { key: 'transportadora', label: 'TRANSPORTADORA', tooltip: 'Transportadora & CNPJ da Filial Transcunha emissora', category: 'Cadastros & Controles', categoryColor: 'bg-slate-700', type: 'text', width: 'min-w-[145px] max-w-[170px]', align: 'center' },
+  { key: 'transportadora', label: 'TRANSPORTADORA (FILTRO POR USUÁRIO)', tooltip: 'Unidade / Agência vinculada ao Usuário/Operação (preserva regras de comissão e agências)', category: 'Cadastros & Controles', categoryColor: 'bg-slate-700', type: 'text', width: 'min-w-[140px] max-w-[165px]', align: 'center' },
+  { key: 'transportadoraCnpj', label: 'TRANSPORTADORA (FILTRO POR CNPJ)', tooltip: 'CNPJ Emissor oficial do CT-e (Matriz MG, Filial GO, Filial SP, Filial PR) — isola impostos e numeração sem misturar filiais', category: 'Cadastros & Controles', categoryColor: 'bg-slate-700', type: 'text', width: 'min-w-[155px] max-w-[180px]', align: 'center' },
   { key: 'cadastro', label: 'CADASTRO', category: 'Cadastros & Controles', categoryColor: 'bg-slate-700', type: 'select', options: ['LIBERADO', 'BLOQUEADO', 'PENDENTE'], width: 'min-w-[80px] max-w-[90px]', align: 'center' },
   { key: 'matrizFilial', label: 'MATRIZ FILIAL', category: 'Cadastros & Controles', categoryColor: 'bg-slate-700', type: 'select', options: ['MATRIZ', 'FILIAL'], width: 'min-w-[80px] max-w-[90px]', align: 'center' },
   { key: 'liberacao', label: 'LIBERAÇÃO', category: 'Cadastros & Controles', categoryColor: 'bg-slate-700', type: 'text', width: 'min-w-[80px] max-w-[90px]', align: 'center' },
@@ -1116,6 +1206,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const dateStr = effectiveYmd ? formatDatePtBr(effectiveYmd) : (s.scheduledDate ? formatDatePtBr(s.scheduledDate) : formatDatePtBr(s.createdAt));
       const opExp = calculateShipmentExpenses(s, cargo, undefined, stays);
       const tcBranch = resolveTranscunhaBranch(s, cargo, fullUserMap, branches);
+      const userOpBranch = resolveUserOperationBranch(s, cargo, fullUserMap, branches);
       const realCte = getShipmentCte(s);
       const cteNum = (realCte && realCte !== '-') ? realCte : (s.cteNumber || (s.documents as any)?.cte_number || s.id);
       
@@ -1279,7 +1370,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           return 'Granel';
         })(),
 
-        transportadora: tcBranch.displayValue,
+        transportadora: userOpBranch.label,
+        transportadoraCnpj: tcBranch.displayValue,
         cadastro: 'LIBERADO',
         matrizFilial: tcBranch.isMatriz ? 'MATRIZ' : 'FILIAL',
         liberacao: (() => {
@@ -1660,6 +1752,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           normalize(row.destino).includes(term) ||
           normalize(row.produto).includes(term) ||
           normalize(row.transportadora).includes(term) ||
+          normalize(row.transportadoraCnpj).includes(term) ||
           normalize(row.status).includes(term);
 
         if (!matchesSearch) return false;
@@ -1759,42 +1852,51 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           continue;
         }
 
-        // Tratamento dedicado para TRANSPORTADORA / CNPJ FILIAL TRANSCUNHA
-        if (colKey === 'transportadora') {
+        // Tratamento dedicado para TRANSPORTADORA (FILTRO POR CNPJ) — estritamente pelo CNPJ emissor do CT-e
+        if (colKey === 'transportadoraCnpj') {
           const cellStr = String(rawCell || '').trim();
           const cellDigits = cellStr.replace(/\D/g, '');
 
-          const matchesTransp = selectedList.some(filterItem => {
+          const matchesCnpj = selectedList.some(filterItem => {
             if (!filterItem) return false;
             if (filterItem === '(Vazios)') return isEmptyCell;
             if (isEmptyCell) return false;
 
             const normFilter = normalize(filterItem);
             const normCell = normalize(cellStr);
+            if (normCell === normFilter) return true;
 
-            // 1. Correspondência direta ou substring
-            if (normCell === normFilter || normCell.includes(normFilter) || normFilter.includes(normCell)) {
+            const filterDigits = filterItem.replace(/\D/g, '');
+            if (filterDigits && cellDigits && filterDigits.length >= 14 && cellDigits.length >= 14) {
+              return cellDigits === filterDigits;
+            }
+            if (filterDigits && cellDigits && (cellDigits.includes(filterDigits) || filterDigits.includes(cellDigits))) {
               return true;
             }
-
-            // 2. Correspondência numérica por dígitos do CNPJ (ex: 0001, 0002, 0004, 0003, 36203306000273)
-            const filterDigits = filterItem.replace(/\D/g, '');
-            if (filterDigits && cellDigits) {
-              if (cellDigits === filterDigits || cellDigits.includes(filterDigits) || filterDigits.includes(cellDigits)) {
-                return true;
-              }
-            }
-
-            // 3. Correspondência por nome da unidade/filial (SP, GO, PR, MATRIZ)
-            if (normFilter.includes('sp') && (normCell.includes('sp') || cellDigits.includes('000273'))) return true;
-            if (normFilter.includes('go') && (normCell.includes('go') || cellDigits.includes('000435'))) return true;
-            if (normFilter.includes('pr') && (normCell.includes('pr') || cellDigits.includes('000354'))) return true;
-            if (normFilter.includes('matriz') && (normCell.includes('matriz') || cellDigits.includes('000192'))) return true;
-
             return false;
           });
 
-          if (!matchesTransp) return false;
+          if (!matchesCnpj) return false;
+          continue;
+        }
+
+        // Tratamento dedicado para TRANSPORTADORA (FILTRO POR USUÁRIO / OPERAÇÃO)
+        if (colKey === 'transportadora') {
+          const cellStr = String(rawCell || '').trim();
+          const matchesUserBranch = selectedList.some(filterItem => {
+            if (!filterItem) return false;
+            if (filterItem === '(Vazios)') return isEmptyCell;
+            if (isEmptyCell) return false;
+
+            const normFilter = normalize(filterItem);
+            const normCell = normalize(cellStr);
+            if (normCell === normFilter || normCell.includes(normFilter) || normFilter.includes(normCell)) {
+              return true;
+            }
+            return false;
+          });
+
+          if (!matchesUserBranch) return false;
           continue;
         }
 
@@ -2099,7 +2201,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-sky-600 to-sky-500' : 'bg-[#0070c0]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Faturamento & Recebimento Empresa</th>
                 <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-blue-700 to-blue-600' : 'bg-[#005a9e]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Identificação & Motorista</th>
                 <th colSpan={9} className={`${isDark ? 'bg-gradient-to-r from-cyan-700 to-cyan-600' : 'bg-[#006e82]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Carga, Pedido & Logística</th>
-                <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-slate-700 to-slate-600' : 'bg-[#475569]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Cadastros & Controles</th>
+                <th colSpan={7} className={`${isDark ? 'bg-gradient-to-r from-slate-700 to-slate-600' : 'bg-[#475569]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Cadastros & Controles</th>
                 <th colSpan={8} className={`${isDark ? 'bg-gradient-to-r from-amber-600 to-amber-500' : 'bg-[#b45309]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Tomador, Rota & Pesagem</th>
                 <th colSpan={9} className={`${isDark ? 'bg-gradient-to-r from-purple-700 to-purple-600' : 'bg-[#6b21a8]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Impostos & Deduções</th>
                 <th colSpan={5} className={`${isDark ? 'bg-gradient-to-r from-indigo-700 to-indigo-600' : 'bg-[#3730a3]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Frete & Acerto Motorista</th>
@@ -3231,6 +3333,27 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
                       if (col.key === 'transportadora') {
                         const norm = String(raw || '').toUpperCase().trim();
+                        const isSp = norm.includes('SP');
+                        const isGo = norm.includes('GO');
+                        const isPr = norm.includes('PR');
+                        const badgeStyle = isSp
+                          ? 'bg-amber-600/90 text-white border-amber-700'
+                          : isGo
+                          ? 'bg-violet-700/90 text-white border-violet-800'
+                          : isPr
+                          ? 'bg-sky-700/90 text-white border-sky-800'
+                          : (isDark ? 'bg-slate-700 text-slate-100 border-slate-600' : 'bg-slate-800 text-white border-slate-900');
+
+                        cellContent = (
+                          <span
+                            className={`text-[9px] font-black uppercase px-2 py-0.5 rounded inline-block shadow-xs border ${badgeStyle}`}
+                            title={`Unidade / Agência do Usuário: ${display}`}
+                          >
+                            {display}
+                          </span>
+                        );
+                      } else if (col.key === 'transportadoraCnpj') {
+                        const norm = String(raw || '').toUpperCase().trim();
                         const isSp = norm.includes('0002-73') || norm.includes('FILIAL SP');
                         const isGo = norm.includes('0004-35') || norm.includes('FILIAL GO');
                         const isPr = norm.includes('0003-54') || norm.includes('FILIAL PR');
@@ -3264,7 +3387,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         const shipmentObj = shipmentByIdMap.get(row.id);
 
                         cellContent = (
-                          <div className="flex flex-col items-center justify-center text-center py-0.5 leading-tight select-text" title={`Transportadora: Transcunha\nCNPJ: ${cnpjStr}\nUnidade: ${branchTag}`}>
+                          <div className="flex flex-col items-center justify-center text-center py-0.5 leading-tight select-text" title={`CNPJ Emissor CT-e: ${cnpjStr}\nFilial: ${branchTag}`}>
                             <span className={`font-mono font-black text-[10px] tracking-tight ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
                               {cnpjStr}
                             </span>
@@ -3284,7 +3407,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                   };
                                   onUpdateShipmentData(shipmentObj.id, { documents: nextDocs }, { silent: true });
                                 }}
-                                title="Alterar Filial Faturadora (sincroniza automaticamente com 1º e 2º Resultado)"
+                                title="Alterar CNPJ Emissor / Filial Faturadora (sincroniza automaticamente com 1º e 2º Resultado)"
                                 className={`text-[8.5px] font-black uppercase px-1.5 py-0.2 rounded mt-0.5 shadow-xs border cursor-pointer outline-none ${badgeStyle}`}
                               >
                                 <option value="MG" className="bg-slate-900 text-white">MATRIZ (MG)</option>
@@ -3785,7 +3908,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
               <option value="PENDENTE" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">Pendente</option>
             </select>
 
-            {/* Filtro Rápido por CNPJ da Filial Transcunha */}
+            {/* Filtro 1: Transportadora (Filtro por Usuário / Operação) */}
             <select
               value={columnFilters['transportadora']?.[0] || 'all'}
               onChange={(e) => {
@@ -3800,13 +3923,37 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 });
               }}
               className="px-3 py-1.5 rounded-xl text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none cursor-pointer focus:border-indigo-500 font-medium"
-              title="Filtrar embarques pelo CNPJ da Filial Transcunha (disponível também na coluna TRANSPORTADORA)"
+              title="Transportadora (Filtro por Usuário / Operação — preserva vínculo de agências e comissões)"
             >
-              <option value="all" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">CNPJ Filial: Todos</option>
-              <option value="36.203.306/0001-92 - MATRIZ" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0001-92 - Matriz (MG e Demais UFs)</option>
-              <option value="36.203.306/0002-73 - FILIAL SP" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0002-73 - Filial SP (SP)</option>
-              <option value="36.203.306/0004-35 - FILIAL GO" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0004-35 - Filial GO (GO)</option>
-              <option value="36.203.306/0003-54 - FILIAL PR" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0003-54 - TRANSCUNHA PR FILIAL (PR)</option>
+              <option value="all" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">Transportadora (Usuário): Todas</option>
+              <option value="MATRIZ (MG)" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">Matriz (MG)</option>
+              <option value="FILIAL SP (AG. SP)" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">Filial SP (Ag. SP)</option>
+              <option value="FILIAL GO (AG. GO)" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">Filial GO (Ag. GO)</option>
+              <option value="FILIAL PR (AG. PR)" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">Filial PR (Ag. PR)</option>
+            </select>
+
+            {/* Filtro 2: Transportadora (Filtro por CNPJ Emissor do CT-e) */}
+            <select
+              value={columnFilters['transportadoraCnpj']?.[0] || 'all'}
+              onChange={(e) => {
+                const v = e.target.value;
+                setColumnFilters(prev => {
+                  if (v === 'all') {
+                    const next = { ...prev };
+                    delete next['transportadoraCnpj'];
+                    return next;
+                  }
+                  return { ...prev, transportadoraCnpj: [v] };
+                });
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs border border-indigo-400/60 dark:border-indigo-500/50 bg-indigo-50/40 dark:bg-indigo-950/40 text-slate-900 dark:text-indigo-100 outline-none cursor-pointer focus:border-indigo-500 font-bold"
+              title="Transportadora (Filtro por CNPJ Emissor do CT-e — isola exclusivamente CT-es e impostos daquele CNPJ)"
+            >
+              <option value="all" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">Transportadora (CNPJ): Todos</option>
+              <option value="36.203.306/0001-92 - MATRIZ" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0001-92 - Matriz (MG)</option>
+              <option value="36.203.306/0002-73 - FILIAL SP" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0002-73 - Filial SP</option>
+              <option value="36.203.306/0004-35 - FILIAL GO" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0004-35 - Filial GO</option>
+              <option value="36.203.306/0003-54 - FILIAL PR" className="bg-slate-900 text-slate-100 dark:bg-slate-900 dark:text-slate-100">36.203.306/0003-54 - Filial PR</option>
             </select>
 
             {/* Alternador Rápido de Ordem do CT-e (Crescente / Decrescente) */}

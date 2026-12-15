@@ -243,7 +243,6 @@ export async function saveRemoteReceivablesState(
 
     const { error } = await supabase.from('profile_permissions').upsert({
       id: SUPABASE_RECEIVABLES_RECORD_ID,
-      profile_name: 'SYSTEM_RECEIVABLES_INVOICES',
       permissions: nextState,
     });
 

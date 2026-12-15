@@ -169,6 +169,7 @@ export const getInitialInvoicesSeed = (users: User[]): FinancialInvoice[] => {
 
 export const SUPABASE_INVOICES_RECORD_ID = 888;
 export const INVOICES_REALTIME_CHANNEL = 'financial_invoices_realtime';
+let invoiceSaveChain: Promise<any> = Promise.resolve();
 
 /**
  * Gera o próximo ID sequencial padronizado no formato 'nf-1', 'fat-1', etc.
@@ -917,6 +918,7 @@ export const financialInvoiceService = {
     item: Omit<FinancialInvoice, 'id' | 'createdAt'>,
     existingId?: string
   ): Promise<FinancialInvoice> => {
+    const runSave = async (): Promise<FinancialInvoice> => {
     const isEdit = !!existingId;
     const nowIso = new Date().toISOString();
 
@@ -1078,6 +1080,11 @@ export const financialInvoiceService = {
     broadcastInvoicesChange(isEdit ? 'update' : 'create', invoiceId);
 
     return completeInvoice;
+    };
+
+    const next = invoiceSaveChain.then(runSave, runSave);
+    invoiceSaveChain = next.catch(() => {});
+    return next;
   },
 
   updateInvoicePayment: async (

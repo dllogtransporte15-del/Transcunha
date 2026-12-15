@@ -1,6 +1,24 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import type { BankAccount } from '../../types';
-import { Landmark, Plus, CheckCircle2, AlertTriangle, ArrowRight, ShieldCheck, DollarSign, Wallet } from 'lucide-react';
+import {
+  Landmark,
+  Plus,
+  CheckCircle2,
+  Paperclip,
+  ExternalLink,
+  Building2,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
+import {
+  fetchTreasuryConfig,
+  getLocalTreasuryConfig,
+  saveTreasuryConfig,
+  subscribeToTreasuryConfig,
+  type TreasuryManagementConfig,
+  type TreasuryBankAccountItem,
+} from '../../services/treasuryManagementService';
+import { BankStatementSyncCard } from './BankStatementSyncCard';
 
 interface ControlBankingTabProps {
   accounts: BankAccount[];
@@ -8,13 +26,25 @@ interface ControlBankingTabProps {
   onUpdateAccountBalance: (id: string, newBalance: number) => void;
 }
 
+const fmtDateBr = (ymd?: string) => {
+  if (!ymd) return '-';
+  const clean = ymd.slice(0, 10);
+  if (!clean.includes('-')) return clean;
+  const [y, m, d] = clean.split('-');
+  return `${d}/${m}/${y}`;
+};
+
 export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
   accounts,
   onAddAccount,
   onUpdateAccountBalance,
 }) => {
+  const [treasuryConfig, setTreasuryConfig] = useState<TreasuryManagementConfig>(() =>
+    getLocalTreasuryConfig()
+  );
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingAccount, setEditingAccount] = useState<BankAccount | null>(null);
+  const [editingTreasuryAcc, setEditingTreasuryAcc] = useState<TreasuryBankAccountItem | null>(null);
+  const [editingLegacyAcc, setEditingLegacyAcc] = useState<BankAccount | null>(null);
   const [newBalanceInput, setNewBalanceInput] = useState('');
 
   // Form State
@@ -25,26 +55,111 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
   const [initialBalance, setInitialBalance] = useState('');
   const [pixKey, setPixKey] = useState('');
 
-  const formatCurrency = (val: number) => {
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
-  };
+  useEffect(() => {
+    fetchTreasuryConfig().then(setTreasuryConfig);
+    const unsub = subscribeToTreasuryConfig(() => {
+      fetchTreasuryConfig().then(setTreasuryConfig);
+    });
+    return unsub;
+  }, []);
 
-  const totalCurrentBalance = accounts.reduce((s, a) => s + (a.active ? a.currentBalance : 0), 0);
+  const persistTreasury = useCallback((next: TreasuryManagementConfig) => {
+    setTreasuryConfig(next);
+    saveTreasuryConfig(next);
+  }, []);
+
+  const formatCurrency = (val: number) =>
+    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
+
+  const treasuryTotal = treasuryConfig.bankAccounts.reduce(
+    (s, b) => s + (Number(b.balance) || 0),
+    0
+  );
+  const legacyTotal = accounts.reduce((s, a) => s + (a.active ? a.currentBalance : 0), 0);
+  const totalCurrentBalance = treasuryTotal !== 0 || accounts.length === 0 ? treasuryTotal : legacyTotal;
+
+  const handleApplySyncedStatement = useCallback(
+    (params: {
+      accountId: string;
+      newBankNameIfCreated?: string;
+      newBalance: number;
+      statementFileUrl?: string;
+      statementFileName: string;
+      statementDate?: string;
+      agency?: string;
+      accountNumber?: string;
+    }) => {
+      const nowIso = new Date().toISOString();
+      const exists = treasuryConfig.bankAccounts.some(b => b.id === params.accountId);
+      const nextBanks: TreasuryBankAccountItem[] = exists
+        ? treasuryConfig.bankAccounts.map(b =>
+            b.id === params.accountId
+              ? {
+                  ...b,
+                  balance: params.newBalance,
+                  agency: params.agency || b.agency,
+                  accountNumber: params.accountNumber || b.accountNumber,
+                  lastStatementFileUrl: params.statementFileUrl || b.lastStatementFileUrl,
+                  lastStatementFileName: params.statementFileName || b.lastStatementFileName,
+                  lastStatementDate: params.statementDate || b.lastStatementDate,
+                  lastSyncedAt: nowIso,
+                }
+              : b
+          )
+        : [
+            ...treasuryConfig.bankAccounts,
+            {
+              id: params.accountId,
+              name: params.newBankNameIfCreated || 'Nova Conta Bancária',
+              balance: params.newBalance,
+              agency: params.agency,
+              accountNumber: params.accountNumber,
+              lastStatementFileUrl: params.statementFileUrl,
+              lastStatementFileName: params.statementFileName,
+              lastStatementDate: params.statementDate,
+              lastSyncedAt: nowIso,
+            },
+          ];
+
+      persistTreasury({
+        ...treasuryConfig,
+        bankAccounts: nextBanks,
+      });
+    },
+    [treasuryConfig, persistTreasury]
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bankName || !agency || !accountNumber) return;
+    if (!bankName.trim()) return;
 
-    onAddAccount({
-      bankName,
-      agency,
-      accountNumber,
-      accountType,
-      initialBalance: parseFloat(initialBalance) || 0,
-      currentBalance: parseFloat(initialBalance) || 0,
-      active: true,
-      pixKey: pixKey || undefined,
+    const numericBal = parseFloat(initialBalance.replace(',', '.')) || 0;
+
+    // Salva também na Tesouraria Unificada (Supabase)
+    const nextItem: TreasuryBankAccountItem = {
+      id: `bank_${Date.now()}`,
+      name: bankName.trim(),
+      balance: Number(numericBal.toFixed(2)),
+      agency: agency.trim() || undefined,
+      accountNumber: accountNumber.trim() || undefined,
+    };
+    persistTreasury({
+      ...treasuryConfig,
+      bankAccounts: [...treasuryConfig.bankAccounts, nextItem],
     });
+
+    if (agency && accountNumber) {
+      onAddAccount({
+        bankName: bankName.trim(),
+        agency: agency.trim(),
+        accountNumber: accountNumber.trim(),
+        accountType,
+        initialBalance: numericBal,
+        currentBalance: numericBal,
+        active: true,
+        pixKey: pixKey || undefined,
+      });
+    }
 
     setBankName('');
     setAgency('');
@@ -55,13 +170,30 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
   };
 
   const handleSaveBalanceAdjustment = () => {
-    if (!editingAccount) return;
-    const val = parseFloat(newBalanceInput);
+    const val = parseFloat(newBalanceInput.replace(',', '.'));
     if (!isNaN(val)) {
-      onUpdateAccountBalance(editingAccount.id, val);
+      if (editingTreasuryAcc) {
+        persistTreasury({
+          ...treasuryConfig,
+          bankAccounts: treasuryConfig.bankAccounts.map(b =>
+            b.id === editingTreasuryAcc.id ? { ...b, balance: Number(val.toFixed(2)) } : b
+          ),
+        });
+      } else if (editingLegacyAcc) {
+        onUpdateAccountBalance(editingLegacyAcc.id, val);
+      }
     }
-    setEditingAccount(null);
+    setEditingTreasuryAcc(null);
+    setEditingLegacyAcc(null);
     setNewBalanceInput('');
+  };
+
+  const handleDeleteTreasuryAcc = (id: string) => {
+    if (treasuryConfig.bankAccounts.length <= 1) return;
+    persistTreasury({
+      ...treasuryConfig,
+      bankAccounts: treasuryConfig.bankAccounts.filter(b => b.id !== id),
+    });
   };
 
   return (
@@ -74,13 +206,13 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
           </div>
           <div>
             <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
-              Controladoria Bancária
+              Controladoria Bancária • Integrada à Gestão Financeira
             </span>
             <h3 className="text-xl font-black text-slate-900 dark:text-white mt-0.5">
-              Conferência de Contas e Saldos
+              Conferência de Contas, Extratos e Saldos
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Controle dos saldos bancários, conferência de extrato e conciliação de tesouraria.
+              Anexe o extrato bancário (OFX, PDF, Planilha ou Imagem) para sincronizar automaticamente o saldo com a Tesouraria.
             </p>
           </div>
         </div>
@@ -93,8 +225,9 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
             </span>
           </div>
           <button
+            type="button"
             onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold shadow-md shadow-blue-600/20 transition-all active:scale-95"
+            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold shadow-md shadow-blue-600/20 transition-all active:scale-95 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Nova Conta
@@ -102,84 +235,116 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
         </div>
       </div>
 
-      {/* Account Cards Grid */}
+      {/* Área de Anexo e Sincronização Automática de Extrato Bancário */}
+      <BankStatementSyncCard
+        accounts={treasuryConfig.bankAccounts}
+        onApplySyncedAccount={handleApplySyncedStatement}
+      />
+
+      {/* Contas Sincronizadas da Tesouraria */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {accounts.length === 0 ? (
-          <div className="col-span-full p-12 text-center bg-white dark:bg-slate-800 rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 shadow-sm">
-            <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-blue-50 dark:bg-blue-950/40 flex items-center justify-center text-blue-600 dark:text-blue-400">
-              <Landmark className="w-8 h-8" />
-            </div>
-            <h4 className="text-base font-bold text-slate-900 dark:text-white">
-              Nenhuma conta bancária cadastrada ou ativa
-            </h4>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1 mb-6">
-              Todos os saldos fictícios foram removidos. O saldo consolidado em contas é de R$ 0,00. Cadastre uma nova conta ou vincule sua conciliação bancária OFX para acompanhar os saldos reais.
-            </p>
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold shadow-md shadow-blue-600/20 transition-all active:scale-95 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Cadastrar Conta Bancária
-            </button>
-          </div>
-        ) : (
-          accounts.map((acc) => (
-            <div 
+        {treasuryConfig.bankAccounts.map(acc => {
+          const displayLabel = treasuryConfig.cardLabels?.[acc.id] || acc.name;
+          return (
+            <div
               key={acc.id}
-              className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-shadow relative space-y-4"
+              className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-shadow relative space-y-4 flex flex-col justify-between"
             >
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-xs font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider block">
-                    {acc.accountType === 'corrente' ? 'Conta Corrente' : acc.accountType === 'aplicacao' ? 'Aplicação Financeira' : 'Poupança'}
-                  </span>
-                  <h4 className="text-lg font-black text-slate-900 dark:text-white mt-0.5">{acc.bankName}</h4>
-                </div>
-                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                  acc.active ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-slate-100 text-slate-500'
-                }`}>
-                  {acc.active ? 'Ativa' : 'Inativa'}
-                </span>
-              </div>
-
-              <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1 bg-slate-50 dark:bg-slate-900/60 p-3.5 rounded-2xl">
-                <div className="flex justify-between">
-                  <span>Agência:</span>
-                  <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{acc.agency}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Conta:</span>
-                  <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{acc.accountNumber}</span>
-                </div>
-                {acc.pixKey && (
-                  <div className="flex justify-between">
-                    <span>Chave PIX:</span>
-                    <span className="font-mono text-slate-700 dark:text-slate-300 truncate max-w-[150px]">{acc.pixKey}</span>
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider flex items-center gap-1">
+                      <Building2 className="w-3.5 h-3.5" />
+                      Conta Tesouraria
+                    </span>
+                    <h4 className="text-lg font-black text-slate-900 dark:text-white mt-0.5 truncate">
+                      {displayLabel}
+                    </h4>
                   </div>
-                )}
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      Ativa
+                    </span>
+                    {treasuryConfig.bankAccounts.length > 1 && !acc.id.startsWith('bank_sicoob') && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTreasuryAcc(acc.id)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 cursor-pointer"
+                        title="Remover conta"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1.5 bg-slate-50 dark:bg-slate-900/60 p-3.5 rounded-2xl">
+                  <div className="flex justify-between">
+                    <span>Agência:</span>
+                    <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
+                      {acc.agency || '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Conta:</span>
+                    <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
+                      {acc.accountNumber || '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                    <span>Último Extrato:</span>
+                    {acc.lastStatementFileUrl ? (
+                      <a
+                        href={acc.lastStatementFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                        title={acc.lastStatementFileName || 'Ver extrato anexado'}
+                      >
+                        <Paperclip className="w-3 h-3" />
+                        <span>{acc.lastStatementDate ? fmtDateBr(acc.lastStatementDate) : 'Ver Extrato'}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : acc.lastStatementFileName ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>{acc.lastStatementDate ? fmtDateBr(acc.lastStatementDate) : 'Sincronizado'}</span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 italic">Sem extrato anexado</span>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between">
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between gap-2">
                 <div>
                   <span className="text-xs text-slate-400 block font-semibold">Saldo Atual</span>
-                  <span className={`text-xl font-extrabold ${acc.currentBalance >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600'}`}>
-                    {formatCurrency(acc.currentBalance)}
+                  <span
+                    className={`text-xl font-extrabold font-mono ${
+                      acc.balance >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600'
+                    }`}
+                  >
+                    {formatCurrency(acc.balance)}
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => {
-                    setEditingAccount(acc);
-                    setNewBalanceInput(acc.currentBalance.toString());
+                    setEditingTreasuryAcc(acc);
+                    setEditingLegacyAcc(null);
+                    setNewBalanceInput(String(acc.balance || 0));
                   }}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
                 >
+                  <Pencil className="w-3 h-3" />
                   Ajustar Saldo
                 </button>
               </div>
             </div>
-          ))
-        )}
+          );
+        })}
       </div>
 
       {/* Modal Nova Conta */}
@@ -189,37 +354,41 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
             <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Adicionar Conta Bancária</h3>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Nome do Banco / Instituição</label>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  Nome do Banco / Instituição *
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Banco do Brasil, Itaú, Bradesco..."
+                  placeholder="Ex: Conta Sicredi, Banco do Brasil, Itaú..."
                   value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
+                  onChange={e => setBankName(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl text-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Agência</label>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Agência (Opcional)
+                  </label>
                   <input
                     type="text"
-                    required
                     placeholder="0000"
                     value={agency}
-                    onChange={(e) => setAgency(e.target.value)}
+                    onChange={e => setAgency(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl text-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Conta Corrente</label>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Conta Corrente (Opcional)
+                  </label>
                   <input
                     type="text"
-                    required
                     placeholder="00000-0"
                     value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value)}
+                    onChange={e => setAccountNumber(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl text-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                   />
                 </div>
@@ -227,10 +396,12 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Tipo de Conta</label>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Tipo de Conta
+                  </label>
                   <select
                     value={accountType}
-                    onChange={(e) => setAccountType(e.target.value as any)}
+                    onChange={e => setAccountType(e.target.value as any)}
                     className="w-full px-3 py-2 rounded-xl text-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                   >
                     <option value="corrente">Conta Corrente</option>
@@ -239,25 +410,29 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Saldo Inicial (R$)</label>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Saldo Inicial (R$)
+                  </label>
                   <input
                     type="number"
                     step="0.01"
                     placeholder="0,00"
                     value={initialBalance}
-                    onChange={(e) => setInitialBalance(e.target.value)}
+                    onChange={e => setInitialBalance(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl text-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Chave PIX (Opcional)</label>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  Chave PIX (Opcional)
+                </label>
                 <input
                   type="text"
                   placeholder="CNPJ, E-mail ou Telefone"
                   value={pixKey}
-                  onChange={(e) => setPixKey(e.target.value)}
+                  onChange={e => setPixKey(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl text-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                 />
               </div>
@@ -266,13 +441,13 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-sm font-semibold border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300"
+                  className="px-4 py-2 rounded-xl text-sm font-semibold border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold cursor-pointer"
                 >
                   Salvar Conta
                 </button>
@@ -283,20 +458,27 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
       )}
 
       {/* Modal Ajuste de Saldo */}
-      {editingAccount && (
+      {(editingTreasuryAcc || editingLegacyAcc) && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700">
             <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">Conferência de Saldo</h3>
-            <p className="text-xs text-slate-500 mb-4">{editingAccount.bankName} - Ag: {editingAccount.agency} / Cc: {editingAccount.accountNumber}</p>
-            
+            <p className="text-xs text-slate-500 mb-4">
+              {editingTreasuryAcc
+                ? treasuryConfig.cardLabels?.[editingTreasuryAcc.id] || editingTreasuryAcc.name
+                : `${editingLegacyAcc?.bankName} - Ag: ${editingLegacyAcc?.agency} / Cc: ${editingLegacyAcc?.accountNumber}`}
+            </p>
+
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Novo Saldo Real Conferido (R$)</label>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  Novo Saldo Real Conferido (R$)
+                </label>
                 <input
                   type="number"
                   step="0.01"
                   value={newBalanceInput}
-                  onChange={(e) => setNewBalanceInput(e.target.value)}
+                  onChange={e => setNewBalanceInput(e.target.value)}
+                  autoFocus
                   className="w-full px-3 py-2 rounded-xl text-sm border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                 />
               </div>
@@ -305,15 +487,18 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
             <div className="flex justify-end gap-3 pt-4 mt-4 border-t border-slate-200 dark:border-slate-700">
               <button
                 type="button"
-                onClick={() => setEditingAccount(null)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold border border-slate-300 text-slate-700 dark:text-slate-300"
+                onClick={() => {
+                  setEditingTreasuryAcc(null);
+                  setEditingLegacyAcc(null);
+                }}
+                className="px-4 py-2 rounded-xl text-sm font-semibold border border-slate-300 text-slate-700 dark:text-slate-300 cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleSaveBalanceAdjustment}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold"
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-bold cursor-pointer"
               >
                 Atualizar Saldo
               </button>

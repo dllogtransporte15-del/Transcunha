@@ -63,6 +63,13 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [visibleDocsCount, setVisibleDocsCount] = useState<number>(15);
+  const hasActiveFiscalFilter = Boolean(
+    searchTerm.trim() ||
+    alertFilter !== 'all' ||
+    typeFilter !== 'all' ||
+    branchFilter !== 'all'
+  );
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
 
@@ -1119,7 +1126,7 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium">
-                {filteredDocuments.map(doc => {
+                {(hasActiveFiscalFilter ? filteredDocuments : filteredDocuments.slice(0, visibleDocsCount)).map(doc => {
                   const status = calculateExpirationStatus(doc.expirationDate);
                   const hasAttachments = doc.attachments && doc.attachments.length > 0;
                   const firstAttachment = hasAttachments ? doc.attachments![0] : null;
@@ -1332,7 +1339,7 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
       ) : (
         /* VISUALIZAÇÃO EM GRADE DE CARDS */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {filteredDocuments.map(doc => {
+          {(hasActiveFiscalFilter ? filteredDocuments : filteredDocuments.slice(0, visibleDocsCount)).map(doc => {
             const status = calculateExpirationStatus(doc.expirationDate);
             const hasAttachments = doc.attachments && doc.attachments.length > 0;
             const firstAttachment = hasAttachments ? doc.attachments![0] : null;
@@ -1520,6 +1527,31 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {!hasActiveFiscalFilter && filteredDocuments.length > visibleDocsCount && (
+        <div className="px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Exibindo <strong className="text-slate-800 dark:text-white">{visibleDocsCount}</strong> de{' '}
+            <strong className="text-slate-800 dark:text-white">{filteredDocuments.length}</strong> documentos
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setVisibleDocsCount(prev => prev + 15)}
+              className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition-all cursor-pointer active:scale-95"
+            >
+              Exibir mais (+{Math.min(15, filteredDocuments.length - visibleDocsCount)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisibleDocsCount(filteredDocuments.length)}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
+            >
+              Mostrar todos ({filteredDocuments.length})
+            </button>
+          </div>
         </div>
       )}
 

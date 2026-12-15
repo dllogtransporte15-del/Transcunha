@@ -854,6 +854,9 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
       overdueCalculationExplanation: boletoLateFeesInfo?.explanation
     };
 
+    // REGRA DE SEGURANÇA: Bloqueia duplo clique / envio simultâneo
+    if (isSaving) return;
+
     // REGRA DE SEGURANÇA: Bloqueia lançamento duplicado
     if (duplicateInvoiceMatch.isDuplicate && duplicateInvoiceMatch.matchedInvoice) {
       alert(duplicateInvoiceMatch.message || `Ação bloqueada: A ${docLabel} nº "${formNumber}" já está cadastrada no sistema sob o ID [${duplicateInvoiceMatch.matchedInvoice.id}] pelo fornecedor "${duplicateInvoiceMatch.matchedInvoice.supplierName}". O sistema não permite lançamentos repetidos.`);
@@ -866,7 +869,7 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
       if (editingInvoiceId) {
         setInvoices(prev => prev.map(inv => inv.id === editingInvoiceId ? saved : inv));
       } else {
-        setInvoices(prev => [saved, ...prev]);
+        setInvoices(prev => [saved, ...prev.filter(inv => inv.id !== saved.id)]);
       }
       setIsFormModalOpen(false);
 

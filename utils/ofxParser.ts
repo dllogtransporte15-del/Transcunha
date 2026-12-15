@@ -7,9 +7,14 @@ import type { OfxTransaction } from '../types';
 
 export interface ParsedOfxResult {
   bankId?: string;
+  orgName?: string;
   accountNumber?: string;
+  branchId?: string;
   startDate?: string;
   endDate?: string;
+  ledgerBalance?: number;
+  ledgerBalanceDate?: string;
+  availableBalance?: number;
   currency?: string;
   transactions: OfxTransaction[];
 }
@@ -62,8 +67,37 @@ export function parseOfxFileContent(content: string): ParsedOfxResult {
 
   // Extrair metadados da conta se disponíveis
   result.bankId = getTagValue(content, 'BANKID') || undefined;
+  result.orgName = getTagValue(content, 'ORG') || undefined;
+  result.branchId = getTagValue(content, 'BRANCHID') || undefined;
   result.accountNumber = getTagValue(content, 'ACCTID') || undefined;
   result.currency = getTagValue(content, 'CURDEF') || 'BRL';
+
+  // Extrair Saldo Contábil (<LEDGERBAL><BALAMT>) e Saldo Disponível (<AVAILBAL><BALAMT>)
+  const ledgerBlockMatch = content.match(/<LEDGERBAL>([\s\S]*?)(?:<\/LEDGERBAL>|(?=<AVAILBAL>|<\/STMTRS>|<\/CCSTMTRS>|$))/i);
+  if (ledgerBlockMatch?.[1]) {
+    const balStr = getTagValue(ledgerBlockMatch[1], 'BALAMT').replace(',', '.');
+    const parsedBal = parseFloat(balStr);
+    if (!isNaN(parsedBal)) {
+      result.ledgerBalance = Number(parsedBal.toFixed(2));
+    }
+    const dtAsOf = getTagValue(ledgerBlockMatch[1], 'DTASOF');
+    if (dtAsOf) result.ledgerBalanceDate = parseOfxDate(dtAsOf);
+  } else {
+    const rawBalStr = getTagValue(content, 'BALAMT').replace(',', '.');
+    const parsedBal = parseFloat(rawBalStr);
+    if (!isNaN(parsedBal)) {
+      result.ledgerBalance = Number(parsedBal.toFixed(2));
+    }
+  }
+
+  const availBlockMatch = content.match(/<AVAILBAL>([\s\S]*?)(?:<\/AVAILBAL>|(?=<\/STMTRS>|<\/CCSTMTRS>|$))/i);
+  if (availBlockMatch?.[1]) {
+    const availStr = getTagValue(availBlockMatch[1], 'BALAMT').replace(',', '.');
+    const parsedAvail = parseFloat(availStr);
+    if (!isNaN(parsedAvail)) {
+      result.availableBalance = Number(parsedAvail.toFixed(2));
+    }
+  }
 
   const dtStart = getTagValue(content, 'DTSTART');
   if (dtStart) result.startDate = parseOfxDate(dtStart);

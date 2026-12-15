@@ -23,7 +23,7 @@ import { ToolIcon } from './icons/ToolIcon';
 import { CalculatorIcon } from './icons/CalculatorIcon';
 import { InfoIcon } from './icons/InfoIcon';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Menu as MenuIcon, X as XIcon, Activity, ShieldCheck, Sun, Moon, Sparkles, MessageSquare, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, PieChart, Layers, TrendingUp, Building2, Landmark, Send, FileText, MapPin, Presentation, Globe, Headphones, Scale, Plus, GraduationCap, ExternalLink, Mail, Radar } from 'lucide-react';
+import { Menu as MenuIcon, X as XIcon, Activity, ShieldCheck, Sun, Moon, Sparkles, MessageSquare, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, PieChart, Layers, TrendingUp, Building2, Landmark, Send, FileText, MapPin, Presentation, Globe, Headphones, Scale, Plus, GraduationCap, ExternalLink, Mail, Radar, Wallet } from 'lucide-react';
 import DriverLocationTracker from './DriverLocationTracker';
 import { corporateEmailService } from '../services/corporateEmailService';
 
@@ -113,7 +113,8 @@ const navItems: NavItem[] = [
           { id: 'financial?tab=control-shipments', label: 'Planilha Embarque', icon: FileSpreadsheet },
           { id: 'financial?tab=control-banking', label: 'Controladoria Bancária', icon: Landmark }
         ]
-      }
+      },
+      { id: 'financial?tab=treasury', label: 'Gestão Financeira / Tesouraria', icon: Wallet }
     ]
   },
   { id: 'reports', label: 'Relatórios', icon: ChartIcon },
@@ -242,7 +243,12 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
             return (id.startsWith('financial') ? 'financial' : id) as Page;
           };
           const pageToCheck = resolvePageKey(item.id);
-          if (can('read', user, pageToCheck, profilePermissions)) {
+          const allowed =
+            can('read', user, pageToCheck, profilePermissions) ||
+            (pageToCheck === 'financial-treasury' &&
+              (can('read', user, 'financial-payables', profilePermissions) ||
+                can('read', user, 'financial-result-1', profilePermissions)));
+          if (allowed) {
             acc.push(item);
           }
         }

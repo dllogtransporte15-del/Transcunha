@@ -7,6 +7,8 @@ export interface SecondResultPersistedConfig {
   pisCofinsCreditCarryoverByMonth: Record<string, number>; // 'YYYY-MM' -> sobra acumulada para o próximo mês
   seguroAmbientalByMonth: Record<string, number>;          // 'YYYY-MM' -> valor fixo mensal (default R$ 630,00)
   defaultSeguroAmbiental: number;
+  firstResultCardLabels?: Record<string, string>;          // Rótulos customizados dos cards do 1º Resultado
+  secondResultCardLabels?: Record<string, string>;         // Rótulos customizados dos cards do 2º Resultado
   updatedAt?: string;
 }
 
@@ -14,6 +16,8 @@ const DEFAULT_CONFIG: SecondResultPersistedConfig = {
   pisCofinsCreditCarryoverByMonth: {},
   seguroAmbientalByMonth: {},
   defaultSeguroAmbiental: 630,
+  firstResultCardLabels: {},
+  secondResultCardLabels: {},
 };
 
 export function getLocalSecondResultConfig(): SecondResultPersistedConfig {
@@ -26,6 +30,8 @@ export function getLocalSecondResultConfig(): SecondResultPersistedConfig {
         ...parsed,
         pisCofinsCreditCarryoverByMonth: parsed?.pisCofinsCreditCarryoverByMonth || {},
         seguroAmbientalByMonth: parsed?.seguroAmbientalByMonth || {},
+        firstResultCardLabels: parsed?.firstResultCardLabels || {},
+        secondResultCardLabels: parsed?.secondResultCardLabels || {},
       };
     }
   } catch (err) {
@@ -54,6 +60,14 @@ export async function fetchSecondResultConfig(): Promise<SecondResultPersistedCo
         seguroAmbientalByMonth: {
           ...(local.seguroAmbientalByMonth || {}),
           ...(remote.seguroAmbientalByMonth || {}),
+        },
+        firstResultCardLabels: {
+          ...(local.firstResultCardLabels || {}),
+          ...(remote.firstResultCardLabels || {}),
+        },
+        secondResultCardLabels: {
+          ...(local.secondResultCardLabels || {}),
+          ...(remote.secondResultCardLabels || {}),
         },
         updatedAt: remote.updatedAt,
       };

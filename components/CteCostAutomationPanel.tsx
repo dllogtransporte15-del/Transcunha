@@ -1664,13 +1664,15 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
   const insuranceTaxes = insuranceBaseValue > 0 ? Number((insuranceBaseValue * taxaSeguroTotal).toFixed(2)) : 0;
   const totalSeguroAcidenteRoubo = insuranceTaxes;
 
-  // 5. Seguro RCV (R$ 5,00 por veículo / viagem)
+  // 5. Seguro RCV (R$ 5,00 por veículo / viagem — sincronizado com Resultado 1 e Resultado 2)
   const isComplementar = Boolean(
     shipment.isComplementar || 
     (shipment.documents as any)?.is_complementar || 
     (shipment.documents as any)?.isComplementar
   );
-  const seguroRcv = isComplementar ? 0 : 5.00;
+  const seguroRcv = 5.00;
+  const seguroAcidenteVal = insuranceBaseValue > 0 ? Number((insuranceBaseValue * taxaSeguroAcidente).toFixed(2)) : 0;
+  const seguroRouboVal = insuranceBaseValue > 0 ? Number((insuranceBaseValue * taxaSeguroRoubo).toFixed(2)) : 0;
 
   // 8. Vale-Pedágio (Informativo da Carta Frete / TAG / Formulário / Embarque)
   const parsedPropToll = tollValue !== undefined && tollValue !== '' ? Number(tollValue) : undefined;
@@ -3121,33 +3123,54 @@ export const CteCostAutomationPanel: React.FC<CteCostAutomationPanelProps> = ({
               </div>
             </div>
 
-            {/* Seguro RCV */}
+            {/* Seguro RCV (R$ 5,00 / veículo — mesmo padrão de Seguro Acidente e Seguro Roubo) */}
             <div className="p-2 bg-white dark:bg-slate-800/80 rounded-lg border border-slate-200/90 dark:border-slate-700/80 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between gap-1 mb-0.5">
                 <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-200 truncate">Seguro RCV</span>
-                <span className="text-[8px] font-medium px-1 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shrink-0">
-                  R$ 5/veíc
+                <span className="text-[8px] font-medium px-1 py-0.2 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 shrink-0">
+                  R$ 5,00 / veíc.
                 </span>
               </div>
               <div className="text-xs font-bold font-mono text-rose-600 dark:text-rose-400">
                 - {formatBrl(seguroRcv)}
               </div>
+              <div className="text-[8px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                Fixo p/ viagem (Res. 1 & 2)
+              </div>
             </div>
 
-            {/* Seguro Acidente + Roubo */}
+            {/* Seguro Acidente (0,0125%) */}
             <div className="p-2 bg-white dark:bg-slate-800/80 rounded-lg border border-slate-200/90 dark:border-slate-700/80 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between gap-1 mb-0.5">
-                <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-200 truncate">Acidente + Roubo</span>
-                <span className="text-[8px] font-medium px-1 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shrink-0" title={`0,0125% Acidente + 0,0125% Roubo = 0,025% sobre a Base de Seguro (${formatBrl(insuranceBaseValue)})${isExportCargo ? ' (NF + 18% para Exportação)' : ' (NF Integral)'}`}>
-                  {isExportCargo ? '0,025% Exp' : '0,025% NF'}
+                <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-200 truncate">Seguro Acidente</span>
+                <span className="text-[8px] font-medium px-1 py-0.2 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 shrink-0" title={`0,0125% sobre a Base de Seguro (${formatBrl(insuranceBaseValue)})${isExportCargo ? ' (NF + 18% Exportação)' : ' (NF Integral)'}`}>
+                  0,0125%
                 </span>
               </div>
-              <div className={`text-xs font-bold font-mono ${totalSeguroAcidenteRoubo > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                {totalSeguroAcidenteRoubo > 0 ? `- ${formatBrl(totalSeguroAcidenteRoubo)}` : 'R$ 0,00'}
+              <div className={`text-xs font-bold font-mono ${seguroAcidenteVal > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                {seguroAcidenteVal > 0 ? `- ${formatBrl(seguroAcidenteVal)}` : 'R$ 0,00'}
               </div>
               {insuranceBaseValue > 0 && (
-                <div className="text-[8px] text-slate-400 dark:text-slate-500 truncate mt-0.5" title={`Base de Seguro: ${formatBrl(insuranceBaseValue)}${isExportCargo ? ' (NF + 18%)' : ' (NF)'} x 0,025%`}>
-                  Base {formatBrl(insuranceBaseValue)} • 0,025%
+                <div className="text-[8px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                  Base {formatBrl(insuranceBaseValue)}
+                </div>
+              )}
+            </div>
+
+            {/* Seguro Roubo (0,0125%) */}
+            <div className="p-2 bg-white dark:bg-slate-800/80 rounded-lg border border-slate-200/90 dark:border-slate-700/80 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-1 mb-0.5">
+                <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-200 truncate">Seguro Roubo</span>
+                <span className="text-[8px] font-medium px-1 py-0.2 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 shrink-0" title={`0,0125% sobre a Base de Seguro (${formatBrl(insuranceBaseValue)})${isExportCargo ? ' (NF + 18% Exportação)' : ' (NF Integral)'}`}>
+                  0,0125%
+                </span>
+              </div>
+              <div className={`text-xs font-bold font-mono ${seguroRouboVal > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                {seguroRouboVal > 0 ? `- ${formatBrl(seguroRouboVal)}` : 'R$ 0,00'}
+              </div>
+              {insuranceBaseValue > 0 && (
+                <div className="text-[8px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                  Base {formatBrl(insuranceBaseValue)}
                 </div>
               )}
             </div>

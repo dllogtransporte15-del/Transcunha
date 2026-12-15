@@ -103,6 +103,7 @@ const PAGE_NAMES: Record<Page, string> = {
   'financial-control-shipments': 'Controladoria: Planilha Embarque',
   'financial-control-banking': 'Controladoria: Controladoria Bancária',
   'financial-control-fiscal': 'Controladoria: Controladoria Fiscal',
+  'financial-treasury': 'Financeiro: Gestão Financeira / Tesouraria',
   'reports': 'Relatórios',
   'operational-loads': 'Cargas (Operacional)',
   'operational-map': 'Mapa Operacional',

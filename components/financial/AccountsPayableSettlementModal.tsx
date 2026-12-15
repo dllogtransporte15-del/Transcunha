@@ -31,6 +31,15 @@ import { uploadInvoiceAttachmentToStorage } from '../../services/financialInvoic
 import { formatBrl } from '../../utils/financialCalculations';
 import { parseReceiptFile, type SicrediReceiptParsedData } from '../../utils/sicrediReceiptParser';
 import type { FinancialInvoice, InvoicePaymentStatus } from '../../types';
+import {
+  fetchTreasuryConfig,
+  getLocalTreasuryConfig,
+  saveTreasuryConfig,
+  subscribeToTreasuryConfig,
+  resolveTreasuryBankAccountId,
+  getTreasuryBankDisplayName,
+  type TreasuryManagementConfig,
+} from '../../services/treasuryManagementService';
 
 export interface SettlingAccountItem {
   id: string;
@@ -119,7 +128,52 @@ export const AccountsPayableSettlementModal: React.FC<AccountsPayableSettlementM
       ? item.paidAmount 
       : Number((baseOriginal + (item.interestAmount || 0) - (item.discountAmount || 0)).toFixed(2))
   );
-  const [bankAccount, setBankAccount] = useState<string>(item.bankAccount || 'Sicredi');
+  const [bankAccount, setBankAccount] = useState<string>(item.bankAccount || '');
+
+  // Contas bancárias cadastradas na Gestão Financeira / Tesouraria
+  const [treasuryConfig, setTreasuryConfig] = useState<TreasuryManagementConfig>(() => getLocalTreasuryConfig());
+  const [isAddingBank, setIsAddingBank] = useState(false);
+  const [newBankName, setNewBankName] = useState('');
+
+  useEffect(() => {
+    fetchTreasuryConfig().then(setTreasuryConfig);
+    const unsub = subscribeToTreasuryConfig(() => {
+      fetchTreasuryConfig().then(setTreasuryConfig);
+    });
+    return unsub;
+  }, []);
+
+  const treasuryBankOptions = (treasuryConfig.bankAccounts || []).map(acc => ({
+    id: acc.id,
+    label: getTreasuryBankDisplayName(acc, treasuryConfig),
+  }));
+  const selectedTreasuryId = resolveTreasuryBankAccountId(bankAccount, treasuryConfig);
+  const selectValue = selectedTreasuryId || (bankAccount ? `__legacy__:${bankAccount}` : '');
+
+  // Ao abrir, vincula automaticamente o valor legado (ex.: "Sicredi") à conta correspondente da Tesouraria
+  useEffect(() => {
+    if (!bankAccount) return;
+    const resolvedId = resolveTreasuryBankAccountId(bankAccount, treasuryConfig);
+    if (resolvedId) {
+      const opt = treasuryBankOptions.find(o => o.id === resolvedId);
+      if (opt && opt.label !== bankAccount) setBankAccount(opt.label);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [treasuryConfig, bankAccount]);
+
+  const handleCreateTreasuryBank = async () => {
+    const name = newBankName.trim();
+    if (!name) return;
+    const next: TreasuryManagementConfig = {
+      ...treasuryConfig,
+      bankAccounts: [...(treasuryConfig.bankAccounts || []), { id: `bank_${Date.now()}`, name, balance: 0 }],
+    };
+    setTreasuryConfig(next);
+    setBankAccount(name);
+    setNewBankName('');
+    setIsAddingBank(false);
+    await saveTreasuryConfig(next);
+  };
 
   // File states
   const [existingReceiptUrl, setExistingReceiptUrl] = useState<string | null>(item.receiptFileUrl || null);
@@ -152,7 +206,7 @@ export const AccountsPayableSettlementModal: React.FC<AccountsPayableSettlementM
       setInterestAmount(interest);
       setDiscountAmount(discount);
       setPaidAmount(finalPaid);
-      setBankAccount(item.bankAccount || 'Sicredi');
+      setBankAccount(item.bankAccount || '');
       setExistingReceiptUrl(item.receiptFileUrl || null);
       setExistingReceiptName(item.receiptFileName || null);
       setNewReceiptFile(null);
@@ -276,7 +330,7 @@ export const AccountsPayableSettlementModal: React.FC<AccountsPayableSettlementM
         interestAmount: interestAmount > 0 ? interestAmount : undefined,
         discountAmount: discountAmount > 0 ? discountAmount : undefined,
         paidAmount: paidAmount > 0 ? paidAmount : originalAmount,
-        bankAccount: bankAccount.trim() || 'Sicredi',
+        bankAccount: bankAccount.trim() || undefined,
         notes: notes.trim() || undefined,
         receiptFile: newReceiptFile,
         receiptFileUrl: finalReceiptUrl,
@@ -318,7 +372,7 @@ export const AccountsPayableSettlementModal: React.FC<AccountsPayableSettlementM
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/75 backdrop-blur-xs overflow-y-auto animate-fadeIn">
       <div 
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-3xl w-full my-auto max-h-[92vh] flex flex-col overflow-hidden transition-all text-slate-800 dark:text-slate-100"
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-[62.5rem] w-full my-auto max-h-[96vh] flex flex-col overflow-hidden transition-all text-slate-800 dark:text-slate-100"
         role="dialog"
         aria-modal="true"
       >
@@ -563,23 +617,81 @@ export const AccountsPayableSettlementModal: React.FC<AccountsPayableSettlementM
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
-                  <Landmark className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  Banco de Saída
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5 flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Conta Bancária do Pagamento *
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddingBank(v => !v)}
+                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    title="Cadastrar nova conta bancária na Tesouraria"
+                  >
+                    <Plus className="w-3 h-3" /> Conta
+                  </button>
                 </label>
                 <select
-                  value={bankAccount}
-                  onChange={(e) => setBankAccount(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-300 focus:ring-2 focus:ring-emerald-500 outline-hidden transition-all"
+                  required
+                  value={selectValue}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.startsWith('__legacy__:')) {
+                      setBankAccount(val.replace('__legacy__:', ''));
+                    } else {
+                      const opt = treasuryBankOptions.find(o => o.id === val);
+                      setBankAccount(opt ? opt.label : '');
+                    }
+                  }}
+                  className={`w-full px-3.5 py-2.5 bg-white dark:bg-slate-800 border rounded-xl text-xs sm:text-sm font-bold focus:ring-2 focus:ring-emerald-500 outline-hidden transition-all ${
+                    selectedTreasuryId
+                      ? 'border-slate-300 dark:border-slate-700 text-emerald-700 dark:text-emerald-300'
+                      : 'border-amber-400 dark:border-amber-600 text-amber-700 dark:text-amber-300'
+                  }`}
                 >
-                  <option value="Sicredi">🟢 Sicredi (Conta Matriz)</option>
-                  <option value="Itaú">Itaú Unibanco</option>
-                  <option value="Bradesco">Bradesco</option>
-                  <option value="Banco do Brasil">Banco do Brasil</option>
-                  <option value="Santander">Santander</option>
-                  <option value="Caixa">Caixa Econômica</option>
-                  <option value="Outro">Outro Banco</option>
+                  <option value="" disabled>Selecione a conta de saída...</option>
+                  {treasuryBankOptions.map(opt => (
+                    <option key={opt.id} value={opt.id}>
+                      🏦 {opt.label}
+                    </option>
+                  ))}
+                  {bankAccount && !selectedTreasuryId && (
+                    <option value={`__legacy__:${bankAccount}`}>
+                      ⚠️ {bankAccount} (não cadastrada na Tesouraria)
+                    </option>
+                  )}
                 </select>
+                {isAddingBank ? (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newBankName}
+                      onChange={(e) => setNewBankName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleCreateTreasuryBank();
+                        }
+                      }}
+                      placeholder="Ex: Conta Sicredi"
+                      autoFocus
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCreateTreasuryBank}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Salvar
+                    </button>
+                  </div>
+                ) : (
+                  <p className={`mt-1 text-[10px] ${selectedTreasuryId ? 'text-slate-400' : 'text-amber-600 dark:text-amber-400 font-semibold'}`}>
+                    {selectedTreasuryId
+                      ? 'Saída vinculada à conta na Gestão Financeira (Tesouraria).'
+                      : 'Selecione uma conta da Tesouraria para vincular o gasto.'}
+                  </p>
+                )}
               </div>
             </div>
 

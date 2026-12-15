@@ -112,6 +112,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   // Sub-abas de Contas a Receber
   const [activeSection, setActiveSection] = useState<'all' | 'cte' | 'manual'>('all');
 
+  // Paginação leve (15 em 15 quando sem filtro ativo; exibe todos os resultados quando filtrado)
+  const [visibleRowsCount, setVisibleRowsCount] = useState<number>(15);
+  useEffect(() => {
+    setVisibleRowsCount(15);
+  }, [activeSection]);
+
   // Filtros Gerais
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -1142,7 +1148,18 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                consolidatedList.map((item) => {
+                (() => {
+                  const hasActiveReceivablesFilter = Boolean(
+                    searchTerm.trim() ||
+                    cteSearchNumber.trim() ||
+                    statusFilter !== 'all' ||
+                    selectedClientId !== 'all' ||
+                    (periodPreset && periodPreset !== 'todos')
+                  );
+                  const displayedReceivables = hasActiveReceivablesFilter
+                    ? consolidatedList
+                    : consolidatedList.slice(0, visibleRowsCount);
+                  return displayedReceivables.map((item) => {
                   const isReceived = item.status === 'Recebido';
                   const isOverdue = item.status === 'Atrasado';
 
@@ -1346,11 +1363,48 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                       </td>
                     </tr>
                   );
-                })
+                });
+                })()
               )}
             </tbody>
           </table>
         </div>
+        {(() => {
+          const hasActiveReceivablesFilter = Boolean(
+            searchTerm.trim() ||
+            cteSearchNumber.trim() ||
+            statusFilter !== 'all' ||
+            selectedClientId !== 'all' ||
+            (periodPreset && periodPreset !== 'todos')
+          );
+          if (hasActiveReceivablesFilter || consolidatedList.length <= visibleRowsCount) return null;
+          const remaining = consolidatedList.length - visibleRowsCount;
+          const nextStep = Math.min(15, remaining);
+          return (
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-700/60 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Exibindo <strong className="text-slate-800 dark:text-white">{visibleRowsCount}</strong> de{' '}
+                <strong className="text-slate-800 dark:text-white">{consolidatedList.length}</strong> registros
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleRowsCount(prev => prev + 15)}
+                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition-all cursor-pointer active:scale-95"
+                >
+                  Exibir mais (+{nextStep})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleRowsCount(consolidatedList.length)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
+                >
+                  Mostrar todos ({consolidatedList.length})
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 5. MODAL DE EMISSÃO / VÍNCULO DE FATURA DO CT-E */}
