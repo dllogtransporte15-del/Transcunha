@@ -15,6 +15,8 @@ import {
   getLocalTreasuryConfig,
   saveTreasuryConfig,
   subscribeToTreasuryConfig,
+  applyStatementToTreasuryConfig,
+  type ApplyStatementParams,
   type TreasuryManagementConfig,
   type TreasuryBankAccountItem,
 } from '../../services/treasuryManagementService';
@@ -78,56 +80,16 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
   const legacyTotal = accounts.reduce((s, a) => s + (a.active ? a.currentBalance : 0), 0);
   const totalCurrentBalance = treasuryTotal !== 0 || accounts.length === 0 ? treasuryTotal : legacyTotal;
 
-  const handleApplySyncedStatement = useCallback(
-    (params: {
-      accountId: string;
-      newBankNameIfCreated?: string;
-      newBalance: number;
-      statementFileUrl?: string;
-      statementFileName: string;
-      statementDate?: string;
-      agency?: string;
-      accountNumber?: string;
-    }) => {
-      const nowIso = new Date().toISOString();
-      const exists = treasuryConfig.bankAccounts.some(b => b.id === params.accountId);
-      const nextBanks: TreasuryBankAccountItem[] = exists
-        ? treasuryConfig.bankAccounts.map(b =>
-            b.id === params.accountId
-              ? {
-                  ...b,
-                  balance: params.newBalance,
-                  agency: params.agency || b.agency,
-                  accountNumber: params.accountNumber || b.accountNumber,
-                  lastStatementFileUrl: params.statementFileUrl || b.lastStatementFileUrl,
-                  lastStatementFileName: params.statementFileName || b.lastStatementFileName,
-                  lastStatementDate: params.statementDate || b.lastStatementDate,
-                  lastSyncedAt: nowIso,
-                }
-              : b
-          )
-        : [
-            ...treasuryConfig.bankAccounts,
-            {
-              id: params.accountId,
-              name: params.newBankNameIfCreated || 'Nova Conta Bancária',
-              balance: params.newBalance,
-              agency: params.agency,
-              accountNumber: params.accountNumber,
-              lastStatementFileUrl: params.statementFileUrl,
-              lastStatementFileName: params.statementFileName,
-              lastStatementDate: params.statementDate,
-              lastSyncedAt: nowIso,
-            },
-          ];
+  const [statementPanelAccId, setStatementPanelAccId] = useState<string | null>(null);
 
-      persistTreasury({
-        ...treasuryConfig,
-        bankAccounts: nextBanks,
-      });
+  const handleApplySyncedStatement = useCallback(
+    (params: ApplyStatementParams) => {
+      persistTreasury(applyStatementToTreasuryConfig(treasuryConfig, params));
     },
     [treasuryConfig, persistTreasury]
   );
+
+
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -318,7 +280,57 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between gap-2">
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-700 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setStatementPanelAccId(prev => (prev === acc.id ? null : acc.id))}
+                  className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                    statementPanelAccId === acc.id
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20'
+                  }`}
+                >
+                  <Paperclip className="w-3.5 h-3.5" />
+                  {statementPanelAccId === acc.id ? 'Fechar' : `Anexar Extrato da ${displayLabel}`}
+                </button>
+                {statementPanelAccId === acc.id && (
+                  <div className="space-y-2">
+                    <BankStatementSyncCard
+                      accounts={treasuryConfig.bankAccounts.map(b => ({ ...b, name: treasuryConfig.cardLabels?.[b.id] || b.name }))}
+                      preselectedAccountId={acc.id}
+                      lockAccount
+                      compact
+                      onApplySyncedAccount={handleApplySyncedStatement}
+                    />
+                    {(acc.statementHistory?.length || 0) > 0 && (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-2 space-y-1 max-h-40 overflow-y-auto">
+                        <span className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 block">
+                          Histórico de extratos ({acc.statementHistory!.length})
+                        </span>
+                        {acc.statementHistory!.map((h, idx) => (
+                          <div key={`${h.syncedAt}-${idx}`} className="flex items-center justify-between gap-2 text-[10.5px]">
+                            {h.fileUrl ? (
+                              <a
+                                href={h.fileUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 min-w-0 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                                title={h.fileName}
+                              >
+                                <Paperclip className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">{fmtDateBr(h.statementDate || h.syncedAt)} • {h.fileName}</span>
+                              </a>
+                            ) : (
+                              <span className="truncate text-slate-500">{fmtDateBr(h.statementDate || h.syncedAt)} • {h.fileName}</span>
+                            )}
+                            <span className="font-mono font-black shrink-0">{formatCurrency(h.balance)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <span className="text-xs text-slate-400 block font-semibold">Saldo Atual</span>
                   <span
@@ -341,6 +353,7 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
                   <Pencil className="w-3 h-3" />
                   Ajustar Saldo
                 </button>
+              </div>
               </div>
             </div>
           );

@@ -27,6 +27,25 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_15_v2_122_5',
+    version: 'v2.122.5',
+    date: '15/12/2026',
+    title: 'Extrato Bancário Vinculado a Cada Conta Bancária',
+    summary: 'Cada conta bancária da Gestão Financeira e da Controladoria Bancária agora possui seu próprio campo de anexo de extrato, sincronizando o saldo exclusivamente daquela conta e mantendo o histórico de extratos por conta.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Anexo de Extrato por Conta',
+        description: 'Botão "Extrato" em cada conta (Sicoob, Itaú, Bradesco, Caixa, Santander e demais) abre o campo de anexo travado na respectiva conta, com alerta caso o extrato pareça ser de outro banco.'
+      },
+      {
+        category: 'improvement',
+        title: 'Histórico de Extratos por Conta Bancária',
+        description: 'Cada conta guarda os últimos extratos sincronizados com data, arquivo para visualização e saldo apurado.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_15_v2_122_4',
     version: 'v2.122.4',
     date: '15/12/2026',

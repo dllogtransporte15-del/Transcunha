@@ -19,6 +19,8 @@ import {
 interface BankStatementSyncCardProps {
   accounts: TreasuryBankAccountItem[];
   preselectedAccountId?: string;
+  /** Quando true, o extrato fica vinculado obrigatoriamente à conta preselecionada */
+  lockAccount?: boolean;
   compact?: boolean;
   onApplySyncedAccount: (params: {
     accountId: string;
@@ -46,6 +48,7 @@ const fmtDateBr = (ymd?: string) => {
 export const BankStatementSyncCard: React.FC<BankStatementSyncCardProps> = ({
   accounts,
   preselectedAccountId,
+  lockAccount = false,
   compact = false,
   onApplySyncedAccount,
 }) => {
@@ -138,6 +141,12 @@ export const BankStatementSyncCard: React.FC<BankStatementSyncCardProps> = ({
   };
 
   const selectedAccObj = accounts.find(a => a.id === targetAccountId);
+  const lockedAcc = lockAccount && preselectedAccountId ? accounts.find(a => a.id === preselectedAccountId) : undefined;
+  const bankMismatch = Boolean(
+    lockedAcc &&
+      parsedResult?.matchedTreasuryAccountId &&
+      parsedResult.matchedTreasuryAccountId !== lockedAcc.id
+  );
   const previousBalance = selectedAccObj ? Number(selectedAccObj.balance || 0) : 0;
   const previewNewBalance = parseFloat(editableBalance.replace(',', '.'));
   const balanceDelta = !isNaN(previewNewBalance) ? Number((previewNewBalance - previousBalance).toFixed(2)) : 0;
@@ -151,7 +160,7 @@ export const BankStatementSyncCard: React.FC<BankStatementSyncCardProps> = ({
           </div>
           <div className="min-w-0">
             <h4 className="text-xs font-black text-slate-900 dark:text-white truncate">
-              Sincronizar Saldo via Extrato Bancário
+              {lockedAcc ? `Extrato da ${lockedAcc.name}` : 'Sincronizar Saldo via Extrato Bancário'}
             </h4>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
               Anexe OFX, PDF, Planilha (CSV/Excel) ou Imagem do extrato
@@ -218,7 +227,7 @@ export const BankStatementSyncCard: React.FC<BankStatementSyncCardProps> = ({
             <div className="space-y-1">
               <div className="flex items-center justify-center gap-1.5 text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
                 <UploadCloud className="w-4 h-4" />
-                <span>Clique ou arraste o Extrato Bancário aqui</span>
+                <span>{lockedAcc ? `Anexar extrato da ${lockedAcc.name}` : 'Clique ou arraste o Extrato Bancário aqui'}</span>
               </div>
               <p className="text-[10px] text-slate-500 dark:text-slate-400">
                 Suporta <strong>.OFX</strong>, <strong>.PDF</strong>, <strong>.CSV/.XLSX</strong> ou <strong>Foto/Print</strong> (Sicoob, Itaú, Bradesco, Caixa, Santander)
@@ -253,6 +262,11 @@ export const BankStatementSyncCard: React.FC<BankStatementSyncCardProps> = ({
               <label className="block text-[9.5px] font-black uppercase text-slate-400 mb-0.5">
                 Conta Bancária de Destino
               </label>
+              {lockedAcc ? (
+                <div className="w-full px-2 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-white">
+                  🔒 {lockedAcc.name}
+                </div>
+              ) : (
               <select
                 value={targetAccountId}
                 onChange={e => setTargetAccountId(e.target.value)}
@@ -267,6 +281,7 @@ export const BankStatementSyncCard: React.FC<BankStatementSyncCardProps> = ({
                   + Criar nova conta ({parsedResult.detectedBankName || 'Novo Banco'})
                 </option>
               </select>
+              )}
             </div>
 
             <div>
@@ -282,6 +297,15 @@ export const BankStatementSyncCard: React.FC<BankStatementSyncCardProps> = ({
               />
             </div>
           </div>
+
+          {bankMismatch && (
+            <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>
+                Atenção: este extrato parece ser do banco {parsedResult?.detectedBankName || 'diferente'} e não da {lockedAcc?.name}. Confira antes de confirmar.
+              </span>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 text-[10.5px]">
             <span className="text-slate-500 dark:text-slate-400">

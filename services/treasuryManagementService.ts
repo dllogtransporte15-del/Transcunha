@@ -4,6 +4,14 @@ export const SUPABASE_TREASURY_CONFIG_ID = 895;
 const LOCAL_STORAGE_KEY = 'transcunha_treasury_management_config_v1';
 const REALTIME_CHANNEL = 'transcunha_treasury_management_realtime';
 
+export interface TreasuryStatementHistoryEntry {
+  fileUrl?: string;
+  fileName: string;
+  statementDate?: string;
+  balance: number;
+  syncedAt: string;
+}
+
 export interface TreasuryBankAccountItem {
   id: string;
   name: string;
@@ -15,6 +23,66 @@ export interface TreasuryBankAccountItem {
   lastStatementFileName?: string;
   lastStatementDate?: string;
   lastSyncedAt?: string;
+  statementHistory?: TreasuryStatementHistoryEntry[];
+}
+
+export interface ApplyStatementParams {
+  accountId: string;
+  newBankNameIfCreated?: string;
+  newBalance: number;
+  statementFileUrl?: string;
+  statementFileName: string;
+  statementDate?: string;
+  agency?: string;
+  accountNumber?: string;
+}
+
+/** Aplica um extrato sincronizado à conta bancária correspondente (mantém histórico de extratos por conta). */
+export function applyStatementToTreasuryConfig<T extends { bankAccounts: TreasuryBankAccountItem[] }>(
+  config: T,
+  params: ApplyStatementParams
+): T {
+  const nowIso = new Date().toISOString();
+  const entry: TreasuryStatementHistoryEntry = {
+    fileUrl: params.statementFileUrl,
+    fileName: params.statementFileName,
+    statementDate: params.statementDate,
+    balance: params.newBalance,
+    syncedAt: nowIso,
+  };
+  const exists = config.bankAccounts.some(b => b.id === params.accountId);
+  const bankAccounts: TreasuryBankAccountItem[] = exists
+    ? config.bankAccounts.map(b =>
+        b.id === params.accountId
+          ? {
+              ...b,
+              balance: params.newBalance,
+              agency: params.agency || b.agency,
+              accountNumber: params.accountNumber || b.accountNumber,
+              lastStatementFileUrl: params.statementFileUrl || b.lastStatementFileUrl,
+              lastStatementFileName: params.statementFileName || b.lastStatementFileName,
+              lastStatementDate: params.statementDate || b.lastStatementDate,
+              lastSyncedAt: nowIso,
+              statementHistory: [entry, ...(b.statementHistory || [])].slice(0, 24),
+            }
+          : b
+      )
+    : [
+        ...config.bankAccounts,
+        {
+          id: params.accountId,
+          name: params.newBankNameIfCreated || 'Nova Conta Bancária',
+          balance: params.newBalance,
+          agency: params.agency,
+          accountNumber: params.accountNumber,
+          lastStatementFileUrl: params.statementFileUrl,
+          lastStatementFileName: params.statementFileName,
+          lastStatementDate: params.statementDate,
+          lastSyncedAt: nowIso,
+          statementHistory: [entry],
+        },
+      ];
+  return { ...config, bankAccounts };
 }
 
 export interface TreasuryCreditLimitItem {
