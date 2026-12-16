@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { X, Search, List, FileText, Truck, Building2 } from 'lucide-react';
+import { X, Search, List, FileText, Truck, Building2, Download } from 'lucide-react';
+import { generateFinancialBreakdownPdf } from '../../utils/financialBreakdownPdfGenerator';
 
 export const TRANSCUNHA_BILLING_BRANCH_OPTIONS: Array<{
   uf: 'MG' | 'SP' | 'GO' | 'PR';
@@ -34,6 +35,7 @@ interface FinancialFieldBreakdownModalProps {
   title: string;
   subtitle?: string;
   periodLabel?: string;
+  contextLabel?: string;
   entries: FinancialBreakdownEntry[];
   onChangeBillingBranch?: (shipmentId: string, cnpjDigits: string) => Promise<void> | void;
   onToggleGuiaAntecipada?: (shipmentId: string, nextValue: boolean) => Promise<void> | void;
@@ -48,6 +50,7 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
   title,
   subtitle,
   periodLabel,
+  contextLabel,
   entries,
   onChangeBillingBranch,
   onToggleGuiaAntecipada,
@@ -134,13 +137,34 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div className="text-right hidden sm:block">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">Total do Campo</span>
               <span className="text-base font-black text-blue-700 dark:text-blue-300">
                 {formatCurrency(totalValue)}
               </span>
             </div>
+            <button
+              type="button"
+              disabled={filteredEntries.length === 0}
+              onClick={() =>
+                generateFinancialBreakdownPdf({
+                  title,
+                  subtitle,
+                  periodLabel,
+                  contextLabel,
+                  searchTerm,
+                  entries: filteredEntries,
+                  showBillingBranch: Boolean(onChangeBillingBranch),
+                  showGuiaIcms: Boolean(onToggleGuiaAntecipada),
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition-all cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Gerar PDF detalhado desta listagem"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Gerar PDF</span>
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -307,16 +331,38 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90 flex items-center justify-between text-xs">
+        <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90 flex items-center justify-between gap-3 text-xs">
           <span className="text-slate-500 dark:text-slate-400 font-medium">
             Exibindo <strong className="text-slate-800 dark:text-white">{filteredEntries.length}</strong>{' '}
             {filteredEntries.length === 1 ? 'registro' : 'registros'}
           </span>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500 dark:text-slate-400 font-semibold">Total:</span>
-            <span className="text-sm font-black text-blue-700 dark:text-blue-300 font-mono">
-              {formatCurrency(totalValue)}
-            </span>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={filteredEntries.length === 0}
+              onClick={() =>
+                generateFinancialBreakdownPdf({
+                  title,
+                  subtitle,
+                  periodLabel,
+                  contextLabel,
+                  searchTerm,
+                  entries: filteredEntries,
+                  showBillingBranch: Boolean(onChangeBillingBranch),
+                  showGuiaIcms: Boolean(onToggleGuiaAntecipada),
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Download className="w-3 h-3" />
+              Gerar PDF
+            </button>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-500 dark:text-slate-400 font-semibold">Total:</span>
+              <span className="text-sm font-black text-blue-700 dark:text-blue-300 font-mono">
+                {formatCurrency(totalValue)}
+              </span>
+            </div>
           </div>
         </div>
       </div>

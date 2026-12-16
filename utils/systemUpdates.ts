@@ -27,6 +27,25 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_16_v2_122_8',
+    version: 'v2.122.8',
+    date: '16/12/2026',
+    title: 'Exportação de PDF nos Modais de Detalhamento e Resultados Financeiros',
+    summary: 'Adicionado botão "Gerar PDF" em todas as janelas de detalhamento de embarques/títulos (Total pg Saldo, Adiantamentos, PIS/COFINS, ICMS, Pedágio, Seguros, Comissões e Tesouraria), além de PDF executivo consolidado nos painéis de 1º Resultado, 2º Resultado e Gestão Financeira.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Gerar PDF Analítico nas Janelas de Detalhamento',
+        description: 'Qualquer janela de detalhamento por campo no 1º Resultado, 2º Resultado e Gestão Financeira agora permite baixar um PDF completo (paisagem A4) com cabeçalho Transcunha, período filtrado, busca ativa, embarques, CT-es, filiais, guias ICMS e totalizador.'
+      },
+      {
+        category: 'feature',
+        title: 'PDF Executivo nos Painéis de 1º, 2º Resultado e Gestão Financeira',
+        description: 'Botão "Gerar PDF" disponível também no topo do 1º Resultado Financeiro, 2º Resultado Financeiro e Gestão Financeira / Tesouraria com todos os blocos consolidados do período.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_15_v2_122_7',
     version: 'v2.122.7',
     date: '15/12/2026',

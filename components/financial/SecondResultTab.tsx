@@ -50,8 +50,10 @@ import {
   Pencil,
   Check,
   X,
+  Download,
 } from 'lucide-react';
 import FinancialFieldBreakdownModal, { type FinancialBreakdownEntry } from './FinancialFieldBreakdownModal';
+import { generateExecutiveResultSectionsPdf } from '../../utils/financialBreakdownPdfGenerator';
 
 type ExtendedPeriodFilter = StandardPeriodFilter;
 
@@ -802,20 +804,92 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
               Etapa 1 apura o <strong>Lucro Bruto Depois dos Impostos</strong> (PIS/COFINS com crédito acumulado, encargos, adiantamento/saldo líquidos e ICMS com 20% de desconto). Etapa 2 deduz seguros desvinculados e despesas operacionais reais.
             </p>
           </div>
-          <div className="text-right bg-white/10 backdrop-blur-md px-5 py-3.5 rounded-2xl border border-white/10 shrink-0">
-            <span className="text-xs text-indigo-200 font-semibold block">
-              Lucro Operacional Bruto Real (2ª Etapa)
-            </span>
-            <span
-              className={`text-3xl font-black ${
-                calc.lucroOperacionalBrutoReal >= 0 ? 'text-emerald-300' : 'text-rose-300'
-              }`}
+          <div className="flex flex-col items-end gap-2.5 shrink-0">
+            <div className="text-right bg-white/10 backdrop-blur-md px-5 py-3.5 rounded-2xl border border-white/10">
+              <span className="text-xs text-indigo-200 font-semibold block">
+                Lucro Operacional Bruto Real (2ª Etapa)
+              </span>
+              <span
+                className={`text-3xl font-black ${
+                  calc.lucroOperacionalBrutoReal >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                }`}
+              >
+                {formatCurrency(calc.lucroOperacionalBrutoReal)}
+              </span>
+              <span className="text-xs text-white/75 block mt-0.5">
+                Margem: {calc.margemOperacionalRealPercent.toFixed(2)}% • {calc.loadedVehiclesCount} veículos
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const fmtD = (ymd?: string) => (ymd && /^\d{4}-\d{2}-\d{2}/.test(ymd) ? ymd.slice(0, 10).split('-').reverse().join('/') : '');
+                const pLabel = startDate && endDate ? `${fmtD(startDate)} a ${fmtD(endDate)}` : 'Todos os Períodos';
+                generateExecutiveResultSectionsPdf({
+                  moduleLabel: 'Transcunha • 2º Resultado Financeiro',
+                  title: '2º Resultado Financeiro — Apuração em 2 Etapas',
+                  subtitle: `${calc.loadedVehiclesCount} veículos carregados`,
+                  periodLabel: pLabel,
+                  fileNamePrefix: '2_resultado_financeiro',
+                  kpis: [
+                    {
+                      label: 'Faturamento Bruto',
+                      value: formatCurrency(calc.faturamentoBruto),
+                      sub: `${calc.loadedVehiclesCount} veículos no período`,
+                    },
+                    {
+                      label: 'Lucro Pós-Impostos (1ª Etapa)',
+                      value: formatCurrency(calc.lucroBrutoDepoisImpostos),
+                      sub: `ICMS Líquido (80%): ${formatCurrency(calc.totalIcmsLiquido)}`,
+                    },
+                    {
+                      label: 'Lucro Operacional Real (2ª Etapa)',
+                      value: formatCurrency(calc.lucroOperacionalBrutoReal),
+                      sub: `Margem Real: ${calc.margemOperacionalRealPercent.toFixed(2)}%`,
+                      highlight: true,
+                    },
+                  ],
+                  sections: [
+                    {
+                      sectionTitle: '1ª Etapa — Impostos, Encargos e Pagamentos Líquidos',
+                      rows: [
+                        { label: 'Faturamento Bruto', value: formatCurrency(calc.faturamentoBruto) },
+                        { label: 'Débito PIS / COFINS', detail: `Crédito total: ${formatCurrency(calc.creditoPisCofinsTotal)}`, value: formatCurrency(calc.debitoPisCofins) },
+                        { label: 'PIS / COFINS Líquido a Pagar', detail: `Sobra próx. mês: ${formatCurrency(calc.sobraCreditoProximoMes)}`, value: formatCurrency(calc.pisCofinsAPagar) },
+                        { label: 'INSS Patronal', value: formatCurrency(calc.inssPatronalTotal) },
+                        { label: 'INSS + SEST/SENAT (PF / TAC)', value: formatCurrency(calc.inssSestSenatPfTotal) },
+                        { label: 'Adiantamentos Líquidos Pagos', value: formatCurrency(calc.adiantamentoLiquidoTotal) },
+                        { label: 'Saldos Líquidos Pagos', value: formatCurrency(calc.saldoLiquidoTotal) },
+                        { label: 'ICMS Bruto Total (MG / SP / GO / PR)', detail: `Guia Antecipada Bruta: ${formatCurrency(calc.icmsGuiaAntecipadaBruto)}`, value: formatCurrency(calc.totalIcmsBruto) },
+                        { label: 'ICMS Líquido Apurado (-20% Crédito)', detail: `Abatimento Guia (20%): ${formatCurrency(calc.icmsGuiaAntecipadaDesconto20)}`, value: formatCurrency(calc.totalIcmsLiquido) },
+                        { label: 'Lucro Bruto Depois dos Impostos (1ª Etapa)', value: formatCurrency(calc.lucroBrutoDepoisImpostos), isTotal: true },
+                      ],
+                    },
+                    {
+                      sectionTitle: '2ª Etapa — Despesas Operacionais Reais e Fechamento',
+                      rows: [
+                        { label: 'Vale-Pedágio (Responsabilidade Empresa)', value: formatCurrency(calc.pedagioTotal) },
+                        { label: 'Seguro RCV', detail: `${calc.loadedVehiclesCount} veículos × R$ 5,00`, value: formatCurrency(calc.seguroRcvTotal) },
+                        { label: 'Seguro Acidente (0,0125%)', value: formatCurrency(calc.seguroAcidenteTotal) },
+                        { label: 'Seguro Roubo (0,0125%)', value: formatCurrency(calc.seguroRouboTotal) },
+                        { label: 'Seguro Ambiental Mensal', value: formatCurrency(calc.seguroAmbiental) },
+                        { label: 'Taxa CIOT / e-Frete', value: formatCurrency(calc.ciotTotal) },
+                        { label: 'Gerenciamento de Risco (GR)', value: formatCurrency(calc.grTotal) },
+                        { label: 'Bônus / Prejuízos / Avarias', value: formatCurrency(calc.bonusPorVeiculoTotal + calc.prejuizoTotal) },
+                        { label: 'Total de Comissões', value: formatCurrency(calc.totalComissoes) },
+                        { label: 'Total Despesas Operacionais (2ª Etapa)', value: formatCurrency(calc.totalDespesasOperacionais) },
+                        { label: 'Lucro Operacional Bruto Real (Pós-2ª Etapa)', detail: `Margem: ${calc.margemOperacionalRealPercent.toFixed(2)}%`, value: formatCurrency(calc.lucroOperacionalBrutoReal), isTotal: true },
+                      ],
+                    },
+                  ],
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-500 hover:bg-indigo-400 text-white shadow-md transition-all cursor-pointer active:scale-95"
+              title="Gerar PDF executivo do 2º Resultado Financeiro"
             >
-              {formatCurrency(calc.lucroOperacionalBrutoReal)}
-            </span>
-            <span className="text-xs text-white/75 block mt-0.5">
-              Margem: {calc.margemOperacionalRealPercent.toFixed(2)}% • {calc.loadedVehiclesCount} veículos
-            </span>
+              <Download className="w-3.5 h-3.5" />
+              <span>Gerar PDF</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1403,6 +1477,12 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         onClose={() => setActiveBreakdown(null)}
         title={activeBreakdown?.title || ''}
         subtitle={activeBreakdown?.subtitle}
+        contextLabel="Transcunha • 2º Resultado Financeiro"
+        periodLabel={
+          startDate && endDate
+            ? `${startDate.slice(0, 10).split('-').reverse().join('/')} a ${endDate.slice(0, 10).split('-').reverse().join('/')}`
+            : 'Todos os Períodos'
+        }
         entries={activeBreakdown ? (calc.breakdowns[activeBreakdown.key] || []) : []}
         onChangeBillingBranch={onUpdateShipmentData ? async (shipmentId, cnpjDigits) => {
           const target = shipments.find(s => s.id === shipmentId);

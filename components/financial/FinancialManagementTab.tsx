@@ -67,8 +67,13 @@ import {
   Scale,
   RefreshCw,
   Paperclip,
+  Download,
 } from 'lucide-react';
 import { BankStatementSyncCard } from './BankStatementSyncCard';
+import {
+  generateTreasuryAuditDrawerPdf,
+  generateExecutiveResultSectionsPdf,
+} from '../../utils/financialBreakdownPdfGenerator';
 
 interface FinancialManagementTabProps {
   shipments?: Shipment[];
@@ -1009,6 +1014,94 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
             <button
               type="button"
+              onClick={() => {
+                const pLabel =
+                  dateInfo.startDate && dateInfo.endDate
+                    ? `${fmtDateBr(dateInfo.startDate)} a ${fmtDateBr(dateInfo.endDate)}`
+                    : 'Todos os Períodos';
+                generateExecutiveResultSectionsPdf({
+                  moduleLabel: 'Transcunha • Gestão Financeira & Tesouraria',
+                  title: 'Gestão Financeira — Fluxo de Caixa Real & Tesouraria',
+                  subtitle: selectedCnpj === 'all' ? 'Todas as Filiais / CNPJs' : `Filtro CNPJ: ${selectedCnpj}`,
+                  periodLabel: pLabel,
+                  fileNamePrefix: 'gestao_financeira_tesouraria',
+                  kpis: [
+                    {
+                      label: 'Total em Caixa (Saldo Real)',
+                      value: fmtCurrency(calc.totalEmCaixa),
+                      sub: `Disponível c/ Limites: ${fmtCurrency(calc.disponivelTotal)}`,
+                    },
+                    {
+                      label: 'Caixa Real Atual',
+                      value: fmtCurrency(calc.caixaRealAtual),
+                      sub: `Recebido: ${fmtCurrency(calc.totalRecebidoGeral)} • Pago: ${fmtCurrency(calc.totalPagoPeriodo)}`,
+                    },
+                    {
+                      label: 'Projeção de Fechamento Líquido',
+                      value: fmtCurrency(calc.projecaoFechamentoMes),
+                      sub: calc.projecaoFechamentoMes >= 0 ? 'Superávit projetado' : 'Déficit projetado',
+                      highlight: calc.projecaoFechamentoMes >= 0,
+                    },
+                  ],
+                  sections: [
+                    {
+                      sectionTitle: 'Bloco A — Disponibilidade Bancária & Limites',
+                      rows: [
+                        ...config.bankAccounts.map((acc) => ({
+                          label: acc.label,
+                          detail: acc.lastStatementSyncAt ? `Extrato sinc.: ${fmtDateBr(acc.lastStatementSyncAt.slice(0, 10))}` : 'Saldo em conta',
+                          value: fmtCurrency(acc.balance),
+                        })),
+                        { label: 'Total em Caixa (Saldo Real)', value: fmtCurrency(calc.totalEmCaixa), isTotal: true },
+                        { label: 'Limites / Crédito Disponível', value: fmtCurrency(calc.totalLimites) },
+                        { label: 'Disponível Total (Caixa + Limites)', value: fmtCurrency(calc.disponivelTotal), isTotal: true },
+                      ],
+                    },
+                    {
+                      sectionTitle: 'Bloco B — Contas a Receber (Previsto vs. Recebido)',
+                      rows: [
+                        { label: 'A Receber em Aberto (Boletos)', value: fmtCurrency(calc.totalReceberBoleto) },
+                        { label: 'A Receber em Aberto (Faturas)', value: fmtCurrency(calc.totalReceberFatura) },
+                        { label: 'Total a Receber em Aberto', value: fmtCurrency(calc.totalReceberGeral), isTotal: true },
+                        { label: 'Total Recebido no Período (Boletos + Faturas)', value: fmtCurrency(calc.totalRecebidoGeral), isTotal: true },
+                      ],
+                    },
+                    {
+                      sectionTitle: 'Bloco C — Contas a Pagar (Vencidos & A Vencer)',
+                      rows: [
+                        { label: 'Total Vencido (Boletos)', value: fmtCurrency(calc.totalVencidoBoleto) },
+                        { label: 'Total Vencido (Faturas)', value: fmtCurrency(calc.totalVencidoFatura) },
+                        { label: 'Total Vencido Geral', value: fmtCurrency(calc.totalVencidoGeral) },
+                        { label: 'Total a Vencer (Boletos + Faturas)', value: fmtCurrency(calc.totalAVencer) },
+                        { label: 'Total Geral a Pagar em Aberto', value: fmtCurrency(calc.totalGeralAPagar), isTotal: true },
+                      ],
+                    },
+                    {
+                      sectionTitle: 'Bloco D — Saídas Efetivadas com Comprovante',
+                      rows: [
+                        { label: 'Adiantamentos Pagos', value: fmtCurrency(calc.totalOutAdiantamentos) },
+                        { label: 'Saldos Pagos', value: fmtCurrency(calc.totalOutSaldos) },
+                        { label: 'Especial / Motorista / Direto', value: fmtCurrency(calc.totalOutEspecial) },
+                        { label: 'Reforma / Estrutura / Casa', value: fmtCurrency(calc.totalOutReforma) },
+                        { label: 'Total Impostos Pagos (Guias)', value: fmtCurrency(calc.totalOutImpostos) },
+                        { label: config.labels.despesasGerais1 || 'Despesas Gerais 1', value: fmtCurrency(calc.totalOutDesp1) },
+                        { label: config.labels.despesasGerais2 || 'Despesas Gerais 2', value: fmtCurrency(calc.totalOutDesp2) },
+                        { label: config.labels.despesasGerais3 || 'Despesas Gerais 3', value: fmtCurrency(calc.totalOutDesp3) },
+                        { label: 'Total Pago no Período (Saídas Reais)', value: fmtCurrency(calc.totalPagoPeriodo), isTotal: true },
+                      ],
+                    },
+                  ],
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-xs transition-all cursor-pointer active:scale-95"
+              title="Gerar PDF executivo da Gestão Financeira / Tesouraria"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Gerar PDF
+            </button>
+
+            <button
+              type="button"
               onClick={loadAllTreasuryData}
               disabled={isSyncing}
               className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-500 cursor-pointer disabled:opacity-50"
@@ -1909,11 +2002,32 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                 <h4 className="text-base font-black text-white truncate">{auditDrawer.title}</h4>
                 <p className="text-xs text-slate-400 truncate">{auditDrawer.subtitle}</p>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <div className="text-right">
                   <span className="text-[10px] uppercase font-bold text-slate-400 block">Total</span>
                   <span className="text-base font-black text-indigo-300">{fmtCurrency(drawerTotal)}</span>
                 </div>
+                <button
+                  type="button"
+                  disabled={filteredDrawerItems.length === 0}
+                  onClick={() =>
+                    generateTreasuryAuditDrawerPdf({
+                      title: auditDrawer.title,
+                      subtitle: auditDrawer.subtitle,
+                      periodLabel:
+                        dateInfo.startDate && dateInfo.endDate
+                          ? `${fmtDateBr(dateInfo.startDate)} a ${fmtDateBr(dateInfo.endDate)}`
+                          : 'Todos os Períodos',
+                      searchTerm: drawerSearch,
+                      items: filteredDrawerItems,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition-all cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                  title="Gerar PDF analítico desta listagem"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Gerar PDF</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setAuditDrawer(null)}

@@ -34,9 +34,11 @@ import {
   TrendingDown,
   Sparkles,
   PlusCircle,
-  List
+  List,
+  Download
 } from 'lucide-react';
 import FinancialFieldBreakdownModal, { type FinancialBreakdownEntry } from './FinancialFieldBreakdownModal';
+import { generateExecutiveResultSectionsPdf } from '../../utils/financialBreakdownPdfGenerator';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { resolveTranscunhaBranch } from './ControlShipmentsTab';
@@ -1199,18 +1201,108 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       {/* 1. HEADER SUPERIOR                                       */}
       {/* ========================================================= */}
       <div className="bg-gradient-to-r from-white via-slate-50/80 to-blue-50/40 dark:from-slate-900/95 dark:via-slate-900/90 dark:to-blue-950/30 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm hover:shadow-md transition-shadow duration-200">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-blue-600 to-sky-500 flex items-center justify-center text-white shadow-lg shadow-blue-600/30 shrink-0">
-            <TrendingUp className="w-6 h-6 stroke-[2.5]" />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-blue-600 to-sky-500 flex items-center justify-center text-white shadow-lg shadow-blue-600/30 shrink-0">
+              <TrendingUp className="w-6 h-6 stroke-[2.5]" />
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                Resultado Financeiro
+              </h1>
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Resumo Financeiro — Mensal / Diário
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-              Resultado Financeiro
-            </h1>
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Resumo Financeiro — Mensal / Diário
-            </p>
-          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const fmtD = (ymd?: string) => (ymd && /^\d{4}-\d{2}-\d{2}/.test(ymd) ? ymd.slice(0, 10).split('-').reverse().join('/') : '');
+              const pLabel = taxDateRange.startDate && taxDateRange.endDate
+                ? `${fmtD(taxDateRange.startDate)} a ${fmtD(taxDateRange.endDate)}`
+                : 'Todos os Períodos';
+              generateExecutiveResultSectionsPdf({
+                moduleLabel: 'Transcunha • 1º Resultado Financeiro',
+                title: '1º Resultado Financeiro — Resumo Executivo',
+                subtitle: `${calculated.faturamento.vehiclesTotal} veículos faturados`,
+                periodLabel: pLabel,
+                fileNamePrefix: '1_resultado_financeiro',
+                kpis: [
+                  {
+                    label: 'Faturamento Bruto Total',
+                    value: formatCurrency(calculated.faturamento.total),
+                    sub: `${calculated.faturamento.vehiclesTotal} veículos no período`,
+                  },
+                  {
+                    label: 'Adiantamento + Saldo PIX',
+                    value: formatCurrency(calculated.resultado.adiantamentoESaldo),
+                    sub: `${calculated.resultado.percTotal.toFixed(1)}% s/ faturamento`,
+                  },
+                  {
+                    label: 'Margem Bruta Operacional',
+                    value: formatCurrency(calculated.margemBruta.value),
+                    sub: `Margem: ${calculated.margemBruta.percent.toFixed(2)}%`,
+                    highlight: true,
+                  },
+                ],
+                sections: [
+                  {
+                    sectionTitle: '1. Faturamento por Filial / CNPJ Emissor',
+                    rows: [
+                      { label: 'Matriz (MG • 0001-92)', detail: `${calculated.faturamento.vehiclesMg} veículos`, value: formatCurrency(calculated.faturamento.matriz) },
+                      { label: 'Filial SP (0002-73)', detail: `${calculated.faturamento.vehiclesSp} veículos`, value: formatCurrency(calculated.faturamento.sp) },
+                      { label: 'Filial GO (0004-35)', detail: `${calculated.faturamento.vehiclesGo} veículos`, value: formatCurrency(calculated.faturamento.go) },
+                      { label: 'Filial PR (0003-54)', detail: `${calculated.faturamento.vehiclesPr} veículos`, value: formatCurrency(calculated.faturamento.pr) },
+                      { label: 'Faturamento Total Consolidado', detail: `${calculated.faturamento.vehiclesTotal} veículos`, value: formatCurrency(calculated.faturamento.total), isTotal: true },
+                    ],
+                  },
+                  {
+                    sectionTitle: '2. Pagamentos Líquidos aos Motoristas (PIX / Conta)',
+                    rows: [
+                      { label: 'Total pg Adiantamento', detail: `${calculated.resultado.percAdiantamento.toFixed(1)}% s/ faturamento`, value: formatCurrency(calculated.resultado.pgAdiantamento) },
+                      { label: 'Total pg Saldo', detail: `${calculated.resultado.percSaldo.toFixed(1)}% s/ faturamento`, value: formatCurrency(calculated.resultado.pgSaldo) },
+                      { label: 'Total Adiantamento + Saldo', detail: `${calculated.resultado.percTotal.toFixed(1)}% s/ faturamento`, value: formatCurrency(calculated.resultado.adiantamentoESaldo), isTotal: true },
+                    ],
+                  },
+                  {
+                    sectionTitle: '3. Impostos, Seguros e Deduções Operacionais',
+                    rows: [
+                      { label: 'ICMS Matriz MG', value: formatCurrency(calculated.impostosCustos.icmsMg) },
+                      { label: 'ICMS Filial SP', value: formatCurrency(calculated.impostosCustos.icmsSp) },
+                      { label: 'ICMS Filial GO', value: formatCurrency(calculated.impostosCustos.icmsGo) },
+                      { label: 'ICMS Filial PR', value: formatCurrency(calculated.impostosCustos.icmsPr) },
+                      { label: 'ICMS Guia Antecipada (Informativo)', detail: 'Já incluso na filial faturadora', value: formatCurrency(calculated.impostosCustos.icmsGuiaAntecipada) },
+                      { label: 'PIS / COFINS (Imposto Federal)', detail: `Crédito gerado: ${formatCurrency(calculated.creditoPisCofins)}`, value: formatCurrency(calculated.impostosCustos.pisCofins) },
+                      { label: 'Vale-Pedágio (Tag Empresa)', value: formatCurrency(calculated.impostosCustos.pedagio) },
+                      { label: 'INSS Patronal', value: formatCurrency(calculated.impostosCustos.inss) },
+                      { label: 'Custo Financeiro / Juros', value: formatCurrency(calculated.impostosCustos.ir) },
+                      { label: 'Seguro RCV', detail: `${calculated.impostosCustos.taxLoadedVehiclesCount} veículos × R$ 5,00`, value: formatCurrency(calculated.impostosCustos.seguroRcf) },
+                      { label: 'Seguro Acidente (0,0125%)', value: formatCurrency(calculated.impostosCustos.acidente) },
+                      { label: 'Seguro Roubo (0,0125%)', value: formatCurrency(calculated.impostosCustos.roubo) },
+                      { label: 'Consultas GR / Outros Custos', value: formatCurrency(calculated.impostosCustos.outros + calculated.impostosCustos.custi) },
+                      { label: 'Total de Impostos e Deduções', value: formatCurrency(calculated.impostosCustos.total), isTotal: true },
+                    ],
+                  },
+                  {
+                    sectionTitle: '4. Comissões e Resultado Final',
+                    rows: [
+                      { label: 'Comissões Agências (SP / GO / PR)', value: formatCurrency(calculated.comissoes.agSp + calculated.comissoes.agGo + calculated.comissoes.agPr) },
+                      { label: 'Comissão Comercial / Unidade / Embarcador', value: formatCurrency(calculated.comissoes.comercial + calculated.comissoes.unidade + calculated.comissoes.embarcador + calculated.comissoes.comissaoPorVeiculoTotal) },
+                      { label: 'Total de Comissões', detail: `${calculated.comissoes.percentSobreFat.toFixed(2)}% s/ faturamento`, value: formatCurrency(calculated.comissoes.total) },
+                      { label: 'Margem Bruta Apurada', detail: `${calculated.margemBruta.percent.toFixed(2)}%`, value: formatCurrency(calculated.margemBruta.value), isTotal: true },
+                    ],
+                  },
+                ],
+              });
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition-all cursor-pointer active:scale-95"
+            title="Gerar PDF executivo do 1º Resultado Financeiro"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Gerar PDF</span>
+          </button>
         </div>
       </div>
 
@@ -2237,6 +2329,12 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         onClose={() => setActiveBreakdown(null)}
         title={activeBreakdown?.title || ''}
         subtitle={activeBreakdown?.subtitle}
+        contextLabel="Transcunha • 1º Resultado Financeiro"
+        periodLabel={
+          taxDateRange.startDate && taxDateRange.endDate
+            ? `${taxDateRange.startDate.slice(0, 10).split('-').reverse().join('/')} a ${taxDateRange.endDate.slice(0, 10).split('-').reverse().join('/')}`
+            : 'Todos os Períodos'
+        }
         entries={activeBreakdown ? (calculated.breakdowns[activeBreakdown.key] || []) : []}
         onChangeBillingBranch={onUpdateShipmentData ? async (shipmentId, cnpjDigits) => {
           const target = shipments.find(s => s.id === shipmentId);
