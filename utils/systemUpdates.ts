@@ -27,6 +27,44 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_15_v2_122_7',
+    version: 'v2.122.7',
+    date: '15/12/2026',
+    title: 'Unificação de CT-es Complementares Duplicados e Bloqueio Anti-Duplicidade',
+    summary: 'Unificação dos embarques repetidos dos CT-es complementares 2186 e 2187 (eliminando falsos "Pendentes Atua" na conciliação) e bloqueio automático contra lançamentos duplicados de CT-e complementar.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Unificação dos CT-es Complementares 2186 e 2187',
+        description: 'Consolidação dos dados fiscais, chaves de acesso, tarifas e anexos dos CT-es 2186 (TAL-1116) e 2187 (TAL-1117), cancelando as cópias repetidas (TAL-1096, TAL-1193, TAL-1095 e TAL-1194) que geravam 4 pendências fantasmas na Conciliação Atua.'
+      },
+      {
+        category: 'security',
+        title: 'Bloqueio Automático de CT-e Complementar Repetido',
+        description: 'O modal de Embarque Complementar agora detecta em tempo real se o CT-e ou chave de acesso já foi lançado para a mesma placa/embarque pai, bloqueando duplicidades e salvando automaticamente data de emissão, chave SEFAZ e CNPJ emissor.'
+      }
+    ]
+  },
+  {
+    id: 'rel_2026_12_15_v2_122_6',
+    version: 'v2.122.6',
+    date: '15/12/2026',
+    title: 'Auditoria e Sincronização de Comprovantes de Adiantamento e Saldo',
+    summary: 'Sincronização no banco de dados dos embarques auditados frente aos comprovantes reais de Adiantamento e Saldo (e-Frete/PIX), restauração de saldos pagos que estavam zerados, eliminação de saldos duplicados e blindagem automática na apuração financeira.',
+    items: [
+      {
+        category: 'fix',
+        title: 'Restauração de Saldos Pagos e Eliminação de Duplicidades',
+        description: 'Correção de 67 embarques auditados no banco de dados, restaurando saldos pagos que haviam ficado zerados em net_balance_value e removendo duplicidades de adiantamento/saldo e arredondamentos de percentual.'
+      },
+      {
+        category: 'improvement',
+        title: 'Blindagem Unificada de Adiantamento e Saldo Líquido',
+        description: 'Proteção contra saldo líquido zerado acidentalmente em embarques com adiantamento inferior a 100%, preservação de retenções reais PF/TAC do e-Frete e unificação da leitura entre Planilha de Controladoria, 1º Resultado e 2º Resultado.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_15_v2_122_5',
     version: 'v2.122.5',
     date: '15/12/2026',

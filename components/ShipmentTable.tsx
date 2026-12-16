@@ -189,6 +189,33 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
       return;
     }
 
+    const cleanCteDigits = String(data.cteNumber || '').trim().replace(/[^0-9]/g, '').replace(/^0+/, '');
+    const cleanKeyDigits = String(data.cteAccessKey || '').trim().replace(/[^0-9]/g, '');
+    const normPlate = (p?: string | null) => String(p || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    const targetPlate = normPlate(complementarShipment.horsePlate);
+
+    const existingDuplicate = shipments.find(s => {
+      if (!s || s.status === ShipmentStatus.Cancelado || (s.status as string) === 'Cancelado') return false;
+      const docs: any = s.documents || {};
+      const exKey = String(docs.cte_access_key || '').replace(/[^0-9]/g, '');
+      if (cleanKeyDigits.length === 44 && exKey.length === 44 && cleanKeyDigits === exKey) return true;
+      if (!cleanCteDigits) return false;
+      const exCte = String(s.cteNumber || docs.cte_number || docs.cteNumber || docs.complementar_cte_number || '')
+        .trim()
+        .replace(/[^0-9]/g, '')
+        .replace(/^0+/, '');
+      if (!exCte || exCte !== cleanCteDigits) return false;
+      const sameParent = docs.parent_shipment_id === complementarShipment.id || (s as any).parentShipmentId === complementarShipment.id;
+      const samePlate = Boolean(targetPlate && normPlate(s.horsePlate) === targetPlate);
+      return sameParent || samePlate;
+    });
+
+    if (existingDuplicate) {
+      throw new Error(
+        `O CT-e Complementar nº ${data.cteNumber} já está cadastrado no embarque ativo #${existingDuplicate.id} (${existingDuplicate.horsePlate}).`
+      );
+    }
+
     const todayStr = data.paymentDate || new Date().toISOString().split('T')[0];
     const nowTimeStr = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
@@ -233,6 +260,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
       federalTax: data.isFederalTaxManual ? data.manualFederalTaxValue : (data.deductions?.impostoFederal || 0),
       isFederalTaxManual: data.isFederalTaxManual || false,
       cteNumber: data.cteNumber,
+      cteEmissionDate: data.cteEmissionDate,
       complementarCteNumber: data.cteNumber,
       complementarCompanyFreight: data.companyFreightValue,
       complementarDriverFreight: data.driverFreightValue,
@@ -261,6 +289,24 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
         nfe_number: data.nfNumber,
         cte_number: data.cteNumber,
         cteNumber: data.cteNumber,
+        ...(data.cteEmissionDate ? { cte_emission_date: data.cteEmissionDate } : {}),
+        ...(data.cteAccessKey ? { cte_access_key: data.cteAccessKey } : {}),
+        ...(data.cteIssuerCnpj ? {
+          cte_issuer_cnpj: data.cteIssuerCnpj,
+          issuer_cnpj: data.cteIssuerCnpj,
+          emitente_cnpj: data.cteIssuerCnpj,
+        } : {}),
+        ...(data.cteManifestUser ? { cte_manifest_user: data.cteManifestUser } : {}),
+        sub_ctes: [
+          {
+            cteNumber: data.cteNumber,
+            emissionDate: data.cteEmissionDate || undefined,
+            companyFreight: data.companyFreightValue,
+            weight: data.tonnage || 0,
+            icms: 0,
+            toll: 0,
+          }
+        ],
         real_profit_data: {
           companyFreight: data.companyFreightValue,
           driverFreight: data.driverFreightValue,
@@ -2290,6 +2336,7 @@ const ShipmentTable: React.FC<ShipmentTableProps> = ({ shipments, drivers, cargo
         isOpen={Boolean(complementarShipment)}
         onClose={() => setComplementarShipment(null)}
         shipment={complementarShipment}
+        existingShipments={shipments}
         cargos={cargos}
         clients={clients}
         currentUser={currentUser}

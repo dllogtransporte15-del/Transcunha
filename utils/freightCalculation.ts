@@ -151,19 +151,43 @@ export function getShipmentPixAdvanceAndBalance(
 
   // 2. Saldo PIX (líquido de pedágio, quebras e, no PF, líquido de INSS + SEST/SENAT + IRRF)
   const discountVal = Math.max(0, Number(s.discountValue || 0));
-  const rawSavedBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null
-    ? Number(s.netBalanceValue)
-    : (s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null
-        ? Number(s.balanceToReceiveValue)
-        : null);
+  const hasExplicitNetBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null && !isNaN(Number(s.netBalanceValue));
+  const netBalNum = hasExplicitNetBal ? Number(s.netBalanceValue) : null;
+  const balToRecNum =
+    s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null && !isNaN(Number(s.balanceToReceiveValue))
+      ? Number(s.balanceToReceiveValue)
+      : null;
+
+  // Blindagem: se o embarque NÃO é 100% adiantamento, não tem desconto/quebra que zere o saldo,
+  // e net_balance_value ficou zerado indevidamente enquanto há saldo contratual > 0, usa o saldo real calculado/a receber
+  const isAccidentalZeroNetBal =
+    netBalNum === 0 &&
+    advPct < 100 &&
+    discountVal === 0 &&
+    calc.balanceToReceiveValue > 0.50 &&
+    (balToRecNum === null || balToRecNum > 0.50);
+
+  const rawSavedBal =
+    hasExplicitNetBal && !isAccidentalZeroNetBal
+      ? netBalNum
+      : balToRecNum;
 
   let balancePix: number;
   if (advPct >= 100) {
     balancePix = 0;
   } else if (rawSavedBal !== null && !isNaN(rawSavedBal)) {
     balancePix = rawSavedBal;
-    if (isPf && balancePix > calc.balanceToReceiveValue + 0.05) {
-      balancePix = Math.max(0, Number((calc.balanceToReceiveValue - discountVal).toFixed(2)));
+    // Só aplica teto teórico PF se netBalanceValue não foi gravado líquido (ex: quando contém o saldo bruto pré-impostos)
+    const baseAfterToll = tollPaidSeparately ? driverVal : Math.max(0, driverVal - safeToll);
+    const remainingGrossBeforePfTaxes = Math.max(0, Number((baseAfterToll - advancePix).toFixed(2)));
+    const isUntaxedGrossSaved =
+      !hasExplicitNetBal ||
+      isAccidentalZeroNetBal ||
+      balancePix >= remainingGrossBeforePfTaxes - 0.50;
+    if (isPf && isUntaxedGrossSaved && balancePix > calc.balanceToReceiveValue + 0.05) {
+      const tacDeductions = Math.max(0, Number((calc.originalBalanceValue - calc.balanceToReceiveValue).toFixed(2)));
+      const expectedNetBal = Math.max(0, Number((remainingGrossBeforePfTaxes - tacDeductions - discountVal).toFixed(2)));
+      balancePix = expectedNetBal;
     }
   } else {
     balancePix = Math.max(0, Number((calc.balanceToReceiveValue - discountVal).toFixed(2)));

@@ -20,10 +20,8 @@ import { FinancialParityBanner } from './FinancialParityBanner';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import {
   calculateTacTaxDeductions,
-  calculateAdvanceAndBalance,
   getShipmentPixAdvanceAndBalance,
   isDriverFreightPlusToll,
-  isShipmentPixPayment,
 } from '../../utils/freightCalculation';
 import { resolveTranscunhaBranch } from './ControlShipmentsTab';
 import { resolveShipmentIcmsGuiaAntecipada } from '../../utils/billingBranch';
@@ -430,33 +428,11 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       }
 
       // Adiantamento e Saldo Líquidos depositados na conta do motorista (SEM pedágio, INSS e SEST/SENAT)
-      if (isShipmentPixPayment(s)) {
-        const { advancePix, balancePix } = getShipmentPixAdvanceAndBalance(s, cargo);
-        adiantamentoLiquidoTotal += advancePix;
-        saldoLiquidoTotal += balancePix;
-        pushBreakdown('adiantamento_liquido', s, cargo, advancePix);
-        pushBreakdown('saldo_liquido', s, cargo, balancePix);
-      } else {
-        const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
-        const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
-        const driverVal = Number(s.driverFreightValue || 0) > 0 ? Number(s.driverFreightValue) : rate * ton;
-        const advPct = s.advancePercentage !== undefined && s.advancePercentage !== null ? Number(s.advancePercentage) : 70;
-        const advBal = calculateAdvanceAndBalance({
-          driverFreightValue: driverVal,
-          driverFreightRate: rate,
-          tonnage: ton,
-          tollValue: safeToll,
-          advancePercentage: advPct,
-          driverFreightType: isPf ? 'PF' : 'PJ',
-          tollPaidSeparately,
-        });
-        const netAdv = Math.max(0, s.advanceValue !== undefined && s.advanceValue !== null ? Number(s.advanceValue) : advBal.advanceInAccountValue);
-        const netBal = Math.max(0, s.netBalanceValue !== undefined && s.netBalanceValue !== null ? Number(s.netBalanceValue) : advBal.balanceToReceiveValue);
-        adiantamentoLiquidoTotal += netAdv;
-        saldoLiquidoTotal += netBal;
-        pushBreakdown('adiantamento_liquido', s, cargo, netAdv);
-        pushBreakdown('saldo_liquido', s, cargo, netBal);
-      }
+      const { advancePix, balancePix } = getShipmentPixAdvanceAndBalance(s, cargo);
+      adiantamentoLiquidoTotal += advancePix;
+      saldoLiquidoTotal += balancePix;
+      pushBreakdown('adiantamento_liquido', s, cargo, advancePix);
+      pushBreakdown('saldo_liquido', s, cargo, balancePix);
 
       // ICMS por Filial Faturadora (Bruto); embarques de UF sem filial também entram no resumo informativo de Guia Antecipada
       const icmsVal = Number(exp.icms || s.icmsValue || 0) + Number(exp.stayIcmsTotal || 0);

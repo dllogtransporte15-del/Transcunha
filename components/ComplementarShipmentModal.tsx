@@ -64,6 +64,10 @@ export interface ComplementarDeductions {
 
 export interface ComplementarShipmentPayload {
   cteNumber: string;
+  cteAccessKey?: string;
+  cteEmissionDate?: string;
+  cteIssuerCnpj?: string;
+  cteManifestUser?: string;
   companyFreightValue: number;
   driverFreightValue: number;
   originType: string;
@@ -86,6 +90,7 @@ interface ComplementarShipmentModalProps {
   isOpen: boolean;
   onClose: () => void;
   shipment: Shipment | null;
+  existingShipments?: Shipment[];
   cargos: Cargo[];
   clients: Client[];
   currentUser: AppUser;
@@ -105,6 +110,7 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
   isOpen,
   onClose,
   shipment,
+  existingShipments = [],
   cargos,
   clients,
   currentUser,
@@ -131,6 +137,9 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
   // Estados do Formulário
   const [cteNumber, setCteNumber] = useState<string>('');
   const [cteKey, setCteKey] = useState<string>('');
+  const [cteEmissionDate, setCteEmissionDate] = useState<string>('');
+  const [cteIssuerCnpj, setCteIssuerCnpj] = useState<string>('');
+  const [cteManifestUser, setCteManifestUser] = useState<string>('');
   const [nfNumber, setNfNumber] = useState<string>('');
   const [nfKey, setNfKey] = useState<string>('');
   const [nfValue, setNfValue] = useState<string>('');
@@ -238,6 +247,18 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
       if (detailed && detailed.accessKey) {
         setCteKey(detailed.accessKey);
       }
+      const extractedEmission = extracted.cteEmissionDate || detailed?.emissionDate;
+      if (extractedEmission) {
+        setCteEmissionDate(extractedEmission);
+      }
+      const extractedIssuer = detailed?.emitente?.cnpjCpf?.replace(/[^0-9]/g, '') || (detailed?.accessKey && detailed.accessKey.replace(/[^0-9]/g, '').length === 44 ? detailed.accessKey.replace(/[^0-9]/g, '').slice(6, 20) : '');
+      if (extractedIssuer) {
+        setCteIssuerCnpj(extractedIssuer);
+      }
+      const extractedUser = extracted.cteManifestUser || detailed?.manifestUser;
+      if (extractedUser) {
+        setCteManifestUser(extractedUser);
+      }
 
       const serviceValue = extracted.cteTotalServiceValue || extracted.totalFreightValue || (detailed && detailed.financeiro && (detailed.financeiro.valorTotalServico || detailed.financeiro.valorTotalFrete));
       if (serviceValue && serviceValue > 0 && !companyFreight) {
@@ -305,6 +326,37 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
     showToast('Chave PIX copiada para a área de transferência!', 'success');
   };
 
+  // Detecção em tempo real de CT-e Complementar já cadastrado em outro embarque ativo
+  const duplicateExistingShipment = useMemo(() => {
+    const cleanNum = cteNumber.trim().replace(/[^0-9]/g, '').replace(/^0+/, '');
+    const cleanKey = cteKey.trim().replace(/[^0-9]/g, '');
+    if (!cleanNum && cleanKey.length < 44) return null;
+
+    const normPlate = (p?: string | null) => String(p || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    const targetPlate = normPlate(shipment?.horsePlate);
+
+    return existingShipments.find(existing => {
+      if (!existing || existing.status === ShipmentStatus.Cancelado || (existing.status as string) === 'Cancelado') {
+        return false;
+      }
+      const docs: any = existing.documents || {};
+      const exKey = String(docs.cte_access_key || '').replace(/[^0-9]/g, '');
+      if (cleanKey.length === 44 && exKey.length === 44 && cleanKey === exKey) {
+        return true;
+      }
+      if (!cleanNum) return false;
+      const exCte = String(existing.cteNumber || docs.cte_number || docs.cteNumber || docs.complementar_cte_number || '')
+        .trim()
+        .replace(/[^0-9]/g, '')
+        .replace(/^0+/, '');
+      if (!exCte || exCte !== cleanNum) return false;
+
+      const sameParent = Boolean(shipment?.id && (docs.parent_shipment_id === shipment.id || (existing as any).parentShipmentId === shipment.id));
+      const samePlate = Boolean(targetPlate && normPlate(existing.horsePlate) === targetPlate);
+      return sameParent || samePlate;
+    }) || null;
+  }, [cteNumber, cteKey, existingShipments, shipment]);
+
   // Submissão do Formulário
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -318,6 +370,13 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
     const cleanCteNum = cteNumber.trim();
     if (!cleanCteNum) {
       setErrorMsg('Informe o número do CT-e Complementar.');
+      return;
+    }
+
+    if (duplicateExistingShipment) {
+      setErrorMsg(
+        `O CT-e nº ${cleanCteNum} já está lançado no embarque ativo #${duplicateExistingShipment.id} (${duplicateExistingShipment.horsePlate} - ${duplicateExistingShipment.driverName}). Edite o embarque existente em vez de duplicar.`
+      );
       return;
     }
 
@@ -385,6 +444,10 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
       const parsedManualTax = parseFloat(customFederalTax.replace(/\./g, '').replace(',', '.'));
       await onConfirmComplementar({
         cteNumber: cleanCteNum,
+        cteAccessKey: cteKey.trim() || undefined,
+        cteEmissionDate: cteEmissionDate.trim() || undefined,
+        cteIssuerCnpj: cteIssuerCnpj.trim() || undefined,
+        cteManifestUser: cteManifestUser.trim() || undefined,
         companyFreightValue: companyValNum,
         driverFreightValue: driverValNum,
         originType: finalOrigin,
@@ -563,6 +626,9 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
                         setCteFile(null);
                         setCteNumber('');
                         setCteKey('');
+                        setCteEmissionDate('');
+                        setCteIssuerCnpj('');
+                        setCteManifestUser('');
                       }}
                       className="p-1 text-gray-400 hover:text-red-500 rounded transition-colors"
                       title="Remover arquivo"
@@ -593,6 +659,14 @@ export const ComplementarShipmentModal: React.FC<ComplementarShipmentModalProps>
                     required
                   />
                   <span className="text-[10px] text-gray-400 mt-0.5 block">Identificação fiscal do documento complementar</span>
+                  {duplicateExistingShipment && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-[11px] font-bold text-rose-800 dark:text-rose-200 flex items-start gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span>
+                        Duplicidade detectada: o CT-e nº {cteNumber.trim()} já está lançado no embarque ativo <strong>#{duplicateExistingShipment.id}</strong> ({duplicateExistingShipment.horsePlate}).
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div>
