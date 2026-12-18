@@ -27,6 +27,30 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_17_v2_122_9',
+    version: 'v2.122.9',
+    date: '17/12/2026',
+    title: 'Conciliação Bancária com Seleção Manual Cruzada e Auto-Match Seguro por Favorecido',
+    summary: 'Aprimorado o fluxo de pareamento na Conciliação Bancária (Sugestões de Vínculo e Espelho Lado a Lado) para permitir troca manual de vínculos entre extrato e sistema, priorizar compatibilidade de favorecido em pagamentos de mesmo valor e impedir conciliações automáticas invertidas.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Associação Manual Cruzada (Extrato ↔ Sistema)',
+        description: 'Agora é possível clicar em qualquer lançamento do extrato ou no botão "Trocar vínculo" para escolher manualmente outro lançamento pendente do sistema (com busca, filtro por mesmo valor e destaque dos candidatos mais prováveis). Ao trocar um vínculo, o lançamento anteriormente pareado é liberado automaticamente.'
+      },
+      {
+        category: 'improvement',
+        title: 'Pareamento Inteligente Priorizando Favorecido/Descrição',
+        description: 'O motor de sugestões passou a cruzar a compatibilidade de nome/favorecido e documento além de valor e data, evitando inversões quando existem dois ou mais fornecedores diferentes com o mesmo valor.'
+      },
+      {
+        category: 'security',
+        title: 'Proteção no "Conciliar Automaticamente"',
+        description: 'A conciliação automática em lote agora exibe um modal de confirmação com prévia e restringe a execução apenas a pares de Alta Confiança (favorecido compatível) ou vínculos manuais, ignorando automaticamente itens com apenas Match de Valor ou favorecido divergente.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_16_v2_122_8',
     version: 'v2.122.8',
     date: '16/12/2026',
