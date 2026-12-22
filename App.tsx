@@ -70,7 +70,10 @@ import CargoDetailsModal from './components/CargoDetailsModal';
 import ShipmentDetailsModal from './components/ShipmentDetailsModal';
 import CargoSyncShipmentsModal, { CargoChangedField } from './components/CargoSyncShipmentsModal';
 import { shouldShowUpdateModal } from './utils/systemUpdates';
-import { dispatchShipmentWhatsAppTrigger, ShipmentWhatsAppTriggerType } from './services/shipmentWhatsAppAutomation';
+import {
+  dispatchShipmentStatusTransitionWhatsApp,
+  SHIPMENT_TRIGGER_TEMPLATES
+} from './services/shipmentWhatsAppAutomation';
 import { reconcileCargoWithShipments, calculateCargoBalance } from './utils/cargoBalance';
 
 import {
@@ -2724,32 +2727,71 @@ const App: React.FC = () => {
     showToast(toastMessage, 'success');
 
     // Disparo automático WhatsApp ao vincular motorista ao novo embarque
-    try {
-      const relatedCargoForTrigger = findCargoById(newCargos, data.cargoId);
-      const relatedClientForTrigger = clients.find(c => c.id === relatedCargoForTrigger?.clientId);
-      const createTriggerType: ShipmentWhatsAppTriggerType = (newShipment.status === ShipmentStatus.AguardandoCarregamento) 
-        ? 'risk_approved' 
-        : 'risk_pending';
+    triggerAutoWhatsAppForTransition({
+      shipment: newShipment,
+      previousStatus: undefined,
+      targetStatus: newShipment.status,
+      cargo: findCargoById(newCargos, data.cargoId),
+      driver: driverToUse,
+      driversList: newDrivers
+    });
+  };
 
-      dispatchShipmentWhatsAppTrigger(createTriggerType, {
-        shipment: newShipment,
-        cargo: relatedCargoForTrigger,
-        client: relatedClientForTrigger,
-        driver: driverToUse,
-        drivers: newDrivers,
+  /**
+   * Centraliza o disparo automático de WhatsApp em TODA transição de status de embarque
+   * (criação, avanço por modal/anexo, edição direta de dados, aprovação de GR e atualização em lote).
+   */
+  function triggerAutoWhatsAppForTransition(params: {
+    shipment: Shipment;
+    previousStatus?: ShipmentStatus;
+    targetStatus: ShipmentStatus;
+    cargo?: Cargo | null;
+    driver?: Driver | null;
+    driversList?: Driver[];
+    silentToast?: boolean;
+  }) {
+    try {
+      const { shipment, previousStatus, targetStatus } = params;
+      if (previousStatus && previousStatus === targetStatus) return;
+      if (targetStatus === ShipmentStatus.Cancelado) return;
+
+      const resolvedCargo = params.cargo ?? cargos.find(c => c.id === shipment.cargoId);
+      const resolvedClient = clients.find(c => c.id === resolvedCargo?.clientId);
+      const activeDrivers = params.driversList || drivers;
+      const matchedDriver = params.driver ?? activeDrivers.find(
+        d => (d.cpf && shipment.driverCpf && d.cpf.replace(/\D/g, '') === shipment.driverCpf.replace(/\D/g, '')) ||
+             d.name === shipment.driverName
+      );
+
+      dispatchShipmentStatusTransitionWhatsApp({
+        shipment,
+        cargo: resolvedCargo,
+        client: resolvedClient,
+        driver: matchedDriver,
+        drivers: activeDrivers,
         user: currentUser,
-        targetStatus: newShipment.status
+        previousStatus,
+        targetStatus
       }).then(res => {
-        if (res.success) {
-          console.log(`[WhatsApp Automation] ${res.message}`);
+        if (res.succeeded.length > 0) {
+          const names = res.succeeded.map(t => SHIPMENT_TRIGGER_TEMPLATES[t]?.name || t).join(' + ');
+          console.log(`[WhatsApp Automation] Disparado automaticamente (${names}) para ${shipment.driverName}`);
+          if (!params.silentToast) {
+            showToast(`WhatsApp automático enviado para ${shipment.driverName} (${names}).`, 'success');
+          }
+        } else if (res.errors.length > 0) {
+          console.warn(`[WhatsApp Automation] Falha no disparo automático:`, res.errors);
+          if (!params.silentToast) {
+            showToast(`Aviso WhatsApp automático: ${res.errors[0]}`, 'warning');
+          }
         }
-      }).catch(err => {
-        console.warn('[WhatsApp Automation] Erro no disparo inicial:', err);
+      }).catch(triggerErr => {
+        console.warn('[WhatsApp Automation] Erro no disparo automático de transição:', triggerErr);
       });
     } catch (e) {
-      console.warn('[WhatsApp Automation] Falha ao preparar disparo inicial:', e);
+      console.warn('[WhatsApp Automation] Falha ao preparar disparo automático:', e);
     }
-  };
+  }
 
   const handleMarkArrival = async (shipmentId: string) => {
     if (!currentUser) return;
@@ -3775,78 +3817,13 @@ const App: React.FC = () => {
       }
       showToast(successMsg, 'success');
 
-      // Automação de WhatsApp por Mudança de Etapa / Status
-      try {
-        const resolvedCargo = cargos.find(c => c.id === updatedShipment.cargoId);
-        const resolvedClient = clients.find(c => c.id === resolvedCargo?.clientId);
-        const matchedDriver = drivers.find(d => (d.cpf && d.cpf === updatedShipment.driverCpf) || d.name === updatedShipment.driverName);
-
-        let autoTrigger: ShipmentWhatsAppTriggerType | null = null;
-
-        if (originalShipment.status === ShipmentStatus.PreCadastro && nextStatus === ShipmentStatus.AguardandoSeguradora) {
-          // GATILHO 1: Status "Aguardando Cadastro e Seguradora" (Homologação)
-          autoTrigger = 'risk_pending';
-        } else if (
-          (originalShipment.status === ShipmentStatus.PreCadastro || originalShipment.status === ShipmentStatus.AguardandoSeguradora) && 
-          nextStatus === ShipmentStatus.AguardandoCarregamento
-        ) {
-          // GATILHO 2: Status "Aguardando Carregamento" (Cadastro e Risco Liberados)
-          autoTrigger = 'risk_approved';
-        } else if (
-          originalShipment.status === ShipmentStatus.AguardandoFiscal && 
-          (nextStatus === ShipmentStatus.AguardandoAdiantamento || nextStatus === ShipmentStatus.AguardandoAgendamento || nextStatus === ShipmentStatus.AguardandoDescarga)
-        ) {
-          // GATILHO 3: Saída de "Aguardando Fiscal" para "Aguardando Adiantamento" / etapas seguintes (Envio de Documentação + PDFs)
-          autoTrigger = 'fiscal_emitted';
-        } else if (
-          originalShipment.status === ShipmentStatus.AguardandoAdiantamento && 
-          nextStatus !== ShipmentStatus.AguardandoAdiantamento
-        ) {
-          // GATILHO 4: Avanço do "Aguardando Adiantamento" (Comprovante de Adiantamento)
-          autoTrigger = 'advance_paid';
-        } else if (
-          originalShipment.status !== ShipmentStatus.AguardandoAdiantamento && 
-          nextStatus === ShipmentStatus.AguardandoAgendamento && 
-          originalShipment.status !== ShipmentStatus.AguardandoAgendamento
-        ) {
-          // GATILHO 5A: Status "Aguardando Agendamento" / "Troca de NF-e"
-          autoTrigger = 'in_transit';
-        } else if (
-          nextStatus === ShipmentStatus.AguardandoDescarga && 
-          originalShipment.status !== ShipmentStatus.AguardandoDescarga
-        ) {
-          // GATILHO 5B: Status "Aguardando Descarga"
-          autoTrigger = 'awaiting_discharge';
-        } else if (
-          (originalShipment.status === ShipmentStatus.AguardandoPagamentoSaldo || originalShipment.status === ShipmentStatus.ValidacaoTicket) && 
-          nextStatus === ShipmentStatus.Finalizado
-        ) {
-          // GATILHO 6: Status "Aguardando Saldo" -> "Finalizado" (Comprovante de Saldo e Agradecimento)
-          autoTrigger = 'balance_paid';
-        }
-
-        if (autoTrigger) {
-          dispatchShipmentWhatsAppTrigger(autoTrigger, {
-            shipment: updatedShipment,
-            cargo: resolvedCargo,
-            client: resolvedClient,
-            driver: matchedDriver,
-            drivers: drivers,
-            user: currentUser,
-            previousStatus: originalShipment.status,
-            targetStatus: nextStatus
-          }).then(res => {
-            if (res.success) {
-              console.log(`[WhatsApp Automation] Gatilho ${autoTrigger} disparado: ${res.message}`);
-            } else if (res.error) {
-              console.warn(`[WhatsApp Automation] Aviso no gatilho ${autoTrigger}: ${res.error}`);
-            }
-          }).catch(triggerErr => {
-            console.warn(`[WhatsApp Automation] Falha ao disparar ${autoTrigger}:`, triggerErr);
-          });
-        }
-      } catch (triggerSetupErr) {
-        console.warn('[WhatsApp Automation] Erro ao preparar gatilho operacional:', triggerSetupErr);
+      // Automação de WhatsApp para TODA transição de etapa / status com disparo configurado
+      if (originalShipment.status !== nextStatus) {
+        triggerAutoWhatsAppForTransition({
+          shipment: updatedShipment,
+          previousStatus: originalShipment.status,
+          targetStatus: nextStatus
+        });
       }
     } catch(err: any) { 
       console.error('Erro ao salvar no Supabase:', err);
@@ -4105,6 +4082,16 @@ const App: React.FC = () => {
           showToast('Dados do embarque atualizados com sucesso!', 'success');
         }
       }
+      // Se houve mudança de status via edição direta / GR / financeiro, dispara WhatsApp automático
+      if (data.status && shipmentToUpdate.status !== updatedShipment.status) {
+        triggerAutoWhatsAppForTransition({
+          shipment: updatedShipment,
+          previousStatus: shipmentToUpdate.status,
+          targetStatus: updatedShipment.status,
+          cargo: updatedCargo || undefined,
+          silentToast: options?.silent
+        });
+      }
     } catch (err) {
       console.error('Erro ao atualizar dados do embarque:', err);
       if (!options?.silent) {
@@ -4120,6 +4107,8 @@ const App: React.FC = () => {
       return;
     }
     if (!updatedList || updatedList.length === 0) return;
+
+    const prevStatusById = new Map<string, ShipmentStatus>(shipments.map(s => [s.id, s.status]));
     
     // Atualiza estado local imediatamente
     setShipments((prev: Shipment[]) => {
@@ -4130,6 +4119,19 @@ const App: React.FC = () => {
     try {
       await upsertManyShipments(updatedList);
       showToast(`${updatedList.length} embarque(s) sincronizados com sucesso no banco de dados!`, 'success');
+
+      // Dispara WhatsApp automático para cada embarque cujo status avançou na atualização em lote
+      for (const updated of updatedList) {
+        const prevSt = prevStatusById.get(updated.id);
+        if (prevSt && prevSt !== updated.status) {
+          triggerAutoWhatsAppForTransition({
+            shipment: updated,
+            previousStatus: prevSt,
+            targetStatus: updated.status,
+            silentToast: updatedList.length > 3
+          });
+        }
+      }
     } catch (err: any) {
       console.error('Erro ao salvar atualização em lote de embarques:', err);
       showToast(`Erro ao salvar no banco: ${err?.message || 'Erro desconhecido'}`, 'error');

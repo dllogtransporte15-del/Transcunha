@@ -28,6 +28,97 @@ export interface ShipmentAutomationContext {
   previousStatus?: ShipmentStatus;
   targetStatus?: ShipmentStatus;
   newUploadedDocuments?: Record<string, string[]>;
+  isManualResend?: boolean;
+}
+
+/**
+ * Mapa oficial de todas as etapas que possuem disparo de WhatsApp Automático
+ * (compartilhado entre a linha do tempo do embarque e o motor de transição de status).
+ */
+export const STAGE_TRIGGER_MAP: Partial<Record<ShipmentStatus, ShipmentWhatsAppTriggerType>> = {
+  [ShipmentStatus.PreCadastro]: 'risk_pending',
+  [ShipmentStatus.AguardandoSeguradora]: 'risk_pending',
+  [ShipmentStatus.AguardandoCarregamento]: 'risk_approved',
+  [ShipmentStatus.AguardandoFiscal]: 'fiscal_emitted',
+  [ShipmentStatus.AguardandoAdiantamento]: 'advance_paid',
+  [ShipmentStatus.AguardandoAgendamento]: 'in_transit',
+  [ShipmentStatus.AguardandoDescarga]: 'awaiting_discharge',
+  [ShipmentStatus.Finalizado]: 'balance_paid',
+};
+
+const SHIPMENT_STAGE_ORDER: Partial<Record<ShipmentStatus, number>> = {
+  [ShipmentStatus.PreCadastro]: 1,
+  [ShipmentStatus.AguardandoSeguradora]: 2,
+  [ShipmentStatus.AguardandoCarregamento]: 3,
+  [ShipmentStatus.AguardandoNota]: 4,
+  [ShipmentStatus.AguardandoFiscal]: 5,
+  [ShipmentStatus.AguardandoAdiantamento]: 6,
+  [ShipmentStatus.AguardandoAgendamento]: 7,
+  [ShipmentStatus.AguardandoDescarga]: 8,
+  [ShipmentStatus.ValidacaoTicket]: 9,
+  [ShipmentStatus.AguardandoPagamentoSaldo]: 10,
+  [ShipmentStatus.Finalizado]: 11,
+};
+
+/**
+ * Resolve TODOS os gatilhos automáticos de WhatsApp que devem disparar na transição
+ * `previousStatus` -> `nextStatus`:
+ * - Nunca dispara em cancelamentos ou reversões para trás;
+ * - Dispara gatilhos de saída de etapa documental/pagamento (`AguardandoFiscal` -> `fiscal_emitted`,
+ *   `AguardandoAdiantamento` -> `advance_paid`) quando o embarque avança;
+ * - Dispara gatilho de entrada para qualquer status destino que possua disparo configurado
+ *   (`PreCadastro`, `AguardandoSeguradora`, `AguardandoCarregamento`, `AguardandoAgendamento`,
+ *   `AguardandoDescarga`, `Finalizado`).
+ */
+export function resolveTriggersForStatusTransition(
+  previousStatus: ShipmentStatus | undefined,
+  nextStatus: ShipmentStatus
+): ShipmentWhatsAppTriggerType[] {
+  if (!nextStatus || nextStatus === ShipmentStatus.Cancelado) return [];
+  if (previousStatus && previousStatus === nextStatus) return [];
+
+  // Ignora reversões para etapas anteriores para não reenviar mensagens em estornos
+  if (previousStatus) {
+    const prevOrder = SHIPMENT_STAGE_ORDER[previousStatus];
+    const nextOrder = SHIPMENT_STAGE_ORDER[nextStatus];
+    if (prevOrder !== undefined && nextOrder !== undefined && nextOrder < prevOrder) {
+      return [];
+    }
+  }
+
+  const triggers: ShipmentWhatsAppTriggerType[] = [];
+
+  // 1. Gatilhos de saída (documentos fiscais emitidos / comprovante de adiantamento anexado)
+  if (previousStatus === ShipmentStatus.AguardandoFiscal) {
+    triggers.push('fiscal_emitted');
+  }
+  if (previousStatus === ShipmentStatus.AguardandoAdiantamento) {
+    triggers.push('advance_paid');
+  }
+
+  // 2. Gatilhos de entrada no novo status (todos os status com disparo configurado)
+  switch (nextStatus) {
+    case ShipmentStatus.PreCadastro:
+    case ShipmentStatus.AguardandoSeguradora:
+      triggers.push('risk_pending');
+      break;
+    case ShipmentStatus.AguardandoCarregamento:
+      triggers.push('risk_approved');
+      break;
+    case ShipmentStatus.AguardandoAgendamento:
+      triggers.push('in_transit');
+      break;
+    case ShipmentStatus.AguardandoDescarga:
+      triggers.push('awaiting_discharge');
+      break;
+    case ShipmentStatus.Finalizado:
+      triggers.push('balance_paid');
+      break;
+    default:
+      break;
+  }
+
+  return Array.from(new Set(triggers));
 }
 
 export interface TriggerAttachment {
@@ -565,6 +656,7 @@ export async function dispatchShipmentWhatsAppTrigger(
 
     let dispatchedCount = 0;
     const delayMs = Math.max(1000, (matchedRule?.delay_seconds ?? 2) * 1000);
+    const idempotencySuffix = context.isManualResend ? `:manual:${Date.now()}` : '';
 
     // 6. Envia texto principal (real, sem simulação)
     const textResult = await enqueueAndDispatchMessage({
@@ -576,7 +668,7 @@ export async function dispatchShipmentWhatsAppTrigger(
       shipmentId: shipment.id,
       ruleId: matchedRule?.id,
       instanceKey: targetInstanceKey,
-      idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:text`,
+      idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:text${idempotencySuffix}`,
       mediaType: 'text',
       metadata: {
         trigger,
@@ -613,7 +705,7 @@ export async function dispatchShipmentWhatsAppTrigger(
             shipmentId: shipment.id,
             ruleId: matchedRule?.id,
             instanceKey: targetInstanceKey,
-            idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:att:${i}:${att.filename}`,
+            idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:att:${i}:${att.filename}${idempotencySuffix}`,
             mediaType: 'document',
             mediaUrl: att.url,
             mediaFilename: att.filename,
@@ -648,4 +740,42 @@ export async function dispatchShipmentWhatsAppTrigger(
       error: err?.message || 'Erro inesperado no envio automático do WhatsApp.'
     };
   }
+}
+
+/**
+ * Orquestrador unificado para disparar automaticamente todos os gatilhos de WhatsApp
+ * aplicáveis a uma transição de status (`previousStatus` -> `targetStatus`), em sequência ordenada.
+ */
+export async function dispatchShipmentStatusTransitionWhatsApp(
+  context: ShipmentAutomationContext & { targetStatus: ShipmentStatus }
+): Promise<{
+  triggers: ShipmentWhatsAppTriggerType[];
+  succeeded: ShipmentWhatsAppTriggerType[];
+  skipped: ShipmentWhatsAppTriggerType[];
+  errors: string[];
+  totalDispatched: number;
+}> {
+  const triggers = resolveTriggersForStatusTransition(context.previousStatus, context.targetStatus);
+  const succeeded: ShipmentWhatsAppTriggerType[] = [];
+  const skipped: ShipmentWhatsAppTriggerType[] = [];
+  const errors: string[] = [];
+  let totalDispatched = 0;
+
+  for (let idx = 0; idx < triggers.length; idx++) {
+    const trig = triggers[idx];
+    if (idx > 0) {
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    const res = await dispatchShipmentWhatsAppTrigger(trig, context);
+    if (res.success) {
+      succeeded.push(trig);
+      totalDispatched += res.dispatchedItems;
+    } else if (res.skipped) {
+      skipped.push(trig);
+    } else if (res.error) {
+      errors.push(res.error);
+    }
+  }
+
+  return { triggers, succeeded, skipped, errors, totalDispatched };
 }

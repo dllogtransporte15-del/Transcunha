@@ -13,21 +13,10 @@ import { isShipment100PercentAdvance, isShipment0PercentAdvance } from '../utils
 import { useToast } from '../hooks/useToast';
 import { 
   dispatchShipmentWhatsAppTrigger, 
-  ShipmentWhatsAppTriggerType, 
+  STAGE_TRIGGER_MAP,
   SHIPMENT_TRIGGER_TEMPLATES 
 } from '../services/shipmentWhatsAppAutomation';
 import { formatDisplayPhone } from '../services/whatsappService';
-
-const STAGE_TRIGGER_MAP: Partial<Record<ShipmentStatus, ShipmentWhatsAppTriggerType>> = {
-  [ShipmentStatus.PreCadastro]: 'risk_pending',
-  [ShipmentStatus.AguardandoSeguradora]: 'risk_pending',
-  [ShipmentStatus.AguardandoCarregamento]: 'risk_approved',
-  [ShipmentStatus.AguardandoFiscal]: 'fiscal_emitted',
-  [ShipmentStatus.AguardandoAdiantamento]: 'advance_paid',
-  [ShipmentStatus.AguardandoAgendamento]: 'in_transit',
-  [ShipmentStatus.AguardandoDescarga]: 'awaiting_discharge',
-  [ShipmentStatus.Finalizado]: 'balance_paid',
-};
 
 interface ShipmentStagesTimelineProps {
   shipment: Shipment;
@@ -242,7 +231,8 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
         cargo,
         client: clients.find(c => c.id === cargo?.clientId),
         user: currentUser,
-        targetStatus: stageStatus
+        targetStatus: stageStatus,
+        isManualResend: true
       });
       if (res.success) {
         showToast(res.message || `WhatsApp enviado para ${shipment.driverName}!`, 'success');
