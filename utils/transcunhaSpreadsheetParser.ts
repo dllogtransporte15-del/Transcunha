@@ -96,6 +96,13 @@ export interface TranscunhaSpreadsheetRow {
   ordemCarregamentoUrl?: string | null;
   advanceProofUrl?: string | null;
   balanceProofUrl?: string | null;
+  // Anexos e metadados sincronizados de Contas a Receber (Fatura / Boleto)
+  boletoFileUrl?: string | null;
+  boletoFileName?: string | null;
+  faturaFileUrl?: string | null;
+  faturaFileName?: string | null;
+  invoiceNumber?: string | null;
+  receivableModality?: 'BOLETO' | 'FATURA' | 'BOLETO / FATURA' | null;
 }
 
 export interface ParseResult {

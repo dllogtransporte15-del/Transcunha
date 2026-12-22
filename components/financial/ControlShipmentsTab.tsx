@@ -53,7 +53,9 @@ import {
   AlignCenter,
   AlignRight,
   ShieldCheck,
-  ShieldAlert
+  ShieldAlert,
+  Receipt,
+  Barcode
 } from 'lucide-react';
 import { 
   openDocumentInNewTab, 
@@ -69,6 +71,15 @@ import { ControlFiscalModal } from './ControlFiscalModal';
 import { getFiscalDocuments, getFiscalKpisSummary, subscribeToFiscalControl } from '../../services/fiscalControlService';
 import { computeFinancialParityReport } from '../../utils/financialParityChecker';
 import { FinancialParityBanner } from './FinancialParityBanner';
+import {
+  fetchRemoteReceivablesState,
+  getLocalReceivablesState,
+  subscribeToReceivablesUpdates,
+  resolveReceivableDocs,
+  resolveReceivableControlStatus,
+  findReceivableRecord,
+  type ReceivablesCloudState,
+} from '../../services/receivablesCloudService';
 
 interface ControlShipmentsTabProps {
   items: ShipmentControlItem[];
@@ -563,11 +574,11 @@ export const SPREADSHEET_COLUMNS: SpreadsheetColDef[] = [
   // 1. Faturamento & Recebimento Empresa
   { key: 'cteHoras', label: 'CTE', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[85px] max-w-[130px]', align: 'center' },
   { key: 'dataHoraEmissao', label: 'DATA/HORA DE EMISSÃO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[105px] max-w-[120px]', align: 'center' },
-  { key: 'jaFaturado', label: 'JÁ FATURADO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'select', options: ['SIM', 'NÃO'], width: 'min-w-[70px] max-w-[80px]', align: 'center' },
-  { key: 'dataVencimento', label: 'DATA VENCIM', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[80px] max-w-[90px]', align: 'center' },
-  { key: 'formaPagamento', label: 'FORMA DE PAGAMENTO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[110px] max-w-[125px]', align: 'center' },
-  { key: 'dataPagamento', label: 'DATA DO PAGAMENTO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[85px] max-w-[95px]', align: 'center' },
-  { key: 'statusRecebimento', label: 'A RECEBER OU RECEBIDO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'select', options: ['A RECEBER', 'RECEBIDO'], width: 'min-w-[95px] max-w-[105px]', align: 'center' },
+  { key: 'jaFaturado', label: 'JÁ FATURADO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'select', options: ['SIM', 'NÃO'], width: 'min-w-[92px] max-w-[125px]', align: 'center' },
+  { key: 'dataVencimento', label: 'DATA VENCIM', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[85px] max-w-[95px]', align: 'center' },
+  { key: 'formaPagamento', label: 'FORMA DE PAGAMENTO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[130px] max-w-[165px]', align: 'center' },
+  { key: 'dataPagamento', label: 'DATA DO PAGAMENTO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[88px] max-w-[100px]', align: 'center' },
+  { key: 'statusRecebimento', label: 'A RECEBER OU RECEBIDO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'select', options: ['A RECEBER', 'RECEBIDO', 'VENCIDO'], width: 'min-w-[100px] max-w-[115px]', align: 'center' },
 
   // 2. Identificação & Motorista
   { key: 'dataEmbarque', label: 'DATA DO EMBARQUE', category: 'Identificação & Motorista', categoryColor: 'bg-blue-700', type: 'text', width: 'min-w-[85px] max-w-[95px]', align: 'center' },
@@ -889,7 +900,34 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     });
   }, [shipments, onlyWithCte, statusFilter, isShipmentCancelled]);
 
-  // Formas de pagamento do cliente personalizadas por embarque (Pix, Boleto, Transferência Bancária)
+  // Estado sincronizado em tempo real com Contas a Receber (Faturas, Boletos, Vencimentos e Baixas)
+  const [receivablesState, setReceivablesState] = useState<ReceivablesCloudState>(() => getLocalReceivablesState());
+
+  useEffect(() => {
+    let active = true;
+    const refreshReceivables = () => {
+      fetchRemoteReceivablesState().then(res => {
+        if (active && res.ok && res.state) {
+          setReceivablesState(res.state);
+        }
+      }).catch(() => null);
+    };
+    refreshReceivables();
+    const unsub = subscribeToReceivablesUpdates((incoming) => {
+      if (!active) return;
+      if (incoming) {
+        setReceivablesState(incoming);
+      } else {
+        refreshReceivables();
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  // Formas de pagamento do cliente personalizadas por embarque (Boleto, Fatura, Boleto / Fatura, Pix, Transferência Bancária)
   const [clientPaymentMethodOverrides, setClientPaymentMethodOverrides] = useState<Record<string, string>>(() => {
     try {
       const saved = localStorage.getItem('transcunha_control_client_payment_methods');
@@ -1249,8 +1287,31 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const distKm = calculateRoadDistanceKm(cidadeOrigem, cidadeDestino, routeStr);
       const kmFormatado = distKm > 0 ? `${distKm} km` : (cidadeOrigem !== '-' && cidadeDestino !== '-' ? `${cidadeOrigem} → ${cidadeDestino}` : '-');
 
-      // Forma de Pagamento do Cliente (Pix, Boleto, Transferência Bancária)
-      let formaPagamentoCliente = clientPaymentMethodOverrides[s.id] || '';
+      // Sincronização em tempo real com Contas a Receber (Fatura, Boleto, Vencimento e Baixa)
+      const recRecord = findReceivableRecord(receivablesState.invoicesMap, s.id, realCte);
+      const resolvedRecDocs = resolveReceivableDocs(recRecord);
+      const recStatusOverride = receivablesState.statusOverrides?.[s.id];
+      const recPaymentDateRaw = receivablesState.paymentDates?.[s.id] || recRecord?.paymentDate;
+      const todayYmd = new Date().toISOString().split('T')[0];
+
+      const isJaFaturado = resolvedRecDocs.hasAnyBillingDoc;
+      const syncedDueDateStr = recRecord?.dueDate ? formatDatePtBr(recRecord.dueDate) : '-';
+      const syncedStatusRecebimento = resolveReceivableControlStatus({
+        invoice: recRecord,
+        statusOverride: recStatusOverride,
+        todayYmd,
+      });
+      const syncedPaymentDateStr =
+        syncedStatusRecebimento === 'RECEBIDO' && recPaymentDateRaw
+          ? formatDatePtBr(recPaymentDateRaw)
+          : '-';
+
+      // Forma de Pagamento do Cliente: prioridade para modalidade sincronizada dos documentos em Contas a Receber
+      let formaPagamentoCliente = isJaFaturado ? resolvedRecDocs.modality : '';
+
+      if (!formaPagamentoCliente) {
+        formaPagamentoCliente = clientPaymentMethodOverrides[s.id] || '';
+      }
       
       if (!formaPagamentoCliente && cargo?.clientId && clientPaymentMethodOverrides[cargo.clientId]) {
         formaPagamentoCliente = clientPaymentMethodOverrides[cargo.clientId];
@@ -1261,12 +1322,15 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         const docMethodRaw = (s.documents as any)?.client_payment_method ? String((s.documents as any).client_payment_method).toUpperCase() : '';
         const searchMethod = docMethodRaw || clientMethodRaw;
 
-        if (searchMethod.includes('PIX')) {
+        if (searchMethod.includes('BOLETO') && searchMethod.includes('FATURA')) {
+          formaPagamentoCliente = 'BOLETO / FATURA';
+        } else if (searchMethod.includes('FATURA')) {
+          formaPagamentoCliente = 'FATURA';
+        } else if (searchMethod.includes('PIX')) {
           formaPagamentoCliente = 'PIX';
         } else if (searchMethod.includes('TRANSF') || searchMethod.includes('TED') || searchMethod.includes('DOC') || searchMethod.includes('CONTA') || searchMethod.includes('BANCA')) {
           formaPagamentoCliente = 'TRANSFERÊNCIA BANCÁRIA';
         } else {
-          // Padrão do tomador/faturamento: BOLETO
           formaPagamentoCliente = 'BOLETO';
         }
       }
@@ -1277,21 +1341,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         idEmbarqueSistema: s.id,
         cteHoras: cteNum,
         dataHoraEmissao: emissionDateStr,
-        jaFaturado: s.status === ShipmentStatus.Finalizado ? 'SIM' : 'NÃO',
-        dataVencimento: dateStr,
+        jaFaturado: isJaFaturado ? 'SIM' : 'NÃO',
+        dataVencimento: syncedDueDateStr,
         formaPagamento: formaPagamentoCliente,
-        dataPagamento: dateStr,
-        statusRecebimento: (() => {
-          try {
-            const raw = localStorage.getItem('transcunha_cte_receivables_status_v1');
-            if (raw) {
-              const overrides = JSON.parse(raw);
-              if (overrides[s.id] === 'Recebido') return 'RECEBIDO';
-              if (overrides[s.id] === 'Pendente' || overrides[s.id] === 'Atrasado') return 'A RECEBER';
-            }
-          } catch {}
-          return s.status === ShipmentStatus.Finalizado ? 'RECEBIDO' : 'A RECEBER';
-        })(),
+        dataPagamento: syncedPaymentDateStr,
+        statusRecebimento: syncedStatusRecebimento,
 
         dataEmbarque: dateStr,
         placa: s.horsePlate || '-',
@@ -1633,9 +1687,15 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         ordemCarregamentoUrl: getShipmentTmsOrderUrl(s),
         advanceProofUrl: getShipmentAdvanceProofUrl(s),
         balanceProofUrl: getShipmentBalanceProofUrl(s),
+        boletoFileUrl: resolvedRecDocs.boletoPdfUrl || null,
+        boletoFileName: resolvedRecDocs.boletoFileName || null,
+        faturaFileUrl: resolvedRecDocs.faturaPdfUrl || null,
+        faturaFileName: resolvedRecDocs.faturaFileName || null,
+        invoiceNumber: recRecord?.invoiceNumber || null,
+        receivableModality: isJaFaturado ? resolvedRecDocs.modality : null,
       };
     });
-  }, [shipmentsFiltered, cargoMap, clientMap, clientObjMap, userMap, fullUserMap, users, clientPaymentMethodOverrides, productMap, resolveTomadorClientName, branches]);
+  }, [shipmentsFiltered, cargoMap, clientMap, clientObjMap, userMap, fullUserMap, users, clientPaymentMethodOverrides, receivablesState, productMap, resolveTomadorClientName, branches]);
 
   // Limites temporais calculados para filtro de período padronizado
   const dateRangeBounds = useMemo(() => {
@@ -2782,20 +2842,38 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         );
                       }
 
-                      // Coluna Especial: FORMA DE PAGAMENTO DO CLIENTE (Boleto, Pix, Transferência Bancária)
+                      // Coluna Especial: FORMA DE PAGAMENTO DO CLIENTE (Boleto, Fatura, Boleto / Fatura, Pix, Transferência + PDFs rápidos)
                       if (col.key === 'formaPagamento') {
                         const currentVal = String(raw || 'BOLETO').toUpperCase();
+                        const isBoletoFatura = currentVal.includes('BOLETO') && currentVal.includes('FATURA');
+                        const isFaturaOnly = currentVal.includes('FATURA') && !currentVal.includes('BOLETO');
                         const isPix = currentVal === 'PIX';
                         const isTransf = currentVal.includes('TRANSF');
-                        const isBoleto = !isPix && !isTransf;
+                        const selectValue = isBoletoFatura
+                          ? 'BOLETO / FATURA'
+                          : isFaturaOnly
+                          ? 'FATURA'
+                          : isPix
+                          ? 'PIX'
+                          : isTransf
+                          ? 'TRANSFERÊNCIA BANCÁRIA'
+                          : 'BOLETO';
 
                         const badgeColor = isDark
-                          ? (isPix
+                          ? (isBoletoFatura
+                              ? 'border-purple-500/40 text-purple-300 bg-purple-500/15'
+                              : isFaturaOnly
+                              ? 'border-indigo-500/40 text-indigo-300 bg-indigo-500/15'
+                              : isPix
                               ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10'
                               : isTransf
                               ? 'border-sky-500/40 text-sky-400 bg-sky-500/10'
                               : 'border-amber-500/40 text-amber-400 bg-amber-500/10')
-                          : (isPix
+                          : (isBoletoFatura
+                              ? 'border-purple-800 text-white bg-purple-700 shadow-xs'
+                              : isFaturaOnly
+                              ? 'border-indigo-800 text-white bg-indigo-600 shadow-xs'
+                              : isPix
                               ? 'border-teal-700 text-white bg-teal-600 shadow-xs'
                               : isTransf
                               ? 'border-blue-800 text-white bg-blue-700 shadow-xs'
@@ -2808,16 +2886,52 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                             onClick={handleCellClick}
                             className={`px-1.5 py-1 border-r ${borderCol} ${textAlignClass} cursor-pointer select-none ${cellFocusRing} ${isSelected ? 'relative z-10' : ''}`}
                           >
-                            <div className={`flex items-center ${btnJustifyClass}`}>
+                            <div className={`flex items-center gap-1 ${btnJustifyClass}`}>
                               <select
-                                value={isPix ? 'PIX' : isTransf ? 'TRANSFERÊNCIA BANCÁRIA' : 'BOLETO'}
+                                value={selectValue}
                                 onChange={(e) => handlePaymentMethodChange(row.id, e.target.value)}
-                                className={`text-[10px] font-black py-0.5 px-1 rounded-lg border outline-none cursor-pointer transition-all shadow-xs ${badgeColor} ${isDark ? 'bg-slate-900 text-slate-100' : (isPix ? 'bg-teal-600 text-white' : isTransf ? 'bg-blue-700 text-white' : 'bg-emerald-600 text-white')} w-full max-w-[105px] truncate`}
+                                className={`text-[10px] font-black py-0.5 px-1 rounded-lg border outline-none cursor-pointer transition-all shadow-xs ${badgeColor} ${isDark ? 'bg-slate-900 text-slate-100' : ''} max-w-[115px] truncate`}
                               >
-                                <option value="BOLETO" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-emerald-700 text-white font-bold"}>Boleto</option>
-                                <option value="PIX" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-teal-700 text-white font-bold"}>Pix</option>
-                                <option value="TRANSFERÊNCIA BANCÁRIA" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-blue-800 text-white font-bold"}>Transf.</option>
+                                <option value="BOLETO" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-emerald-700 text-white font-bold"}>BOLETO</option>
+                                <option value="FATURA" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-indigo-700 text-white font-bold"}>FATURA</option>
+                                <option value="BOLETO / FATURA" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-purple-700 text-white font-bold"}>BOLETO / FATURA</option>
+                                <option value="PIX" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-teal-700 text-white font-bold"}>PIX</option>
+                                <option value="TRANSFERÊNCIA BANCÁRIA" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-blue-800 text-white font-bold"}>TRANSF.</option>
                               </select>
+                              {row.faturaFileUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openDocumentInNewTab(row.faturaFileUrl!, `Fatura ${row.invoiceNumber || row.cteHoras}`);
+                                  }}
+                                  className={`p-1 rounded border transition-colors cursor-pointer shrink-0 ${
+                                    isDark
+                                      ? 'bg-indigo-500/20 hover:bg-indigo-500/35 border-indigo-400/50 text-indigo-300'
+                                      : 'bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white'
+                                  }`}
+                                  title={`Abrir PDF da Fatura (${row.invoiceNumber || row.faturaFileName || 'Fatura'})`}
+                                >
+                                  <FileText className="w-3 h-3" />
+                                </button>
+                              )}
+                              {row.boletoFileUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openDocumentInNewTab(row.boletoFileUrl!, `Boleto ${row.invoiceNumber || row.cteHoras}`);
+                                  }}
+                                  className={`p-1 rounded border transition-colors cursor-pointer shrink-0 ${
+                                    isDark
+                                      ? 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/50 text-emerald-300'
+                                      : 'bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white'
+                                  }`}
+                                  title={`Abrir PDF do Boleto Bancário (${row.invoiceNumber || row.boletoFileName || 'Boleto'})`}
+                                >
+                                  <Barcode className="w-3 h-3" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         );
@@ -3483,9 +3597,40 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                           );
                         } else if (col.key === 'jaFaturado') {
                           cellContent = normStr === 'SIM' ? (
-                            <span className="bg-[#ffff00] text-black font-black px-2 py-0.5 rounded border border-yellow-600 shadow-xs inline-block">
-                              SIM
-                            </span>
+                            <div className="inline-flex items-center gap-1">
+                              <span
+                                className="bg-[#ffff00] text-black font-black px-2 py-0.5 rounded border border-yellow-600 shadow-xs inline-block"
+                                title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}` : 'Faturado em Contas a Receber'}
+                              >
+                                SIM
+                              </span>
+                              {row.faturaFileUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openDocumentInNewTab(row.faturaFileUrl!, `Fatura ${row.invoiceNumber || row.cteHoras}`);
+                                  }}
+                                  className="p-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-800 cursor-pointer"
+                                  title={`Abrir PDF da Fatura (${row.invoiceNumber || 'Fatura'})`}
+                                >
+                                  <FileText className="w-3 h-3" />
+                                </button>
+                              )}
+                              {row.boletoFileUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openDocumentInNewTab(row.boletoFileUrl!, `Boleto ${row.invoiceNumber || row.cteHoras}`);
+                                  }}
+                                  className="p-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-800 cursor-pointer"
+                                  title={`Abrir PDF do Boleto (${row.invoiceNumber || 'Boleto'})`}
+                                >
+                                  <Barcode className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-red-700 font-black">NÃO</span>
                           );
@@ -3493,6 +3638,10 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                           cellContent = normStr === 'RECEBIDO' ? (
                             <span className="bg-[#d946ef] text-white font-black px-1.5 py-0.5 rounded shadow-xs inline-block">
                               RECEBIDO
+                            </span>
+                          ) : normStr === 'VENCIDO' ? (
+                            <span className="bg-red-600 text-white font-black px-1.5 py-0.5 rounded border border-red-800 shadow-xs inline-block">
+                              VENCIDO
                             </span>
                           ) : (
                             <span className="bg-[#f59e0b] text-black font-black px-1.5 py-0.5 rounded shadow-xs inline-block">
@@ -3543,7 +3692,61 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         }
                       } else {
                         // Dark mode
-                        if (col.key === 'liberacao') {
+                        const darkNormStr = String(display || '').toUpperCase().trim();
+                        if (col.key === 'jaFaturado') {
+                          cellContent = darkNormStr === 'SIM' ? (
+                            <div className="inline-flex items-center gap-1">
+                              <span
+                                className="bg-emerald-500/20 text-emerald-300 font-black px-2 py-0.5 rounded border border-emerald-500/40 inline-block"
+                                title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}` : 'Faturado em Contas a Receber'}
+                              >
+                                SIM
+                              </span>
+                              {row.faturaFileUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openDocumentInNewTab(row.faturaFileUrl!, `Fatura ${row.invoiceNumber || row.cteHoras}`);
+                                  }}
+                                  className="p-0.5 rounded bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-300 border border-indigo-400/50 cursor-pointer"
+                                  title={`Abrir PDF da Fatura (${row.invoiceNumber || 'Fatura'})`}
+                                >
+                                  <FileText className="w-3 h-3" />
+                                </button>
+                              )}
+                              {row.boletoFileUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openDocumentInNewTab(row.boletoFileUrl!, `Boleto ${row.invoiceNumber || row.cteHoras}`);
+                                  }}
+                                  className="p-0.5 rounded bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 border border-emerald-400/50 cursor-pointer"
+                                  title={`Abrir PDF do Boleto (${row.invoiceNumber || 'Boleto'})`}
+                                >
+                                  <Barcode className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-rose-400 font-bold">NÃO</span>
+                          );
+                        } else if (col.key === 'statusRecebimento') {
+                          cellContent = darkNormStr === 'RECEBIDO' ? (
+                            <span className="bg-emerald-500/20 text-emerald-300 font-black px-1.5 py-0.5 rounded border border-emerald-500/40 inline-block">
+                              RECEBIDO
+                            </span>
+                          ) : darkNormStr === 'VENCIDO' ? (
+                            <span className="bg-rose-500/25 text-rose-300 font-black px-1.5 py-0.5 rounded border border-rose-500/50 inline-block">
+                              VENCIDO
+                            </span>
+                          ) : (
+                            <span className="bg-amber-500/20 text-amber-300 font-black px-1.5 py-0.5 rounded border border-amber-500/40 inline-block">
+                              A RECEBER
+                            </span>
+                          );
+                        } else if (col.key === 'liberacao') {
                           cellContent = display && display !== '-' ? (
                             <span className="font-mono text-emerald-300 font-bold bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-700/60 shadow-xs inline-block">
                               {display}

@@ -1006,6 +1006,10 @@ export interface FiscalDocumentType {
 
 export type FinancialTransactionType = 'payable' | 'receivable';
 
+export type ReceivableBillingModality = 'BOLETO' | 'FATURA' | 'BOLETO / FATURA';
+
+export type ReceivableControlStatus = 'A RECEBER' | 'RECEBIDO' | 'VENCIDO';
+
 export enum FinancialTransactionStatus {
   Pendente = 'Pendente',
   Pago = 'Pago',

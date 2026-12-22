@@ -41,6 +41,11 @@ import {
 } from '../../services/financialInvoiceService';
 import {
   fetchRemoteReceivablesState,
+  getLocalReceivablesState,
+  subscribeToReceivablesUpdates,
+  resolveReceivableDocs,
+  resolveReceivableControlStatus,
+  findReceivableRecord,
   type ReceivableInvoiceRecord,
 } from '../../services/receivablesCloudService';
 import {
@@ -176,8 +181,9 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
   // Config persistida da Tesouraria (contas bancárias, limites, rótulos, toggle fatura)
   const [config, setConfig] = useState<TreasuryManagementConfig>(() => getLocalTreasuryConfig());
   const [invoices, setInvoices] = useState<FinancialInvoice[]>([]);
-  const [receivablesMap, setReceivablesMap] = useState<Record<string, ReceivableInvoiceRecord>>({});
-  const [receivablesStatusOverrides, setReceivablesStatusOverrides] = useState<Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>>({});
+  const [receivablesMap, setReceivablesMap] = useState<Record<string, ReceivableInvoiceRecord>>(() => getLocalReceivablesState().invoicesMap);
+  const [receivablesStatusOverrides, setReceivablesStatusOverrides] = useState<Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>>(() => getLocalReceivablesState().statusOverrides);
+  const [receivablesPaymentDates, setReceivablesPaymentDates] = useState<Record<string, string>>(() => getLocalReceivablesState().paymentDates || {});
   const [isSyncing, setIsSyncing] = useState(false);
 
   // Edição inline de rótulos (ícone de lápis)
@@ -213,6 +219,7 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       if (recRes.ok && recRes.state) {
         setReceivablesMap(recRes.state.invoicesMap || {});
         setReceivablesStatusOverrides(recRes.state.statusOverrides || {});
+        setReceivablesPaymentDates(recRes.state.paymentDates || {});
       }
     } catch (err) {
       console.warn('[Gestão Financeira] Erro ao sincronizar dados:', err);
@@ -229,9 +236,25 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
     const unsubInvoices = subscribeToFinancialInvoices(() => {
       financialInvoiceService.getInvoices(users).then(list => setInvoices(Array.isArray(list) ? list : []));
     });
+    const unsubReceivables = subscribeToReceivablesUpdates((incoming) => {
+      if (incoming) {
+        setReceivablesMap(incoming.invoicesMap || {});
+        setReceivablesStatusOverrides(incoming.statusOverrides || {});
+        setReceivablesPaymentDates(incoming.paymentDates || {});
+      } else {
+        fetchRemoteReceivablesState().then(recRes => {
+          if (recRes.ok && recRes.state) {
+            setReceivablesMap(recRes.state.invoicesMap || {});
+            setReceivablesStatusOverrides(recRes.state.statusOverrides || {});
+            setReceivablesPaymentDates(recRes.state.paymentDates || {});
+          }
+        });
+      }
+    });
     return () => {
       unsubTreasury();
       unsubInvoices();
+      unsubReceivables();
     };
   }, [loadAllTreasuryData, users]);
 
@@ -471,11 +494,20 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         refLucroOperacionalEtapa2 += Number((exp.netProfit || 0).toFixed(2));
       }
 
-      // Verifica fatura/boleto vinculado no Contas a Receber
-      const recRecord = receivablesMap[s.id];
+      // Verifica fatura/boleto vinculado no Contas a Receber (base unificada e sincronizada)
+      const recRecord = findReceivableRecord(receivablesMap, s.id, cteVal);
+      const resolvedDocs = resolveReceivableDocs(recRecord);
       const overrideStatus = receivablesStatusOverrides[s.id];
-      const isReceived = overrideStatus === 'Recebido';
-      const refDate = recRecord?.dueDate || effDate;
+      const controlStatus = resolveReceivableControlStatus({
+        invoice: recRecord,
+        statusOverride: overrideStatus,
+        todayYmd,
+      });
+      const isReceived = controlStatus === 'RECEBIDO';
+      const paymentDateYmd = receivablesPaymentDates[s.id] || recRecord?.paymentDate;
+      const refDate = isReceived
+        ? (paymentDateYmd || recRecord?.dueDate || effDate)
+        : (recRecord?.dueDate || effDate);
       const amount = recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : grossRev;
       const clientObj = cargo?.clientId ? clientMap.get(cargo.clientId) : undefined;
       const clientName =
@@ -484,20 +516,25 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         clientObj?.razaoSocial ||
         'Cliente Tomador';
 
-      // Classifica como Boleto vs Fatura
-      const billingMethod = String((recRecord as any)?.billingMethod || clientObj?.paymentMethod || 'BOLETO').toUpperCase();
-      const isBoleto = billingMethod.includes('BOLETO');
+      // Classifica com precisão Boleto vs Fatura conforme os documentos/modalidade sincronizados
+      const clientMethodUpper = String(clientObj?.paymentMethod || 'BOLETO').toUpperCase();
+      const isBoleto = resolvedDocs.hasAnyBillingDoc
+        ? (resolvedDocs.modality === 'BOLETO' || resolvedDocs.modality === 'BOLETO / FATURA')
+        : (!clientMethodUpper.includes('FATURA') || clientMethodUpper.includes('BOLETO'));
 
+      const docUrl = resolvedDocs.boletoPdfUrl || resolvedDocs.faturaPdfUrl;
       const auditEntry: TreasuryAuditItem = {
         id: s.id,
         source: `CT-e ${cteVal}`,
         party: clientName,
-        description: recRecord?.invoiceNumber ? `Fatura/Doc ${recRecord.invoiceNumber}` : `Frete CT-e ${cteVal}`,
+        description: recRecord?.invoiceNumber
+          ? `${resolvedDocs.modality} • ${recRecord.invoiceNumber}`
+          : `Frete CT-e ${cteVal}`,
         date: refDate,
-        status: isReceived ? 'Recebido' : 'A Receber',
+        status: controlStatus === 'RECEBIDO' ? 'Recebido' : controlStatus === 'VENCIDO' ? 'Vencido' : 'A Receber',
         amount,
-        hasReceipt: Boolean(recRecord?.fileUrl),
-        receiptUrl: recRecord?.fileUrl,
+        hasReceipt: Boolean(docUrl),
+        receiptUrl: docUrl,
       };
 
       if (inPeriod(refDate)) {
@@ -516,22 +553,31 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
     // 2. Transações manuais de Receita (type === 'receivable')
     for (const tx of transactions) {
       if (tx.type !== 'receivable') continue;
-      const txDate = tx.paymentDate || tx.dueDate || tx.createdAt?.slice(0, 10) || '';
-      const isReceived = tx.status === FinancialTransactionStatus.Pago;
-      const amt = Number(tx.amount || 0);
+      const txRec = receivablesMap[tx.id];
+      const txDocs = resolveReceivableDocs(txRec);
+      const isReceived =
+        tx.status === FinancialTransactionStatus.Pago ||
+        tx.status === FinancialTransactionStatus.Recebido;
+      const txDueDate = txRec?.dueDate || tx.dueDate || tx.createdAt?.slice(0, 10) || '';
+      const txDate = isReceived ? (tx.paymentDate || txDueDate) : txDueDate;
+      const amt = txRec?.amount && txRec.amount > 0 ? Number(txRec.amount) : Number(tx.amount || 0);
       if (amt <= 0) continue;
 
-      const isBoleto = /boleto/i.test(`${(tx as any).paymentMethod || ''} ${tx.description || ''}`);
+      const isOverdueTx = !isReceived && Boolean(txDueDate && todayYmd > txDueDate);
+      const isBoleto = txDocs.hasAnyBillingDoc
+        ? (txDocs.modality === 'BOLETO' || txDocs.modality === 'BOLETO / FATURA')
+        : /boleto/i.test(`${(tx as any).paymentMethod || ''} ${tx.description || ''}`);
+      const txDocUrl = txDocs.boletoPdfUrl || txDocs.faturaPdfUrl || tx.receiptFileUrl;
       const auditEntry: TreasuryAuditItem = {
         id: tx.id,
         source: 'Recebível Manual',
         party: tx.supplierOrClientName || 'Cliente',
-        description: tx.description || 'Recebimento',
+        description: txRec?.invoiceNumber ? `${txDocs.modality} • ${txRec.invoiceNumber}` : (tx.description || 'Recebimento'),
         date: txDate,
-        status: isReceived ? 'Recebido' : 'A Receber',
+        status: isReceived ? 'Recebido' : isOverdueTx ? 'Vencido' : 'A Receber',
         amount: amt,
-        hasReceipt: Boolean(tx.receiptFileUrl),
-        receiptUrl: tx.receiptFileUrl,
+        hasReceipt: Boolean(txDocUrl),
+        receiptUrl: txDocUrl,
       };
 
       if (inPeriod(txDate)) {
@@ -917,6 +963,7 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
     invoices,
     receivablesMap,
     receivablesStatusOverrides,
+    receivablesPaymentDates,
     branches,
     stays,
     dateInfo,

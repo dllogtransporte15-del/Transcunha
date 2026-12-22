@@ -1,7 +1,13 @@
 import { supabase } from '../supabase';
+import type { ReceivableBillingModality, ReceivableControlStatus } from '../types';
 
-const SUPABASE_RECEIVABLES_RECORD_ID = 895;
+export const SUPABASE_RECEIVABLES_RECORD_ID = 895;
 const STORAGE_BUCKET = 'shipment_attachments';
+
+export const STORAGE_CTE_RECEIVABLES_STATUS_KEY = 'transcunha_cte_receivables_status_v1';
+export const STORAGE_CTE_INVOICES_KEY = 'transcunha_cte_invoices_v1';
+export const STORAGE_CTE_PAYMENT_DATES_KEY = 'transcunha_cte_receivables_payment_dates_v1';
+export const RECEIVABLES_UPDATED_EVENT = 'transcunha:receivables_updated';
 
 export interface ReceivableInvoiceRecord {
   id: string;
@@ -13,11 +19,22 @@ export interface ReceivableInvoiceRecord {
   dueDate: string;
   amount: number;
   paymentMethod: string;
+  billingModality?: ReceivableBillingModality;
   barcode?: string;
   pixKey?: string;
+  // Campo legado (mantido para compatibilidade com registros antigos)
   fileUrl?: string;
   fileName?: string;
   fileType?: string;
+  // Anexos distintos: PDF do Boleto Bancário e PDF da Fatura
+  boletoFileUrl?: string;
+  boletoFileName?: string;
+  boletoFileType?: string;
+  faturaFileUrl?: string;
+  faturaFileName?: string;
+  faturaFileType?: string;
+  // Data efetiva do pagamento/baixa (separada do vencimento)
+  paymentDate?: string;
   notes?: string;
   clientName?: string;
   clientCnpj?: string;
@@ -32,7 +49,267 @@ export interface ReceivableInvoiceRecord {
 export interface ReceivablesCloudState {
   invoicesMap: Record<string, ReceivableInvoiceRecord>;
   statusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>;
+  paymentDates?: Record<string, string>;
   updatedAt?: string;
+}
+
+export interface ResolvedReceivableDocs {
+  hasAnyBillingDoc: boolean;
+  hasFatura: boolean;
+  hasBoleto: boolean;
+  faturaPdfUrl?: string;
+  faturaFileName?: string;
+  boletoPdfUrl?: string;
+  boletoFileName?: string;
+  modality: ReceivableBillingModality;
+}
+
+/**
+ * Resolve de forma unificada os anexos (Boleto x Fatura) e a modalidade de pagamento
+ * de um título de Contas a Receber, garantindo retrocompatibilidade com registros legados.
+ */
+export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): ResolvedReceivableDocs {
+  if (!record) {
+    return {
+      hasAnyBillingDoc: false,
+      hasFatura: false,
+      hasBoleto: false,
+      modality: 'BOLETO',
+    };
+  }
+
+  let boletoPdfUrl = record.boletoFileUrl?.trim() || undefined;
+  let boletoFileName = record.boletoFileName?.trim() || undefined;
+  let faturaPdfUrl = record.faturaFileUrl?.trim() || undefined;
+  let faturaFileName = record.faturaFileName?.trim() || undefined;
+
+  // Retrocompatibilidade para registros antigos que só possuíam `fileUrl`
+  const legacyUrl = record.fileUrl?.trim() || undefined;
+  const legacyName = record.fileName?.trim() || undefined;
+  if (legacyUrl && !boletoPdfUrl && !faturaPdfUrl) {
+    const hint = `${legacyName || ''} ${record.paymentMethod || ''} ${record.billingModality || ''}`.toLowerCase();
+    const looksLikeFaturaOnly = hint.includes('fatura') && !hint.includes('boleto') && !record.barcode;
+    if (looksLikeFaturaOnly) {
+      faturaPdfUrl = legacyUrl;
+      faturaFileName = legacyName;
+    } else {
+      boletoPdfUrl = legacyUrl;
+      boletoFileName = legacyName;
+    }
+  }
+
+  const methodUpper = `${record.billingModality || ''} ${record.paymentMethod || ''}`.toUpperCase();
+  const hasExplicitBoleto = Boolean(boletoPdfUrl || record.barcode?.trim());
+  const hasExplicitFatura = Boolean(faturaPdfUrl);
+
+  let modality: ReceivableBillingModality;
+  if (hasExplicitBoleto && hasExplicitFatura) {
+    modality = 'BOLETO / FATURA';
+  } else if (hasExplicitFatura && !hasExplicitBoleto) {
+    modality = record.billingModality === 'BOLETO / FATURA' ? 'BOLETO / FATURA' : 'FATURA';
+  } else if (hasExplicitBoleto && !hasExplicitFatura) {
+    modality = record.billingModality === 'BOLETO / FATURA' ? 'BOLETO / FATURA' : 'BOLETO';
+  } else if (
+    record.billingModality === 'BOLETO' ||
+    record.billingModality === 'FATURA' ||
+    record.billingModality === 'BOLETO / FATURA'
+  ) {
+    modality = record.billingModality;
+  } else if (methodUpper.includes('BOLETO') && methodUpper.includes('FATURA')) {
+    modality = 'BOLETO / FATURA';
+  } else if (methodUpper.includes('FATURA') && !methodUpper.includes('BOLETO')) {
+    modality = 'FATURA';
+  } else if (methodUpper.includes('BOLETO')) {
+    modality = 'BOLETO';
+  } else if (record.invoiceNumber?.trim()) {
+    modality = 'FATURA';
+  } else {
+    modality = 'BOLETO';
+  }
+
+  const hasFatura = Boolean(faturaPdfUrl || modality === 'FATURA' || modality === 'BOLETO / FATURA');
+  const hasBoleto = Boolean(boletoPdfUrl || record.barcode?.trim() || modality === 'BOLETO' || modality === 'BOLETO / FATURA');
+  const hasAnyBillingDoc = Boolean(
+    record.invoiceNumber?.trim() ||
+    boletoPdfUrl ||
+    faturaPdfUrl ||
+    legacyUrl ||
+    record.barcode?.trim()
+  );
+
+  return {
+    hasAnyBillingDoc,
+    hasFatura,
+    hasBoleto,
+    faturaPdfUrl,
+    faturaFileName,
+    boletoPdfUrl,
+    boletoFileName,
+    modality,
+  };
+}
+
+/**
+ * Normaliza uma data qualquer (YYYY-MM-DD ou DD/MM/AAAA) para YYYY-MM-DD
+ */
+function toNormalizedYmd(dateStr?: string | null): string | undefined {
+  if (!dateStr) return undefined;
+  const trimmed = String(dateStr).trim().split(' ')[0].split('T')[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const m = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  return undefined;
+}
+
+/**
+ * Calcula o status sincronizado de recebimento para a Planilha de Embarques (Controladoria)
+ * e demais abas financeiras:
+ * - Padrão: 'A RECEBER'
+ * - Só passa para 'RECEBIDO' quando houver baixa registrada em Contas a Receber / conciliação
+ * - Se a data atual ultrapassar a DATA VENCIM e não estiver recebido -> 'VENCIDO' automaticamente
+ */
+export function resolveReceivableControlStatus(params: {
+  invoice?: ReceivableInvoiceRecord | null;
+  statusOverride?: 'Pendente' | 'Recebido' | 'Atrasado';
+  fallbackDueDate?: string | null;
+  todayYmd?: string;
+}): ReceivableControlStatus {
+  const { invoice, statusOverride, fallbackDueDate } = params;
+  if (statusOverride === 'Recebido') return 'RECEBIDO';
+
+  const today = params.todayYmd || new Date().toISOString().split('T')[0];
+  const dueYmd = toNormalizedYmd(invoice?.dueDate) || toNormalizedYmd(fallbackDueDate);
+
+  if (statusOverride === 'Atrasado') return 'VENCIDO';
+  if (dueYmd && today > dueYmd) return 'VENCIDO';
+
+  return 'A RECEBER';
+}
+
+/**
+ * Encontra o registro de Fatura/Boleto associado a um embarque ou lançamento no mapa de recebíveis
+ */
+export function findReceivableRecord(
+  invoicesMap: Record<string, ReceivableInvoiceRecord>,
+  shipmentId?: string,
+  cteNumber?: string
+): ReceivableInvoiceRecord | undefined {
+  if (!invoicesMap || typeof invoicesMap !== 'object') return undefined;
+  if (shipmentId) {
+    const direct = invoicesMap[shipmentId] || invoicesMap[`cte_${shipmentId}`];
+    if (direct) return direct;
+  }
+  const cleanCte = cteNumber && cteNumber !== '-' && cteNumber !== 'S/N' ? String(cteNumber).trim() : '';
+  if (cleanCte) {
+    return Object.values(invoicesMap).find(
+      inv => inv && (
+        (shipmentId && inv.shipmentId === shipmentId) ||
+        (inv.cteNumber && String(inv.cteNumber).trim() === cleanCte)
+      )
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Lê o estado mais recente de Contas a Receber do cache local (localStorage)
+ */
+export function getLocalReceivablesState(): ReceivablesCloudState {
+  if (typeof window === 'undefined') {
+    return { invoicesMap: {}, statusOverrides: {}, paymentDates: {} };
+  }
+  let invoicesMap: Record<string, ReceivableInvoiceRecord> = {};
+  let statusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = {};
+  let paymentDates: Record<string, string> = {};
+  try {
+    const rawInv = localStorage.getItem(STORAGE_CTE_INVOICES_KEY);
+    if (rawInv) invoicesMap = JSON.parse(rawInv) || {};
+  } catch { /* ignore */ }
+  try {
+    const rawSt = localStorage.getItem(STORAGE_CTE_RECEIVABLES_STATUS_KEY);
+    if (rawSt) statusOverrides = JSON.parse(rawSt) || {};
+  } catch { /* ignore */ }
+  try {
+    const rawPay = localStorage.getItem(STORAGE_CTE_PAYMENT_DATES_KEY);
+    if (rawPay) paymentDates = JSON.parse(rawPay) || {};
+  } catch { /* ignore */ }
+  return { invoicesMap, statusOverrides, paymentDates };
+}
+
+/**
+ * Dispara evento local imediato para manter todas as abas financeiras sincronizadas em tempo real
+ */
+export function notifyReceivablesUpdated(state: ReceivablesCloudState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(RECEIVABLES_UPDATED_EVENT, { detail: state }));
+  } catch { /* ignore */ }
+}
+
+/**
+ * Inscreve componentes para receber atualizações em tempo real de Contas a Receber
+ * (tanto alterações na mesma aba, entre abas do navegador e via Supabase Realtime)
+ */
+export function subscribeToReceivablesUpdates(
+  onUpdate: (state?: ReceivablesCloudState) => void
+): () => void {
+  const handleCustom = (ev: Event) => {
+    const customEv = ev as CustomEvent<ReceivablesCloudState>;
+    onUpdate(customEv.detail);
+  };
+
+  const handleStorage = (ev: StorageEvent) => {
+    if (
+      ev.key === STORAGE_CTE_INVOICES_KEY ||
+      ev.key === STORAGE_CTE_RECEIVABLES_STATUS_KEY ||
+      ev.key === STORAGE_CTE_PAYMENT_DATES_KEY
+    ) {
+      onUpdate(getLocalReceivablesState());
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener(RECEIVABLES_UPDATED_EVENT, handleCustom);
+    window.addEventListener('storage', handleStorage);
+  }
+
+  const channel = supabase
+    .channel(`receivables_sync_${Math.random().toString(36).slice(2, 9)}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'profile_permissions',
+        filter: `id=eq.${SUPABASE_RECEIVABLES_RECORD_ID}`,
+      },
+      (payload: any) => {
+        const perms = payload?.new?.permissions as Partial<ReceivablesCloudState> | undefined;
+        if (perms && typeof perms === 'object') {
+          const nextState: ReceivablesCloudState = {
+            invoicesMap: perms.invoicesMap && typeof perms.invoicesMap === 'object' ? perms.invoicesMap : {},
+            statusOverrides: perms.statusOverrides && typeof perms.statusOverrides === 'object' ? perms.statusOverrides : {},
+            paymentDates: perms.paymentDates && typeof perms.paymentDates === 'object' ? perms.paymentDates : {},
+            updatedAt: perms.updatedAt,
+          };
+          safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, nextState.invoicesMap);
+          safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, nextState.statusOverrides);
+          safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, nextState.paymentDates || {});
+          onUpdate(nextState);
+        } else {
+          onUpdate(undefined);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(RECEIVABLES_UPDATED_EVENT, handleCustom);
+      window.removeEventListener('storage', handleStorage);
+    }
+    supabase.removeChannel(channel);
+  };
 }
 
 function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string } | null {
@@ -194,7 +471,7 @@ export async function fetchRemoteReceivablesState(): Promise<{
       .maybeSingle();
 
     if (error) {
-      return { ok: false, state: { invoicesMap: {}, statusOverrides: {} }, error: error.message };
+      return { ok: false, state: { invoicesMap: {}, statusOverrides: {}, paymentDates: {} }, error: error.message };
     }
 
     const perms = (data?.permissions || {}) as Partial<ReceivablesCloudState>;
@@ -203,18 +480,21 @@ export async function fetchRemoteReceivablesState(): Promise<{
       state: {
         invoicesMap: perms.invoicesMap && typeof perms.invoicesMap === 'object' ? perms.invoicesMap : {},
         statusOverrides: perms.statusOverrides && typeof perms.statusOverrides === 'object' ? perms.statusOverrides : {},
+        paymentDates: perms.paymentDates && typeof perms.paymentDates === 'object' ? perms.paymentDates : {},
         updatedAt: perms.updatedAt,
       },
     };
   } catch (err: any) {
-    return { ok: false, state: { invoicesMap: {}, statusOverrides: {} }, error: err?.message || 'Erro ao buscar Contas a Receber.' };
+    return { ok: false, state: { invoicesMap: {}, statusOverrides: {}, paymentDates: {} }, error: err?.message || 'Erro ao buscar Contas a Receber.' };
   }
 }
 
 export async function saveRemoteReceivablesState(
   localInvoicesMap: Record<string, ReceivableInvoiceRecord>,
   localStatusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>,
-  deletedInvoiceKeys: string[] = []
+  deletedInvoiceKeys: string[] = [],
+  localPaymentDates?: Record<string, string>,
+  deletedPaymentDateKeys: string[] = []
 ): Promise<{ ok: boolean; state?: ReceivablesCloudState; error?: string }> {
   try {
     const remoteRes = await fetchRemoteReceivablesState();
@@ -235,9 +515,18 @@ export async function saveRemoteReceivablesState(
       ...localStatusOverrides,
     };
 
+    const mergedPaymentDates: Record<string, string> = {
+      ...(remoteRes.state.paymentDates || {}),
+      ...(localPaymentDates || {}),
+    };
+    for (const key of deletedPaymentDateKeys) {
+      delete mergedPaymentDates[key];
+    }
+
     const nextState: ReceivablesCloudState = {
       invoicesMap: mergedInvoices,
       statusOverrides: mergedStatuses,
+      paymentDates: mergedPaymentDates,
       updatedAt: new Date().toISOString(),
     };
 
@@ -249,6 +538,11 @@ export async function saveRemoteReceivablesState(
     if (error) {
       return { ok: false, error: error.message };
     }
+
+    safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, nextState.invoicesMap);
+    safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, nextState.statusOverrides);
+    safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, nextState.paymentDates || {});
+    notifyReceivablesUpdated(nextState);
 
     return { ok: true, state: nextState };
   } catch (err: any) {
@@ -265,8 +559,12 @@ export function safeSaveLocalStorageJson(key: string, value: unknown): void {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         const compact: Record<string, any> = {};
         for (const [k, v] of Object.entries(value as Record<string, any>)) {
-          if (v && typeof v === 'object' && typeof v.fileUrl === 'string' && v.fileUrl.startsWith('data:')) {
-            compact[k] = { ...v, fileUrl: undefined };
+          if (v && typeof v === 'object') {
+            const copy = { ...v };
+            if (typeof copy.fileUrl === 'string' && copy.fileUrl.startsWith('data:')) copy.fileUrl = undefined;
+            if (typeof copy.boletoFileUrl === 'string' && copy.boletoFileUrl.startsWith('data:')) copy.boletoFileUrl = undefined;
+            if (typeof copy.faturaFileUrl === 'string' && copy.faturaFileUrl.startsWith('data:')) copy.faturaFileUrl = undefined;
+            compact[k] = copy;
           } else {
             compact[k] = v;
           }

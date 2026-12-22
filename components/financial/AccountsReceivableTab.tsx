@@ -4,9 +4,10 @@ import type {
   Shipment, 
   Cargo, 
   Client, 
-  User 
+  User,
+  ReceivableBillingModality
 } from '../../types';
-import { FinancialTransactionStatus, ShipmentStatus } from '../../types';
+import { FinancialTransactionStatus } from '../../types';
 import { isDemoUser } from '../../auth';
 import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
@@ -35,43 +36,33 @@ import {
   Paperclip,
   UploadCloud,
   Check,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Sparkles,
+  Loader2,
+  Barcode
 } from 'lucide-react';
 import { getShipmentCteFileUrl, openDocumentInNewTab } from '../../utils/documentViewer';
 import { getShipmentEffectiveDate, getShipmentCteEmissionDate } from '../../utils';
 import { parseBrazilianCurrency, formatBrl } from '../../utils/financialCalculations';
 import {
+  extractDataFromBoletoFile,
+  extractDataFromInvoiceFile,
+} from '../../utils/invoiceExtractionService';
+import {
   fetchRemoteReceivablesState,
   saveRemoteReceivablesState,
   uploadReceivableInvoiceAttachment,
   safeSaveLocalStorageJson,
+  resolveReceivableDocs,
+  notifyReceivablesUpdated,
+  subscribeToReceivablesUpdates,
+  STORAGE_CTE_RECEIVABLES_STATUS_KEY,
+  STORAGE_CTE_INVOICES_KEY,
+  STORAGE_CTE_PAYMENT_DATES_KEY,
+  type ReceivableInvoiceRecord,
 } from '../../services/receivablesCloudService';
 
-export interface CteInvoice {
-  id: string;
-  shipmentId?: string;
-  cteNumber?: string;
-  transactionId?: string;
-  invoiceNumber: string; // Ex: FAT-1014
-  issueDate: string;    // Data de Lançamento / Emissão (YYYY-MM-DD)
-  dueDate: string;      // Data de Vencimento do Boleto (YYYY-MM-DD)
-  amount: number;       // Valor da Fatura / Boleto (R$)
-  paymentMethod: string;// Boleto Bancário, PIX, etc.
-  barcode?: string;     // Linha digitável do boleto
-  pixKey?: string;      // Chave Pix
-  fileUrl?: string;     // Anexo do boleto / fatura
-  fileName?: string;    // Nome do arquivo
-  fileType?: string;    // Tipo mime
-  notes?: string;       // Observações
-  clientName?: string;
-  clientCnpj?: string;
-  origin?: string;
-  destination?: string;
-  tonnage?: number;
-  driverName?: string;
-  horsePlate?: string;
-  createdAt: string;
-}
+export type CteInvoice = ReceivableInvoiceRecord;
 
 interface AccountsReceivableTabProps {
   transactions: FinancialTransaction[];
@@ -89,9 +80,6 @@ interface AccountsReceivableTabProps {
   onSharedCustomStartDateChange?: (val: string) => void;
   onSharedCustomEndDateChange?: (val: string) => void;
 }
-
-const STORAGE_CTE_RECEIVABLES_STATUS_KEY = 'transcunha_cte_receivables_status_v1';
-const STORAGE_CTE_INVOICES_KEY = 'transcunha_cte_invoices_v1';
 
 export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   transactions,
@@ -168,20 +156,48 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return {};
   });
 
-  // Modal de Emissão / Vínculo de Fatura
+  // Datas efetivas de baixa/pagamento (separadas da data de vencimento)
+  const [paymentDates, setPaymentDates] = useState<Record<string, string>>(() => {
+    if (isDemoUser(currentUser)) return {};
+    try {
+      const saved = localStorage.getItem(STORAGE_CTE_PAYMENT_DATES_KEY);
+      if (saved) return JSON.parse(saved);
+    } catch { /* ignore */ }
+    return {};
+  });
+
+  // Modal de Emissão / Vínculo de Fatura e Boleto
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
   const [invoiceTargetItem, setInvoiceTargetItem] = useState<any>(null);
   const [formInvoiceNumber, setFormInvoiceNumber] = useState('');
   const [formIssueDate, setFormIssueDate] = useState('');
   const [formDueDate, setFormDueDate] = useState('');
   const [formInvoiceAmount, setFormInvoiceAmount] = useState('');
-  const [formPaymentMethod, setFormPaymentMethod] = useState('Boleto Bancário');
+  const [formPaymentMethod, setFormPaymentMethod] = useState('BOLETO');
+  const [formBillingModality, setFormBillingModality] = useState<ReceivableBillingModality>('BOLETO');
   const [formBarcode, setFormBarcode] = useState('');
   const [formPixKey, setFormPixKey] = useState('');
-  const [formInvoiceFileUrl, setFormInvoiceFileUrl] = useState('');
-  const [formInvoiceFileName, setFormInvoiceFileName] = useState('');
-  const [formInvoiceFileType, setFormInvoiceFileType] = useState('');
-  const [pendingInvoiceFile, setPendingInvoiceFile] = useState<File | null>(null);
+  // Anexo separado: PDF da Fatura
+  const [formFaturaFileUrl, setFormFaturaFileUrl] = useState('');
+  const [formFaturaFileName, setFormFaturaFileName] = useState('');
+  const [formFaturaFileType, setFormFaturaFileType] = useState('');
+  const [pendingFaturaFile, setPendingFaturaFile] = useState<File | null>(null);
+  // Anexo separado: PDF do Boleto Bancário
+  const [formBoletoFileUrl, setFormBoletoFileUrl] = useState('');
+  const [formBoletoFileName, setFormBoletoFileName] = useState('');
+  const [formBoletoFileType, setFormBoletoFileType] = useState('');
+  const [pendingBoletoFile, setPendingBoletoFile] = useState<File | null>(null);
+  // Estado da leitura automática de PDF (Boleto / Fatura)
+  const [isExtractingDoc, setIsExtractingDoc] = useState<'boleto' | 'fatura' | null>(null);
+  const [extractionFeedback, setExtractionFeedback] = useState<{
+    kind: 'boleto' | 'fatura';
+    dueDate?: string;
+    amount?: number;
+    cteAmount?: number;
+    modality?: ReceivableBillingModality;
+    amountMatches?: boolean;
+    message: string;
+  } | null>(null);
   const [formInvoiceNotes, setFormInvoiceNotes] = useState('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [isSavingInvoice, setIsSavingInvoice] = useState(false);
@@ -203,11 +219,14 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
       let localInv: Record<string, CteInvoice> = {};
       let localSt: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = {};
+      let localPay: Record<string, string> = {};
       try {
         const rawInv = localStorage.getItem(STORAGE_CTE_INVOICES_KEY);
         if (rawInv) localInv = JSON.parse(rawInv);
         const rawSt = localStorage.getItem(STORAGE_CTE_RECEIVABLES_STATUS_KEY);
         if (rawSt) localSt = JSON.parse(rawSt);
+        const rawPay = localStorage.getItem(STORAGE_CTE_PAYMENT_DATES_KEY);
+        if (rawPay) localPay = JSON.parse(rawPay);
       } catch {
         // ignore localStorage parse error
       }
@@ -235,6 +254,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
       const mergedInvoices: Record<string, CteInvoice> = { ...migratedLocal, ...remote.state.invoicesMap };
       const mergedStatuses: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = { ...localSt, ...remote.state.statusOverrides };
+      const mergedPaymentDates: Record<string, string> = { ...localPay, ...(remote.state.paymentDates || {}) };
 
       if (migratedAny) {
         for (const [k, v] of Object.entries(migratedLocal)) {
@@ -242,7 +262,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             mergedInvoices[k] = v;
           }
         }
-        const saveRes = await saveRemoteReceivablesState(mergedInvoices, mergedStatuses);
+        const saveRes = await saveRemoteReceivablesState(mergedInvoices, mergedStatuses, [], mergedPaymentDates);
         if (!saveRes.ok && !cancelled) {
           setCloudSyncError(`Falha ao sincronizar faturas locais para a nuvem: ${saveRes.error || 'erro desconhecido'}`);
         }
@@ -251,13 +271,35 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       if (!cancelled) {
         setInvoicesMap(mergedInvoices);
         setCteStatusOverrides(mergedStatuses);
+        setPaymentDates(mergedPaymentDates);
         safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, mergedInvoices);
         safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, mergedStatuses);
+        safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, mergedPaymentDates);
+        notifyReceivablesUpdated({
+          invoicesMap: mergedInvoices,
+          statusOverrides: mergedStatuses,
+          paymentDates: mergedPaymentDates,
+          updatedAt: remote.state.updatedAt,
+        });
       }
     };
 
     syncFromCloud();
-    return () => { cancelled = true; };
+    const unsub = subscribeToReceivablesUpdates((incoming) => {
+      if (cancelled) return;
+      if (incoming) {
+        setInvoicesMap(incoming.invoicesMap || {});
+        setCteStatusOverrides(incoming.statusOverrides || {});
+        setPaymentDates(incoming.paymentDates || {});
+      } else {
+        syncFromCloud();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [currentUser]);
 
   // Modal de Espelho / Visualização da Fatura
@@ -320,16 +362,21 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         const dateVal = getShipmentEffectiveDate(s) || s.scheduledDate || (s.createdAt ? s.createdAt.split('T')[0] : todayStr);
         const rawEmission = getShipmentCteEmissionDate(s);
         const emissionDate = rawEmission ? rawEmission.split(' ')[0] : dateVal;
+        const linkedInv = invoicesMap[s.id] || invoicesMap[`cte_${s.id}`];
+        const effectiveDueDate = linkedInv?.dueDate || dateVal;
 
-        // Status
+        // Status: padrão é Pendente (A Receber); só vira Recebido quando houver baixa explícita;
+        // e vira Atrasado/Vencido automaticamente quando a data atual ultrapassa o vencimento.
         const override = cteStatusOverrides[s.id];
         let status: 'Pendente' | 'Recebido' | 'Atrasado' = 'Pendente';
 
-        if (override) {
-          status = override;
-        } else if (s.status === ShipmentStatus.Finalizado) {
+        if (override === 'Recebido') {
           status = 'Recebido';
-        } else if (dateVal < todayStr) {
+        } else if (override === 'Atrasado') {
+          status = 'Atrasado';
+        } else if (linkedInv?.dueDate && todayStr > linkedInv.dueDate) {
+          status = 'Atrasado';
+        } else if (!linkedInv && effectiveDueDate < todayStr) {
           status = 'Atrasado';
         }
 
@@ -340,7 +387,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           cteNumber: cteNum,
           cteUrl: cteFile,
           emissionDate,
-          dueDate: dateVal,
+          dueDate: effectiveDueDate,
+          paymentDate: paymentDates[s.id] || linkedInv?.paymentDate,
           clientId,
           clientName: clientDisplayName,
           clientCnpj: client?.cnpj,
@@ -354,7 +402,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         };
       })
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
-  }, [shipments, cargos, clients, cteStatusOverrides, todayStr]);
+  }, [shipments, cargos, clients, cteStatusOverrides, invoicesMap, paymentDates, todayStr]);
 
   // 2. Processar Lançamentos Manuais a Receber
   const manualReceivables = useMemo(() => {
@@ -379,15 +427,41 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
   }, [transactions, todayStr]);
 
-  // Alternar status de CT-e (Dar Baixa / Receber)
+  // Alternar status de CT-e (Dar Baixa / Receber) registrando data efetiva do pagamento separada do vencimento
   const handleToggleCteReceivedStatus = async (shipmentId: string, currentStatus: string) => {
-    const newStatus: 'Pendente' | 'Recebido' = currentStatus === 'Recebido' ? 'Pendente' : 'Recebido';
-    const updated = { ...cteStatusOverrides, [shipmentId]: newStatus };
-    setCteStatusOverrides(updated);
-    safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, updated);
+    const markingReceived = currentStatus !== 'Recebido';
+    const newStatus: 'Pendente' | 'Recebido' = markingReceived ? 'Recebido' : 'Pendente';
+    const updatedStatuses = { ...cteStatusOverrides, [shipmentId]: newStatus };
+    const updatedPaymentDates = { ...paymentDates };
+    const deletedPayKeys: string[] = [];
+
+    if (markingReceived) {
+      updatedPaymentDates[shipmentId] = todayStr;
+    } else {
+      delete updatedPaymentDates[shipmentId];
+      deletedPayKeys.push(shipmentId);
+    }
+
+    setCteStatusOverrides(updatedStatuses);
+    setPaymentDates(updatedPaymentDates);
+    safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, updatedStatuses);
+    safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, updatedPaymentDates);
+    notifyReceivablesUpdated({
+      invoicesMap,
+      statusOverrides: updatedStatuses,
+      paymentDates: updatedPaymentDates,
+      updatedAt: new Date().toISOString(),
+    });
+
     if (!isDemoUser(currentUser)) {
       setCloudSyncError(null);
-      const res = await saveRemoteReceivablesState(invoicesMap, updated);
+      const res = await saveRemoteReceivablesState(
+        invoicesMap,
+        updatedStatuses,
+        [],
+        updatedPaymentDates,
+        deletedPayKeys
+      );
       if (!res.ok) {
         setCloudSyncError(`Erro ao salvar baixa na nuvem: ${res.error || 'verifique sua conexão'}`);
       }
@@ -590,24 +664,43 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     setIsModalOpen(false);
   };
 
+  // Deriva automaticamente a modalidade com base nos documentos (Boleto x Fatura)
+  const deriveBillingModality = (hasBoletoDoc: boolean, hasFaturaDoc: boolean, fallbackMethod?: string): ReceivableBillingModality => {
+    if (hasBoletoDoc && hasFaturaDoc) return 'BOLETO / FATURA';
+    if (hasFaturaDoc && !hasBoletoDoc) return 'FATURA';
+    if (hasBoletoDoc && !hasFaturaDoc) return 'BOLETO';
+    const upper = String(fallbackMethod || '').toUpperCase();
+    if (upper.includes('BOLETO') && upper.includes('FATURA')) return 'BOLETO / FATURA';
+    if (upper.includes('FATURA') && !upper.includes('BOLETO')) return 'FATURA';
+    return 'BOLETO';
+  };
+
   // Salvar Fatura / Boleto Vinculado
   const handleOpenInvoiceModal = (item: any) => {
     setInvoiceTargetItem(item);
-    setPendingInvoiceFile(null);
+    setPendingFaturaFile(null);
+    setPendingBoletoFile(null);
+    setExtractionFeedback(null);
+    setIsExtractingDoc(null);
     setInvoiceModalError(null);
     const existing: CteInvoice | undefined = item.invoice;
 
     if (existing) {
+      const resolved = resolveReceivableDocs(existing);
       setFormInvoiceNumber(existing.invoiceNumber || '');
       setFormIssueDate(existing.issueDate || todayStr);
       setFormDueDate(existing.dueDate || item.dueDate);
       setFormInvoiceAmount(existing.amount ? existing.amount.toFixed(2).replace('.', ',') : (item.receivableAmount ? item.receivableAmount.toFixed(2).replace('.', ',') : ''));
-      setFormPaymentMethod(existing.paymentMethod || 'Boleto Bancário');
+      setFormBillingModality(resolved.modality);
+      setFormPaymentMethod(existing.paymentMethod || resolved.modality);
       setFormBarcode(existing.barcode || '');
       setFormPixKey(existing.pixKey || '');
-      setFormInvoiceFileUrl(existing.fileUrl || '');
-      setFormInvoiceFileName(existing.fileName || '');
-      setFormInvoiceFileType(existing.fileType || '');
+      setFormFaturaFileUrl(resolved.faturaPdfUrl || '');
+      setFormFaturaFileName(resolved.faturaFileName || '');
+      setFormFaturaFileType(existing.faturaFileType || (resolved.faturaPdfUrl ? 'application/pdf' : ''));
+      setFormBoletoFileUrl(resolved.boletoPdfUrl || '');
+      setFormBoletoFileName(resolved.boletoFileName || '');
+      setFormBoletoFileType(existing.boletoFileType || existing.fileType || (resolved.boletoPdfUrl ? 'application/pdf' : ''));
       setFormInvoiceNotes(existing.notes || '');
     } else {
       // Sugestão de número da fatura
@@ -616,18 +709,19 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         : (item.docNumber?.startsWith('FAT-') ? item.docNumber : `FAT-${Math.floor(1000 + Math.random() * 9000)}`);
 
       setFormInvoiceNumber(defaultNumber);
-      // Data de lançamento: data de hoje ou data de emissão do CT-e
       setFormIssueDate(item.originalItem?.emissionDate ? item.originalItem.emissionDate.split(' ')[0] : todayStr);
-      // Data de vencimento: PUXA DIRETAMENTE A DATA DE VENCIMENTO DO CT-E / RECEBÍVEL!
       setFormDueDate(item.dueDate || todayStr);
-      // Valor do boleto / fatura: PUXA DIRETAMENTE O VALOR A RECEBER!
       setFormInvoiceAmount(item.receivableAmount ? item.receivableAmount.toFixed(2).replace('.', ',') : '');
-      setFormPaymentMethod('Boleto Bancário');
+      setFormBillingModality('BOLETO');
+      setFormPaymentMethod('BOLETO');
       setFormBarcode('');
       setFormPixKey('');
-      setFormInvoiceFileUrl('');
-      setFormInvoiceFileName('');
-      setFormInvoiceFileType('');
+      setFormFaturaFileUrl('');
+      setFormFaturaFileName('');
+      setFormFaturaFileType('');
+      setFormBoletoFileUrl('');
+      setFormBoletoFileName('');
+      setFormBoletoFileType('');
       setFormInvoiceNotes('');
     }
 
@@ -646,7 +740,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     setTimeout(() => setCopiedField(null), 2500);
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  /**
+   * Faz upload/pré-visualização de anexo distinto (Fatura PDF ou Boleto PDF)
+   * e executa leitura automática de Data de Vencimento, Valor (validando contra o CT-e) e Modalidade.
+   */
+  const handleAttachmentSelect = async (kind: 'fatura' | 'boleto', e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -656,14 +754,121 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
 
     setInvoiceModalError(null);
-    if (formInvoiceFileUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(formInvoiceFileUrl);
-    }
     const previewUrl = URL.createObjectURL(file);
-    setPendingInvoiceFile(file);
-    setFormInvoiceFileUrl(previewUrl);
-    setFormInvoiceFileName(file.name);
-    setFormInvoiceFileType(file.type);
+
+    const nextHasFatura = kind === 'fatura' ? true : Boolean(formFaturaFileUrl || pendingFaturaFile);
+    const nextHasBoleto = kind === 'boleto' ? true : Boolean(formBoletoFileUrl || pendingBoletoFile);
+
+    if (kind === 'fatura') {
+      if (formFaturaFileUrl.startsWith('blob:')) URL.revokeObjectURL(formFaturaFileUrl);
+      setPendingFaturaFile(file);
+      setFormFaturaFileUrl(previewUrl);
+      setFormFaturaFileName(file.name);
+      setFormFaturaFileType(file.type);
+    } else {
+      if (formBoletoFileUrl.startsWith('blob:')) URL.revokeObjectURL(formBoletoFileUrl);
+      setPendingBoletoFile(file);
+      setFormBoletoFileUrl(previewUrl);
+      setFormBoletoFileName(file.name);
+      setFormBoletoFileType(file.type);
+    }
+
+    const nextModality = deriveBillingModality(nextHasBoleto, nextHasFatura);
+    setFormBillingModality(nextModality);
+    setFormPaymentMethod(nextModality);
+
+    // Leitura automática do PDF/Imagem (Vencimento, Valor, Linha Digitável)
+    setIsExtractingDoc(kind);
+    try {
+      let extractedDue: string | undefined;
+      let extractedAmount: number | undefined;
+      let extractedIssue: string | undefined;
+      let extractedBarcode: string | undefined;
+      let extractedDocNum: string | undefined;
+
+      if (kind === 'boleto') {
+        const boletoData = await extractDataFromBoletoFile(file);
+        extractedDue = boletoData.dueDate;
+        extractedAmount = boletoData.payableAmount;
+        extractedIssue = boletoData.issueDate;
+        extractedBarcode = boletoData.digitableLine;
+        extractedDocNum = boletoData.documentNumber;
+
+        if (!extractedDue || extractedAmount === undefined) {
+          const invFallback = await extractDataFromInvoiceFile(file).catch(() => null);
+          if (invFallback) {
+            if (!extractedDue && invFallback.dueDate) extractedDue = invFallback.dueDate;
+            if (extractedAmount === undefined) extractedAmount = invFallback.payableAmount ?? invFallback.totalAmount;
+            if (!extractedIssue && invFallback.issueDate) extractedIssue = invFallback.issueDate;
+            if (!extractedDocNum && invFallback.invoiceNumber) extractedDocNum = invFallback.invoiceNumber;
+          }
+        }
+      } else {
+        const invData = await extractDataFromInvoiceFile(file).catch(() => null);
+        extractedDue = invData?.dueDate;
+        extractedAmount = invData?.payableAmount ?? invData?.totalAmount;
+        extractedIssue = invData?.issueDate;
+        extractedDocNum = invData?.invoiceNumber;
+
+        // Muitas faturas de transporte trazem também vencimento/linha digitável no padrão boleto
+        if (!extractedDue || extractedAmount === undefined) {
+          const boletoComplement = await extractDataFromBoletoFile(file).catch(() => null);
+          if (boletoComplement) {
+            if (!extractedDue && boletoComplement.dueDate) extractedDue = boletoComplement.dueDate;
+            if (extractedAmount === undefined && boletoComplement.payableAmount !== undefined) {
+              extractedAmount = boletoComplement.payableAmount;
+            }
+            if (!extractedIssue && boletoComplement.issueDate) extractedIssue = boletoComplement.issueDate;
+            if (!extractedBarcode && boletoComplement.digitableLine) extractedBarcode = boletoComplement.digitableLine;
+            if (!extractedDocNum && boletoComplement.documentNumber) extractedDocNum = boletoComplement.documentNumber;
+          }
+        }
+      }
+
+      if (extractedDue) {
+        setFormDueDate(extractedDue);
+      }
+      if (extractedIssue && !formIssueDate) {
+        setFormIssueDate(extractedIssue);
+      }
+      if (extractedBarcode && !formBarcode) {
+        setFormBarcode(extractedBarcode);
+      }
+      if (extractedDocNum && !formInvoiceNumber.trim()) {
+        setFormInvoiceNumber(kind === 'fatura' && !/^fat/i.test(extractedDocNum) ? `FAT-${extractedDocNum}` : extractedDocNum);
+      }
+
+      const cteAmt = Number(invoiceTargetItem?.receivableAmount || 0);
+      let amountMatches: boolean | undefined;
+      if (extractedAmount !== undefined && extractedAmount > 0) {
+        setFormInvoiceAmount(extractedAmount.toFixed(2).replace('.', ','));
+        if (cteAmt > 0) {
+          amountMatches = Math.abs(extractedAmount - cteAmt) <= 0.05;
+        }
+      }
+
+      const parts: string[] = [];
+      if (extractedDue) parts.push(`Vencimento: ${new Date(extractedDue + 'T00:00:00').toLocaleDateString('pt-BR')}`);
+      if (extractedAmount !== undefined && extractedAmount > 0) parts.push(`Valor: ${formatBrl(extractedAmount)}`);
+      parts.push(`Modalidade: ${nextModality}`);
+
+      setExtractionFeedback({
+        kind,
+        dueDate: extractedDue,
+        amount: extractedAmount,
+        cteAmount: cteAmt > 0 ? cteAmt : undefined,
+        modality: nextModality,
+        amountMatches,
+        message: extractedDue || (extractedAmount && extractedAmount > 0)
+          ? `Leitura automática (${kind === 'boleto' ? 'Boleto' : 'Fatura'}): ${parts.join(' • ')}`
+          : `${kind === 'boleto' ? 'Boleto' : 'Fatura'} anexado (${nextModality}). Confira vencimento e valor manualmente.`,
+      });
+    } catch (err) {
+      console.warn('[AccountsReceivableTab] Erro na extração automática:', err);
+    } finally {
+      setIsExtractingDoc(null);
+      e.target.value = '';
+    }
   };
 
   const handleSaveInvoice = async (e: React.FormEvent) => {
@@ -680,45 +885,82 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         ? (invoiceTargetItem.originalItem.shipmentId || invoiceTargetItem.id)
         : (invoiceTargetItem.originalItem.id || invoiceTargetItem.id);
 
-      let finalFileUrl = formInvoiceFileUrl && !formInvoiceFileUrl.startsWith('blob:') ? formInvoiceFileUrl : '';
-      let finalFileName = formInvoiceFileName;
-      let finalFileType = formInvoiceFileType;
+      let finalFaturaUrl = formFaturaFileUrl && !formFaturaFileUrl.startsWith('blob:') ? formFaturaFileUrl : '';
+      let finalFaturaName = formFaturaFileName;
+      let finalFaturaType = formFaturaFileType;
+
+      let finalBoletoUrl = formBoletoFileUrl && !formBoletoFileUrl.startsWith('blob:') ? formBoletoFileUrl : '';
+      let finalBoletoName = formBoletoFileName;
+      let finalBoletoType = formBoletoFileType;
 
       if (!isDemoUser(currentUser)) {
-        if (pendingInvoiceFile) {
+        if (pendingFaturaFile) {
           const uploadRes = await uploadReceivableInvoiceAttachment(
-            pendingInvoiceFile,
-            String(itemKey),
-            formInvoiceFileName || pendingInvoiceFile.name,
-            formInvoiceFileType || pendingInvoiceFile.type
+            pendingFaturaFile,
+            `${String(itemKey)}_fatura`,
+            formFaturaFileName || pendingFaturaFile.name,
+            formFaturaFileType || pendingFaturaFile.type
           );
           if (!uploadRes.ok) {
-            setInvoiceModalError(`Falha ao salvar anexo na nuvem: ${uploadRes.error}`);
+            setInvoiceModalError(`Falha ao salvar PDF da Fatura na nuvem: ${uploadRes.error}`);
             setIsSavingInvoice(false);
             return;
           }
-          finalFileUrl = uploadRes.url;
-          finalFileName = uploadRes.fileName;
-          finalFileType = uploadRes.fileType;
-        } else if (finalFileUrl.startsWith('data:')) {
+          finalFaturaUrl = uploadRes.url;
+          finalFaturaName = uploadRes.fileName;
+          finalFaturaType = uploadRes.fileType;
+        } else if (finalFaturaUrl.startsWith('data:')) {
           const uploadRes = await uploadReceivableInvoiceAttachment(
-            finalFileUrl,
-            String(itemKey),
-            formInvoiceFileName,
-            formInvoiceFileType
+            finalFaturaUrl,
+            `${String(itemKey)}_fatura`,
+            formFaturaFileName,
+            formFaturaFileType
           );
-          if (!uploadRes.ok) {
-            setInvoiceModalError(`Falha ao enviar anexo legado para a nuvem: ${uploadRes.error}`);
-            setIsSavingInvoice(false);
-            return;
+          if (uploadRes.ok) {
+            finalFaturaUrl = uploadRes.url;
+            finalFaturaName = uploadRes.fileName;
+            finalFaturaType = uploadRes.fileType;
           }
-          finalFileUrl = uploadRes.url;
-          finalFileName = uploadRes.fileName;
-          finalFileType = uploadRes.fileType;
         }
-      } else if (pendingInvoiceFile) {
-        finalFileUrl = formInvoiceFileUrl;
+
+        if (pendingBoletoFile) {
+          const uploadRes = await uploadReceivableInvoiceAttachment(
+            pendingBoletoFile,
+            `${String(itemKey)}_boleto`,
+            formBoletoFileName || pendingBoletoFile.name,
+            formBoletoFileType || pendingBoletoFile.type
+          );
+          if (!uploadRes.ok) {
+            setInvoiceModalError(`Falha ao salvar PDF do Boleto na nuvem: ${uploadRes.error}`);
+            setIsSavingInvoice(false);
+            return;
+          }
+          finalBoletoUrl = uploadRes.url;
+          finalBoletoName = uploadRes.fileName;
+          finalBoletoType = uploadRes.fileType;
+        } else if (finalBoletoUrl.startsWith('data:')) {
+          const uploadRes = await uploadReceivableInvoiceAttachment(
+            finalBoletoUrl,
+            `${String(itemKey)}_boleto`,
+            formBoletoFileName,
+            formBoletoFileType
+          );
+          if (uploadRes.ok) {
+            finalBoletoUrl = uploadRes.url;
+            finalBoletoName = uploadRes.fileName;
+            finalBoletoType = uploadRes.fileType;
+          }
+        }
+      } else {
+        if (pendingFaturaFile) finalFaturaUrl = formFaturaFileUrl;
+        if (pendingBoletoFile) finalBoletoUrl = formBoletoFileUrl;
       }
+
+      const computedModality = deriveBillingModality(
+        Boolean(finalBoletoUrl || formBarcode.trim()),
+        Boolean(finalFaturaUrl),
+        formBillingModality || formPaymentMethod
+      );
 
       const newInvoice: CteInvoice = {
         id: invoiceTargetItem.invoice?.id || `inv_${Date.now()}`,
@@ -729,12 +971,22 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         issueDate: formIssueDate || todayStr,
         dueDate: formDueDate || invoiceTargetItem.dueDate,
         amount: parsedAmt,
-        paymentMethod: formPaymentMethod,
+        paymentMethod: formPaymentMethod || computedModality,
+        billingModality: computedModality,
         barcode: formBarcode.trim() || undefined,
         pixKey: formPixKey.trim() || undefined,
-        fileUrl: finalFileUrl || undefined,
-        fileName: finalFileName || undefined,
-        fileType: finalFileType || undefined,
+        // Retrocompatibilidade: mantém fileUrl apontando para o boleto (ou fatura se não houver boleto)
+        fileUrl: finalBoletoUrl || finalFaturaUrl || undefined,
+        fileName: (finalBoletoUrl ? finalBoletoName : finalFaturaName) || undefined,
+        fileType: (finalBoletoUrl ? finalBoletoType : finalFaturaType) || undefined,
+        // Campos distintos de PDF
+        faturaFileUrl: finalFaturaUrl || undefined,
+        faturaFileName: finalFaturaName || undefined,
+        faturaFileType: finalFaturaType || undefined,
+        boletoFileUrl: finalBoletoUrl || undefined,
+        boletoFileName: finalBoletoName || undefined,
+        boletoFileType: finalBoletoType || undefined,
+        paymentDate: invoiceTargetItem.invoice?.paymentDate || paymentDates[String(itemKey)],
         notes: formInvoiceNotes.trim() || undefined,
         clientName: invoiceTargetItem.clientName,
         clientCnpj: invoiceTargetItem.originalItem?.clientCnpj,
@@ -755,7 +1007,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       }
 
       if (!isDemoUser(currentUser)) {
-        const saveRes = await saveRemoteReceivablesState(updated, cteStatusOverrides);
+        const saveRes = await saveRemoteReceivablesState(updated, cteStatusOverrides, [], paymentDates);
         if (!saveRes.ok) {
           setInvoiceModalError(`Erro ao gravar fatura no banco de dados: ${saveRes.error || 'verifique sua conexão'}`);
           setIsSavingInvoice(false);
@@ -771,12 +1023,19 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       } else {
         setInvoicesMap(updated);
         safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, updated);
+        notifyReceivablesUpdated({
+          invoicesMap: updated,
+          statusOverrides: cteStatusOverrides,
+          paymentDates,
+          updatedAt: new Date().toISOString(),
+        });
       }
 
-      if (formInvoiceFileUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(formInvoiceFileUrl);
-      }
-      setPendingInvoiceFile(null);
+      if (formFaturaFileUrl.startsWith('blob:')) URL.revokeObjectURL(formFaturaFileUrl);
+      if (formBoletoFileUrl.startsWith('blob:')) URL.revokeObjectURL(formBoletoFileUrl);
+      setPendingFaturaFile(null);
+      setPendingBoletoFile(null);
+      setExtractionFeedback(null);
       setIsInvoiceModalOpen(false);
       setInvoiceTargetItem(null);
     } finally {
@@ -802,10 +1061,16 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
     setInvoicesMap(updated);
     safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, updated);
+    notifyReceivablesUpdated({
+      invoicesMap: updated,
+      statusOverrides: cteStatusOverrides,
+      paymentDates,
+      updatedAt: new Date().toISOString(),
+    });
 
     if (!isDemoUser(currentUser)) {
       setCloudSyncError(null);
-      const res = await saveRemoteReceivablesState(updated, cteStatusOverrides, deletedKeys);
+      const res = await saveRemoteReceivablesState(updated, cteStatusOverrides, deletedKeys, paymentDates);
       if (!res.ok) {
         setCloudSyncError(`Erro ao remover fatura na nuvem: ${res.error || 'tente novamente'}`);
       }
@@ -1250,58 +1515,79 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                         </span>
                       </td>
 
-                      {/* 7. Fatura / Boleto (Nova Coluna) */}
+                      {/* 7. Fatura / Boleto (Anexos PDF separados: Fatura x Boleto) */}
                       <td className="py-3 px-4 text-center whitespace-nowrap">
-                        {item.invoice ? (
-                          <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedInvoiceToView(item.invoice!)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/50 dark:hover:bg-purple-900/60 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-bold text-[11px] shadow-2xs transition-all cursor-pointer"
-                              title={`Fatura: ${item.invoice.invoiceNumber}\nVencimento: ${new Date(item.invoice.dueDate + 'T00:00:00').toLocaleDateString('pt-BR')}\nValor: ${formatBrl(item.invoice.amount)}\nClique para ver o espelho da fatura`}
-                            >
-                              <Receipt className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
-                              <span className="font-mono">{item.invoice.invoiceNumber}</span>
-                            </button>
+                        {item.invoice ? (() => {
+                          const resolvedDocs = resolveReceivableDocs(item.invoice);
+                          return (
+                            <div className="flex flex-col items-center gap-1">
+                              <div className="flex items-center justify-center gap-1 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedInvoiceToView(item.invoice!)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/50 dark:hover:bg-purple-900/60 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-bold text-[11px] shadow-2xs transition-all cursor-pointer"
+                                  title={`Fatura: ${item.invoice.invoiceNumber}\nModalidade: ${resolvedDocs.modality}\nVencimento: ${new Date(item.invoice.dueDate + 'T00:00:00').toLocaleDateString('pt-BR')}\nValor: ${formatBrl(item.invoice.amount)}\nClique para ver o espelho`}
+                                >
+                                  <Receipt className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                                  <span className="font-mono">{item.invoice.invoiceNumber}</span>
+                                </button>
 
-                            {item.invoice.fileUrl && (
-                              <button
-                                type="button"
-                                onClick={() => openDocumentInNewTab(item.invoice!.fileUrl!, item.invoice!.invoiceNumber)}
-                                className="p-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition-colors cursor-pointer"
-                                title="Abrir Boleto Bancário / Anexo em PDF"
-                              >
-                                <FileText className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                                {resolvedDocs.faturaPdfUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDocumentInNewTab(resolvedDocs.faturaPdfUrl!, `Fatura ${item.invoice!.invoiceNumber}`)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 text-[10px] font-bold transition-colors cursor-pointer"
+                                    title={`Abrir PDF da Fatura (${resolvedDocs.faturaFileName || item.invoice.invoiceNumber})`}
+                                  >
+                                    <FileText className="w-3 h-3 shrink-0" />
+                                    <span>Fatura PDF</span>
+                                  </button>
+                                )}
 
-                            <button
-                              type="button"
-                              onClick={() => handleOpenInvoiceModal(item)}
-                              className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-                              title="Editar Fatura / Boleto"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                            </button>
+                                {resolvedDocs.boletoPdfUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDocumentInNewTab(resolvedDocs.boletoPdfUrl!, `Boleto ${item.invoice!.invoiceNumber}`)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700 text-[10px] font-bold transition-colors cursor-pointer"
+                                    title={`Abrir PDF do Boleto Bancário (${resolvedDocs.boletoFileName || item.invoice.invoiceNumber})`}
+                                  >
+                                    <Barcode className="w-3 h-3 shrink-0" />
+                                    <span>Boleto PDF</span>
+                                  </button>
+                                )}
 
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteInvoice(item)}
-                              className="p-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:text-rose-400 transition-colors cursor-pointer"
-                              title="Remover Fatura vinculada"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenInvoiceModal(item)}
+                                  className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                                  title="Editar / Anexar PDF da Fatura ou Boleto"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteInvoice(item)}
+                                  className="p-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 dark:text-rose-400 transition-colors cursor-pointer"
+                                  title="Remover Fatura/Boleto vinculado"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300">
+                                {resolvedDocs.modality}
+                              </span>
+                            </div>
+                          );
+                        })() : (
                           <button
                             type="button"
                             onClick={() => handleOpenInvoiceModal(item)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-xs font-bold transition-all shadow-2xs hover:shadow-xs cursor-pointer group"
-                            title="Emitir / vincular fatura correspondente a este CT-e"
+                            title="Emitir / vincular fatura ou boleto correspondente a este CT-e"
                           >
                             <Receipt className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 group-hover:scale-110 transition-transform" />
-                            <span>+ Adicionar Fatura</span>
+                            <span>+ Adicionar Fatura / Boleto</span>
                           </button>
                         )}
                       </td>
@@ -1469,21 +1755,23 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                   />
                 </div>
 
-                {/* Forma de Cobrança */}
+                {/* Modalidade / Forma de Cobrança */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Forma de Cobrança
+                    Modalidade / Forma de Pagamento
                   </label>
                   <select
-                    value={formPaymentMethod}
-                    onChange={(e) => setFormPaymentMethod(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500"
+                    value={formBillingModality}
+                    onChange={(e) => {
+                      const val = e.target.value as ReceivableBillingModality;
+                      setFormBillingModality(val);
+                      setFormPaymentMethod(val);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500"
                   >
-                    <option value="Boleto Bancário">Boleto Bancário</option>
-                    <option value="PIX">PIX</option>
-                    <option value="Transferência Bancária">Transferência Bancária</option>
-                    <option value="Depósito em Conta">Depósito em Conta</option>
-                    <option value="Outro">Outro</option>
+                    <option value="BOLETO">BOLETO</option>
+                    <option value="FATURA">FATURA</option>
+                    <option value="BOLETO / FATURA">BOLETO / FATURA</option>
                   </select>
                 </div>
               </div>
@@ -1582,61 +1870,170 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                 />
               </div>
 
-              {/* Anexo do Boleto / Fatura */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Anexo do Boleto Bancário / Fatura (PDF ou Imagem)
-                </label>
-                {formInvoiceFileUrl ? (
-                  <div className="flex items-center justify-between p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs">
-                    <div className="flex items-center gap-2 truncate">
-                      <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span className="font-semibold text-emerald-900 dark:text-emerald-200 truncate">
-                        {formInvoiceFileName || 'Boleto_Anexado.pdf'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openDocumentInNewTab(formInvoiceFileUrl, formInvoiceFileName || 'Boleto')}
-                        className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] transition-colors cursor-pointer"
-                      >
-                        Visualizar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (formInvoiceFileUrl.startsWith('blob:')) {
-                            URL.revokeObjectURL(formInvoiceFileUrl);
-                          }
-                          setPendingInvoiceFile(null);
-                          setFormInvoiceFileUrl('');
-                          setFormInvoiceFileName('');
-                          setFormInvoiceFileType('');
-                        }}
-                        className="p-1 rounded-lg hover:bg-emerald-200 dark:hover:bg-emerald-900 text-rose-600 transition-colors cursor-pointer"
-                        title="Remover anexo"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <label className="flex flex-col items-center justify-center p-3 border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-purple-500 dark:hover:border-purple-500 rounded-2xl cursor-pointer bg-slate-50/50 dark:bg-slate-950/50 transition-colors">
-                    <UploadCloud className="w-5 h-5 text-purple-500 mb-1" />
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Clique para anexar o PDF do Boleto / Fatura
-                    </span>
-                    <span className="text-[10px] text-slate-400 mt-0.5">
-                      Arquivos suportados: PDF, JPG, PNG (máx. 15MB)
-                    </span>
-                    <input
-                      type="file"
-                      accept=".pdf,image/*"
-                      onChange={handleFileSelect}
-                      className="hidden"
-                    />
+              {/* Anexos Separados: PDF da Fatura x PDF do Boleto Bancário (com leitura automática) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Anexos em PDF (Fatura x Boleto Bancário)
                   </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-600 dark:text-purple-400">
+                    <Sparkles className="w-3 h-3" />
+                    Leitura automática de vencimento e valor
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* CAMPO 1: PDF DA FATURA */}
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                      <FileText className="w-3.5 h-3.5" />
+                      1. PDF da Fatura
+                    </span>
+                    {formFaturaFileUrl ? (
+                      <div className="flex items-center justify-between p-2.5 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs gap-1.5">
+                        <div className="flex items-center gap-1.5 truncate">
+                          <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                          <span className="font-semibold text-indigo-900 dark:text-indigo-200 truncate">
+                            {formFaturaFileName || 'Fatura.pdf'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openDocumentInNewTab(formFaturaFileUrl, formFaturaFileName || 'Fatura')}
+                            className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] transition-colors cursor-pointer"
+                          >
+                            Abrir
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (formFaturaFileUrl.startsWith('blob:')) URL.revokeObjectURL(formFaturaFileUrl);
+                              setPendingFaturaFile(null);
+                              setFormFaturaFileUrl('');
+                              setFormFaturaFileName('');
+                              setFormFaturaFileType('');
+                              const nextMod = deriveBillingModality(Boolean(formBoletoFileUrl || pendingBoletoFile), false);
+                              setFormBillingModality(nextMod);
+                              setFormPaymentMethod(nextMod);
+                            }}
+                            className="p-1 rounded-lg hover:bg-indigo-200 dark:hover:bg-indigo-900 text-rose-600 transition-colors cursor-pointer"
+                            title="Remover PDF da Fatura"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <label className="flex flex-col items-center justify-center p-3 border-2 border-dashed border-indigo-300 dark:border-indigo-700/80 hover:border-indigo-500 rounded-2xl cursor-pointer bg-indigo-50/40 dark:bg-indigo-950/20 transition-colors text-center">
+                        {isExtractingDoc === 'fatura' ? (
+                          <Loader2 className="w-5 h-5 text-indigo-500 animate-spin mb-1" />
+                        ) : (
+                          <UploadCloud className="w-5 h-5 text-indigo-500 mb-1" />
+                        )}
+                        <span className="text-[11px] font-bold text-indigo-800 dark:text-indigo-200">
+                          {isExtractingDoc === 'fatura' ? 'Lendo Fatura...' : 'Anexar PDF da Fatura'}
+                        </span>
+                        <span className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG</span>
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          onChange={(e) => handleAttachmentSelect('fatura', e)}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  {/* CAMPO 2: PDF DO BOLETO BANCÁRIO */}
+                  <div className="space-y-1">
+                    <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                      <Barcode className="w-3.5 h-3.5" />
+                      2. PDF do Boleto Bancário
+                    </span>
+                    {formBoletoFileUrl ? (
+                      <div className="flex items-center justify-between p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs gap-1.5">
+                        <div className="flex items-center gap-1.5 truncate">
+                          <Barcode className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span className="font-semibold text-emerald-900 dark:text-emerald-200 truncate">
+                            {formBoletoFileName || 'Boleto.pdf'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openDocumentInNewTab(formBoletoFileUrl, formBoletoFileName || 'Boleto')}
+                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] transition-colors cursor-pointer"
+                          >
+                            Abrir
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (formBoletoFileUrl.startsWith('blob:')) URL.revokeObjectURL(formBoletoFileUrl);
+                              setPendingBoletoFile(null);
+                              setFormBoletoFileUrl('');
+                              setFormBoletoFileName('');
+                              setFormBoletoFileType('');
+                              const nextMod = deriveBillingModality(false, Boolean(formFaturaFileUrl || pendingFaturaFile));
+                              setFormBillingModality(nextMod);
+                              setFormPaymentMethod(nextMod);
+                            }}
+                            className="p-1 rounded-lg hover:bg-emerald-200 dark:hover:bg-emerald-900 text-rose-600 transition-colors cursor-pointer"
+                            title="Remover PDF do Boleto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <label className="flex flex-col items-center justify-center p-3 border-2 border-dashed border-emerald-300 dark:border-emerald-700/80 hover:border-emerald-500 rounded-2xl cursor-pointer bg-emerald-50/40 dark:bg-emerald-950/20 transition-colors text-center">
+                        {isExtractingDoc === 'boleto' ? (
+                          <Loader2 className="w-5 h-5 text-emerald-500 animate-spin mb-1" />
+                        ) : (
+                          <UploadCloud className="w-5 h-5 text-emerald-500 mb-1" />
+                        )}
+                        <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
+                          {isExtractingDoc === 'boleto' ? 'Lendo Boleto...' : 'Anexar PDF do Boleto'}
+                        </span>
+                        <span className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG</span>
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          onChange={(e) => handleAttachmentSelect('boleto', e)}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+
+                {/* Banner de resultado da leitura automática + validação com valor do CT-e */}
+                {extractionFeedback && (
+                  <div className={`p-2.5 rounded-xl border text-[11px] flex flex-col gap-1 ${
+                    extractionFeedback.amountMatches === false
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                      : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                  }`}>
+                    <div className="flex items-center gap-1.5 font-bold">
+                      {extractionFeedback.amountMatches === false ? (
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      )}
+                      <span>{extractionFeedback.message}</span>
+                    </div>
+                    {extractionFeedback.amountMatches === true && extractionFeedback.cteAmount && (
+                      <span className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                        ✓ Valor conferido e compatível com o CT-e vinculado ({formatBrl(extractionFeedback.cteAmount)}).
+                      </span>
+                    )}
+                    {extractionFeedback.amountMatches === false && extractionFeedback.amount !== undefined && extractionFeedback.cteAmount !== undefined && (
+                      <span className="text-[10px] text-amber-800 dark:text-amber-300 font-semibold">
+                        ⚠ Atenção: valor extraído ({formatBrl(extractionFeedback.amount)}) difere do CT-e ({formatBrl(extractionFeedback.cteAmount)}) em {formatBrl(Math.abs(extractionFeedback.amount - extractionFeedback.cteAmount))}.
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1666,7 +2063,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                 <button
                   type="button"
                   disabled={isSavingInvoice}
-                  onClick={() => { setIsInvoiceModalOpen(false); setInvoiceTargetItem(null); setPendingInvoiceFile(null); setInvoiceModalError(null); }}
+                  onClick={() => { setIsInvoiceModalOpen(false); setInvoiceTargetItem(null); setPendingFaturaFile(null); setPendingBoletoFile(null); setExtractionFeedback(null); setInvoiceModalError(null); }}
                   className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   Cancelar
@@ -1810,22 +2207,37 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                 </div>
               </div>
 
-              {/* Informações de Pagamento (Boleto / Pix) */}
+              {/* Informações de Pagamento (Boleto / Fatura / Pix) */}
+              {(() => {
+                const viewDocs = resolveReceivableDocs(selectedInvoiceToView);
+                return (
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Modalidade de Cobrança: <strong>{selectedInvoiceToView.paymentMethod || 'Boleto Bancário'}</strong>
+                    Modalidade de Cobrança: <strong>{viewDocs.modality}</strong>
                   </span>
-                  {selectedInvoiceToView.fileUrl && (
-                    <button
-                      type="button"
-                      onClick={() => openDocumentInNewTab(selectedInvoiceToView.fileUrl!, selectedInvoiceToView.invoiceNumber)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>Abrir Boleto PDF</span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {viewDocs.faturaPdfUrl && (
+                      <button
+                        type="button"
+                        onClick={() => openDocumentInNewTab(viewDocs.faturaPdfUrl!, `Fatura ${selectedInvoiceToView.invoiceNumber}`)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Abrir PDF da Fatura</span>
+                      </button>
+                    )}
+                    {viewDocs.boletoPdfUrl && (
+                      <button
+                        type="button"
+                        onClick={() => openDocumentInNewTab(viewDocs.boletoPdfUrl!, `Boleto ${selectedInvoiceToView.invoiceNumber}`)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                      >
+                        <Barcode className="w-3.5 h-3.5" />
+                        <span>Abrir PDF do Boleto</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {selectedInvoiceToView.barcode && (
@@ -1875,6 +2287,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                   </div>
                 )}
               </div>
+                );
+              })()}
             </div>
 
             {/* Footer */}
