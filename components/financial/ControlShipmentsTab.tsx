@@ -78,6 +78,8 @@ import {
   resolveReceivableDocs,
   resolveReceivableControlStatus,
   findReceivableRecord,
+  getLocalTodayYmd,
+  normalizeDateToYmd,
   type ReceivablesCloudState,
 } from '../../services/receivablesCloudService';
 
@@ -574,9 +576,9 @@ export const SPREADSHEET_COLUMNS: SpreadsheetColDef[] = [
   // 1. Faturamento & Recebimento Empresa
   { key: 'cteHoras', label: 'CTE', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[85px] max-w-[130px]', align: 'center' },
   { key: 'dataHoraEmissao', label: 'DATA/HORA DE EMISSÃO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[105px] max-w-[120px]', align: 'center' },
-  { key: 'jaFaturado', label: 'JÁ FATURADO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'select', options: ['SIM', 'NÃO'], width: 'min-w-[92px] max-w-[125px]', align: 'center' },
+  { key: 'jaFaturado', label: 'JÁ FATURADO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'select', options: ['SIM', 'NÃO'], width: 'min-w-[130px] max-w-[190px]', align: 'center' },
   { key: 'dataVencimento', label: 'DATA VENCIM', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[85px] max-w-[95px]', align: 'center' },
-  { key: 'formaPagamento', label: 'FORMA DE PAGAMENTO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[130px] max-w-[165px]', align: 'center' },
+  { key: 'formaPagamento', label: 'FORMA DE PAGAMENTO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[175px] max-w-[245px]', align: 'center' },
   { key: 'dataPagamento', label: 'DATA DO PAGAMENTO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'text', width: 'min-w-[88px] max-w-[100px]', align: 'center' },
   { key: 'statusRecebimento', label: 'A RECEBER OU RECEBIDO', category: 'Faturamento & Recebimento Empresa', categoryColor: 'bg-sky-600', type: 'select', options: ['A RECEBER', 'RECEBIDO', 'VENCIDO'], width: 'min-w-[100px] max-w-[115px]', align: 'center' },
 
@@ -1292,18 +1294,20 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const resolvedRecDocs = resolveReceivableDocs(recRecord);
       const recStatusOverride = receivablesState.statusOverrides?.[s.id];
       const recPaymentDateRaw = receivablesState.paymentDates?.[s.id] || recRecord?.paymentDate;
-      const todayYmd = new Date().toISOString().split('T')[0];
+      const todayYmd = getLocalTodayYmd();
 
       const isJaFaturado = resolvedRecDocs.hasAnyBillingDoc;
-      const syncedDueDateStr = recRecord?.dueDate ? formatDatePtBr(recRecord.dueDate) : '-';
+      const normalizedDueYmd = normalizeDateToYmd(recRecord?.dueDate);
+      const syncedDueDateStr = normalizedDueYmd ? formatDatePtBr(normalizedDueYmd) : (recRecord?.dueDate ? formatDatePtBr(recRecord.dueDate) : '-');
       const syncedStatusRecebimento = resolveReceivableControlStatus({
         invoice: recRecord,
         statusOverride: recStatusOverride,
         todayYmd,
       });
+      const normalizedPayYmd = normalizeDateToYmd(recPaymentDateRaw);
       const syncedPaymentDateStr =
-        syncedStatusRecebimento === 'RECEBIDO' && recPaymentDateRaw
-          ? formatDatePtBr(recPaymentDateRaw)
+        syncedStatusRecebimento === 'RECEBIDO' && (normalizedPayYmd || recPaymentDateRaw)
+          ? formatDatePtBr(normalizedPayYmd || recPaymentDateRaw)
           : '-';
 
       // Forma de Pagamento do Cliente: prioridade para modalidade sincronizada dos documentos em Contas a Receber
@@ -2842,9 +2846,10 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         );
                       }
 
-                      // Coluna Especial: FORMA DE PAGAMENTO DO CLIENTE (Boleto, Fatura, Boleto / Fatura, Pix, Transferência + PDFs rápidos)
+                      // Coluna Especial: FORMA DE PAGAMENTO DO CLIENTE (Boleto, Fatura, Boleto / Fatura, Pix, Transferência + PDFs separados)
                       if (col.key === 'formaPagamento') {
-                        const currentVal = String(raw || 'BOLETO').toUpperCase();
+                        const hasBothPdfs = Boolean(row.faturaFileUrl && row.boletoFileUrl);
+                        const currentVal = (hasBothPdfs ? 'BOLETO / FATURA' : String(raw || 'BOLETO')).toUpperCase();
                         const isBoletoFatura = currentVal.includes('BOLETO') && currentVal.includes('FATURA');
                         const isFaturaOnly = currentVal.includes('FATURA') && !currentVal.includes('BOLETO');
                         const isPix = currentVal === 'PIX';
@@ -2886,11 +2891,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                             onClick={handleCellClick}
                             className={`px-1.5 py-1 border-r ${borderCol} ${textAlignClass} cursor-pointer select-none ${cellFocusRing} ${isSelected ? 'relative z-10' : ''}`}
                           >
-                            <div className={`flex items-center gap-1 ${btnJustifyClass}`}>
+                            <div className={`flex items-center gap-1 flex-wrap ${btnJustifyClass}`}>
                               <select
                                 value={selectValue}
                                 onChange={(e) => handlePaymentMethodChange(row.id, e.target.value)}
-                                className={`text-[10px] font-black py-0.5 px-1 rounded-lg border outline-none cursor-pointer transition-all shadow-xs ${badgeColor} ${isDark ? 'bg-slate-900 text-slate-100' : ''} max-w-[115px] truncate`}
+                                className={`text-[10px] font-black py-0.5 px-1 rounded-lg border outline-none cursor-pointer transition-all shadow-xs ${badgeColor} ${isDark ? 'bg-slate-900 text-slate-100' : ''} max-w-[125px] truncate`}
                               >
                                 <option value="BOLETO" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-emerald-700 text-white font-bold"}>BOLETO</option>
                                 <option value="FATURA" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-indigo-700 text-white font-bold"}>FATURA</option>
@@ -2905,14 +2910,15 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                     e.stopPropagation();
                                     openDocumentInNewTab(row.faturaFileUrl!, `Fatura ${row.invoiceNumber || row.cteHoras}`);
                                   }}
-                                  className={`p-1 rounded border transition-colors cursor-pointer shrink-0 ${
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] font-black transition-colors cursor-pointer shrink-0 ${
                                     isDark
                                       ? 'bg-indigo-500/20 hover:bg-indigo-500/35 border-indigo-400/50 text-indigo-300'
                                       : 'bg-indigo-600 hover:bg-indigo-700 border-indigo-800 text-white'
                                   }`}
                                   title={`Abrir PDF da Fatura (${row.invoiceNumber || row.faturaFileName || 'Fatura'})`}
                                 >
-                                  <FileText className="w-3 h-3" />
+                                  <FileText className="w-2.5 h-2.5" />
+                                  <span>Fat</span>
                                 </button>
                               )}
                               {row.boletoFileUrl && (
@@ -2922,14 +2928,15 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                     e.stopPropagation();
                                     openDocumentInNewTab(row.boletoFileUrl!, `Boleto ${row.invoiceNumber || row.cteHoras}`);
                                   }}
-                                  className={`p-1 rounded border transition-colors cursor-pointer shrink-0 ${
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[9px] font-black transition-colors cursor-pointer shrink-0 ${
                                     isDark
                                       ? 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/50 text-emerald-300'
                                       : 'bg-emerald-600 hover:bg-emerald-700 border-emerald-800 text-white'
                                   }`}
                                   title={`Abrir PDF do Boleto Bancário (${row.invoiceNumber || row.boletoFileName || 'Boleto'})`}
                                 >
-                                  <Barcode className="w-3 h-3" />
+                                  <Barcode className="w-2.5 h-2.5" />
+                                  <span>Bol</span>
                                 </button>
                               )}
                             </div>
@@ -3597,9 +3604,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                           );
                         } else if (col.key === 'jaFaturado') {
                           cellContent = normStr === 'SIM' ? (
-                            <div className="inline-flex items-center gap-1">
+                            <div className="inline-flex items-center gap-1 flex-wrap justify-center">
                               <span
-                                className="bg-[#ffff00] text-black font-black px-2 py-0.5 rounded border border-yellow-600 shadow-xs inline-block"
+                                className="bg-[#ffff00] text-black font-black px-1.5 py-0.5 rounded border border-yellow-600 shadow-xs inline-block"
                                 title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}` : 'Faturado em Contas a Receber'}
                               >
                                 SIM
@@ -3611,10 +3618,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                     e.stopPropagation();
                                     openDocumentInNewTab(row.faturaFileUrl!, `Fatura ${row.invoiceNumber || row.cteHoras}`);
                                   }}
-                                  className="p-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-800 cursor-pointer"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-800 text-[9px] font-black cursor-pointer"
                                   title={`Abrir PDF da Fatura (${row.invoiceNumber || 'Fatura'})`}
                                 >
-                                  <FileText className="w-3 h-3" />
+                                  <FileText className="w-2.5 h-2.5" />
+                                  <span>Fat</span>
                                 </button>
                               )}
                               {row.boletoFileUrl && (
@@ -3624,10 +3632,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                     e.stopPropagation();
                                     openDocumentInNewTab(row.boletoFileUrl!, `Boleto ${row.invoiceNumber || row.cteHoras}`);
                                   }}
-                                  className="p-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-800 cursor-pointer"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-800 text-[9px] font-black cursor-pointer"
                                   title={`Abrir PDF do Boleto (${row.invoiceNumber || 'Boleto'})`}
                                 >
-                                  <Barcode className="w-3 h-3" />
+                                  <Barcode className="w-2.5 h-2.5" />
+                                  <span>Bol</span>
                                 </button>
                               )}
                             </div>
@@ -3695,9 +3704,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         const darkNormStr = String(display || '').toUpperCase().trim();
                         if (col.key === 'jaFaturado') {
                           cellContent = darkNormStr === 'SIM' ? (
-                            <div className="inline-flex items-center gap-1">
+                            <div className="inline-flex items-center gap-1 flex-wrap justify-center">
                               <span
-                                className="bg-emerald-500/20 text-emerald-300 font-black px-2 py-0.5 rounded border border-emerald-500/40 inline-block"
+                                className="bg-emerald-500/20 text-emerald-300 font-black px-1.5 py-0.5 rounded border border-emerald-500/40 inline-block"
                                 title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}` : 'Faturado em Contas a Receber'}
                               >
                                 SIM
@@ -3709,10 +3718,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                     e.stopPropagation();
                                     openDocumentInNewTab(row.faturaFileUrl!, `Fatura ${row.invoiceNumber || row.cteHoras}`);
                                   }}
-                                  className="p-0.5 rounded bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-300 border border-indigo-400/50 cursor-pointer"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-300 border border-indigo-400/50 text-[9px] font-black cursor-pointer"
                                   title={`Abrir PDF da Fatura (${row.invoiceNumber || 'Fatura'})`}
                                 >
-                                  <FileText className="w-3 h-3" />
+                                  <FileText className="w-2.5 h-2.5" />
+                                  <span>Fat</span>
                                 </button>
                               )}
                               {row.boletoFileUrl && (
@@ -3722,10 +3732,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                     e.stopPropagation();
                                     openDocumentInNewTab(row.boletoFileUrl!, `Boleto ${row.invoiceNumber || row.cteHoras}`);
                                   }}
-                                  className="p-0.5 rounded bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 border border-emerald-400/50 cursor-pointer"
+                                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 border border-emerald-400/50 text-[9px] font-black cursor-pointer"
                                   title={`Abrir PDF do Boleto (${row.invoiceNumber || 'Boleto'})`}
                                 >
-                                  <Barcode className="w-3 h-3" />
+                                  <Barcode className="w-2.5 h-2.5" />
+                                  <span>Bol</span>
                                 </button>
                               )}
                             </div>

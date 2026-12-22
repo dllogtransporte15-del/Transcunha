@@ -65,8 +65,44 @@ export interface ResolvedReceivableDocs {
 }
 
 /**
+ * Retorna a data local atual (fuso do navegador/Brasília) no formato YYYY-MM-DD,
+ * evitando virada prematura de dia por UTC após 21h.
+ */
+export function getLocalTodayYmd(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Normaliza qualquer formato de data (YYYY-MM-DD, DD/MM/AAAA, DD-MM-AAAA, DD.MM.AAAA, ISO) para YYYY-MM-DD
+ */
+export function normalizeDateToYmd(dateStr?: string | null): string | undefined {
+  if (!dateStr) return undefined;
+  const trimmed = String(dateStr).trim().split(' ')[0].split('T')[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const m = trimmed.match(/^(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{2,4})$/);
+  if (m) {
+    const day = parseInt(m[1], 10);
+    const month = parseInt(m[2], 10);
+    let year = parseInt(m[3], 10);
+    if (year < 100) year = year < 50 ? 2000 + year : 1900 + year;
+    if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 1990 && year <= 2099) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Resolve de forma unificada os anexos (Boleto x Fatura) e a modalidade de pagamento
- * de um título de Contas a Receber, garantindo retrocompatibilidade com registros legados.
+ * de um título de Contas a Receber, SEM fallback cruzado entre Fatura e Boleto.
+ *
+ * - Quando `faturaFileUrl` ou `boletoFileUrl` existem explicitamente, o campo legado `fileUrl`
+ *   é ignorado para impedir qualquer mistura ou inversão entre Fatura e Boleto.
+ * - Para registros antigos que só possuíam `fileUrl`, classifica estritamente pelo nome do arquivo/URL
+ *   e presença de código de barras (sem depender do antigo default `paymentMethod: 'Boleto Bancário'`).
  */
 export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): ResolvedReceivableDocs {
   if (!record) {
@@ -83,13 +119,33 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
   let faturaPdfUrl = record.faturaFileUrl?.trim() || undefined;
   let faturaFileName = record.faturaFileName?.trim() || undefined;
 
-  // Retrocompatibilidade para registros antigos que só possuíam `fileUrl`
+  // Retrocompatibilidade estrita APENAS para registros antigos que não possuem nenhum dos campos separados
   const legacyUrl = record.fileUrl?.trim() || undefined;
   const legacyName = record.fileName?.trim() || undefined;
   if (legacyUrl && !boletoPdfUrl && !faturaPdfUrl) {
-    const hint = `${legacyName || ''} ${record.paymentMethod || ''} ${record.billingModality || ''}`.toLowerCase();
-    const looksLikeFaturaOnly = hint.includes('fatura') && !hint.includes('boleto') && !record.barcode;
-    if (looksLikeFaturaOnly) {
+    const fileHint = `${legacyName || ''} ${legacyUrl}`.toLowerCase();
+    const looksExplicitlyBoleto =
+      /(?:boleto|bloqueto|cobranca|cobrança|\bbol[-_.\s\d]|sicoob|sicredi|bradesco|itau|itaú|santander|caixa)/i.test(fileHint);
+    const looksExplicitlyFatura =
+      /(?:fatura|\bfat[-_.\s\d]|demonstrativo|espelho|recibo|nota|\bnf[-_.\s\d])/i.test(fileHint);
+
+    if (looksExplicitlyFatura && !looksExplicitlyBoleto) {
+      faturaPdfUrl = legacyUrl;
+      faturaFileName = legacyName;
+    } else if (looksExplicitlyBoleto && !looksExplicitlyFatura) {
+      boletoPdfUrl = legacyUrl;
+      boletoFileName = legacyName;
+    } else if (record.barcode?.trim()) {
+      boletoPdfUrl = legacyUrl;
+      boletoFileName = legacyName;
+    } else if (record.billingModality === 'FATURA') {
+      faturaPdfUrl = legacyUrl;
+      faturaFileName = legacyName;
+    } else if (record.billingModality === 'BOLETO') {
+      boletoPdfUrl = legacyUrl;
+      boletoFileName = legacyName;
+    } else if (record.invoiceNumber && /^fat/i.test(record.invoiceNumber.trim())) {
+      // Registros legados gerados no fluxo "+ Adicionar Fatura" sem linha digitável
       faturaPdfUrl = legacyUrl;
       faturaFileName = legacyName;
     } else {
@@ -150,23 +206,11 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
 }
 
 /**
- * Normaliza uma data qualquer (YYYY-MM-DD ou DD/MM/AAAA) para YYYY-MM-DD
- */
-function toNormalizedYmd(dateStr?: string | null): string | undefined {
-  if (!dateStr) return undefined;
-  const trimmed = String(dateStr).trim().split(' ')[0].split('T')[0];
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const m = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
-  return undefined;
-}
-
-/**
  * Calcula o status sincronizado de recebimento para a Planilha de Embarques (Controladoria)
- * e demais abas financeiras:
+ * e Gestão Financeira:
  * - Padrão: 'A RECEBER'
  * - Só passa para 'RECEBIDO' quando houver baixa registrada em Contas a Receber / conciliação
- * - Se a data atual ultrapassar a DATA VENCIM e não estiver recebido -> 'VENCIDO' automaticamente
+ * - Se a data local atual ultrapassar a DATA VENCIM e não estiver recebido -> 'VENCIDO' automaticamente
  */
 export function resolveReceivableControlStatus(params: {
   invoice?: ReceivableInvoiceRecord | null;
@@ -177,13 +221,29 @@ export function resolveReceivableControlStatus(params: {
   const { invoice, statusOverride, fallbackDueDate } = params;
   if (statusOverride === 'Recebido') return 'RECEBIDO';
 
-  const today = params.todayYmd || new Date().toISOString().split('T')[0];
-  const dueYmd = toNormalizedYmd(invoice?.dueDate) || toNormalizedYmd(fallbackDueDate);
+  const today = params.todayYmd || getLocalTodayYmd();
+  const dueYmd = normalizeDateToYmd(invoice?.dueDate) || normalizeDateToYmd(fallbackDueDate);
 
   if (statusOverride === 'Atrasado') return 'VENCIDO';
   if (dueYmd && today > dueYmd) return 'VENCIDO';
 
   return 'A RECEBER';
+}
+
+/**
+ * Versão equivalente para exibição na tela Contas a Receber ('Pendente' | 'Recebido' | 'Atrasado'),
+ * garantindo 100% de paridade com 'A RECEBER' | 'RECEBIDO' | 'VENCIDO' na Planilha de Embarques.
+ */
+export function resolveReceivableDisplayStatus(params: {
+  invoice?: ReceivableInvoiceRecord | null;
+  statusOverride?: 'Pendente' | 'Recebido' | 'Atrasado';
+  fallbackDueDate?: string | null;
+  todayYmd?: string;
+}): 'Pendente' | 'Recebido' | 'Atrasado' {
+  const controlStatus = resolveReceivableControlStatus(params);
+  if (controlStatus === 'RECEBIDO') return 'Recebido';
+  if (controlStatus === 'VENCIDO') return 'Atrasado';
+  return 'Pendente';
 }
 
 /**

@@ -39,7 +39,8 @@ import {
   FileSpreadsheet,
   Sparkles,
   Loader2,
-  Barcode
+  Barcode,
+  ArrowLeftRight
 } from 'lucide-react';
 import { getShipmentCteFileUrl, openDocumentInNewTab } from '../../utils/documentViewer';
 import { getShipmentEffectiveDate, getShipmentCteEmissionDate } from '../../utils';
@@ -54,6 +55,9 @@ import {
   uploadReceivableInvoiceAttachment,
   safeSaveLocalStorageJson,
   resolveReceivableDocs,
+  resolveReceivableDisplayStatus,
+  getLocalTodayYmd,
+  normalizeDateToYmd,
   notifyReceivablesUpdated,
   subscribeToReceivablesUpdates,
   STORAGE_CTE_RECEIVABLES_STATUS_KEY,
@@ -315,8 +319,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const [documentNumber, setDocumentNumber] = useState('');
   const [notes, setNotes] = useState('');
 
-  // Data atual
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  // Data atual (fuso local do navegador/Brasília)
+  const todayStr = useMemo(() => getLocalTodayYmd(), []);
 
   // Prefixos de mês
   const { currentMonthPrefix, lastMonthPrefix } = useMemo(() => {
@@ -359,26 +363,22 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           ? (companyRate * ton) 
           : ((Number(s.driverFreightValue) || 0) * 1.15);
 
-        const dateVal = getShipmentEffectiveDate(s) || s.scheduledDate || (s.createdAt ? s.createdAt.split('T')[0] : todayStr);
+        const dateVal = normalizeDateToYmd(getShipmentEffectiveDate(s)) || normalizeDateToYmd(s.scheduledDate) || normalizeDateToYmd(s.createdAt) || todayStr;
         const rawEmission = getShipmentCteEmissionDate(s);
-        const emissionDate = rawEmission ? rawEmission.split(' ')[0] : dateVal;
+        const emissionDate = normalizeDateToYmd(rawEmission) || dateVal;
         const linkedInv = invoicesMap[s.id] || invoicesMap[`cte_${s.id}`];
-        const effectiveDueDate = linkedInv?.dueDate || dateVal;
+        const normalizedInvDue = normalizeDateToYmd(linkedInv?.dueDate);
+        const effectiveDueDate = normalizedInvDue || dateVal;
 
-        // Status: padrão é Pendente (A Receber); só vira Recebido quando houver baixa explícita;
-        // e vira Atrasado/Vencido automaticamente quando a data atual ultrapassa o vencimento.
+        // Status unificado com Planilha de Embarques: padrão Pendente; Recebido só com baixa explícita;
+        // Atrasado (VENCIDO) automaticamente quando hoje > DATA VENCIM.
         const override = cteStatusOverrides[s.id];
-        let status: 'Pendente' | 'Recebido' | 'Atrasado' = 'Pendente';
-
-        if (override === 'Recebido') {
-          status = 'Recebido';
-        } else if (override === 'Atrasado') {
-          status = 'Atrasado';
-        } else if (linkedInv?.dueDate && todayStr > linkedInv.dueDate) {
-          status = 'Atrasado';
-        } else if (!linkedInv && effectiveDueDate < todayStr) {
-          status = 'Atrasado';
-        }
+        const status = resolveReceivableDisplayStatus({
+          invoice: linkedInv,
+          statusOverride: override,
+          fallbackDueDate: linkedInv ? undefined : dateVal,
+          todayYmd: todayStr,
+        });
 
         return {
           id: `cte_${s.id}`,
@@ -409,8 +409,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return (transactions || [])
       .filter(t => t.type === 'receivable')
       .map(t => {
+        const linkedInv = invoicesMap[t.id];
+        const normalizedDue = normalizeDateToYmd(linkedInv?.dueDate) || normalizeDateToYmd(t.dueDate) || todayStr;
         const isReceived = t.status === FinancialTransactionStatus.Recebido || t.status === FinancialTransactionStatus.Pago;
-        const isOverdue = t.status === FinancialTransactionStatus.Atrasado || (!isReceived && t.dueDate < todayStr);
+        const isOverdue = t.status === FinancialTransactionStatus.Atrasado || (!isReceived && todayStr > normalizedDue);
         const displayStatus: 'Pendente' | 'Recebido' | 'Atrasado' = isReceived ? 'Recebido' : isOverdue ? 'Atrasado' : 'Pendente';
 
         return {
@@ -418,14 +420,14 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           description: t.description,
           clientName: t.supplierOrClientName || 'Cliente Geral',
           category: t.category,
-          receivableAmount: t.amount,
-          dueDate: t.dueDate,
+          receivableAmount: linkedInv?.amount && linkedInv.amount > 0 ? linkedInv.amount : t.amount,
+          dueDate: normalizedDue,
           status: displayStatus,
           documentNumber: t.documentNumber,
         };
       })
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
-  }, [transactions, todayStr]);
+  }, [transactions, invoicesMap, todayStr]);
 
   // Alternar status de CT-e (Dar Baixa / Receber) registrando data efetiva do pagamento separada do vencimento
   const handleToggleCteReceivedStatus = async (shipmentId: string, currentStatus: string) => {
@@ -532,7 +534,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         return false;
       }
 
-      const effectiveDueDate = inv?.dueDate || item.dueDate;
+      const effectiveDueDate = normalizeDateToYmd(inv?.dueDate) || item.dueDate;
       if (!matchesPeriod(effectiveDueDate)) {
         return false;
       }
@@ -569,7 +571,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           title: `Embarque ${cte.shipmentId} • ${cte.driverName} (${cte.horsePlate})`,
           clientName: cte.clientName,
           categoryOrRoute: `Frete Empresa • ${cte.origin} → ${cte.destination}`,
-          dueDate: inv?.dueDate || cte.dueDate,
+          dueDate: normalizeDateToYmd(inv?.dueDate) || cte.dueDate,
           receivableAmount: cte.receivableAmount,
           status: cte.status,
           documentUrl: cte.cteUrl,
@@ -601,7 +603,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           title: man.description,
           clientName: man.clientName,
           categoryOrRoute: man.category,
-          dueDate: inv?.dueDate || man.dueDate,
+          dueDate: normalizeDateToYmd(inv?.dueDate) || man.dueDate,
           receivableAmount: man.receivableAmount,
           status: man.status,
           invoice: invoicesMap[man.id] || inv,
@@ -688,8 +690,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     if (existing) {
       const resolved = resolveReceivableDocs(existing);
       setFormInvoiceNumber(existing.invoiceNumber || '');
-      setFormIssueDate(existing.issueDate || todayStr);
-      setFormDueDate(existing.dueDate || item.dueDate);
+      setFormIssueDate(normalizeDateToYmd(existing.issueDate) || todayStr);
+      setFormDueDate(normalizeDateToYmd(existing.dueDate) || normalizeDateToYmd(item.dueDate) || todayStr);
       setFormInvoiceAmount(existing.amount ? existing.amount.toFixed(2).replace('.', ',') : (item.receivableAmount ? item.receivableAmount.toFixed(2).replace('.', ',') : ''));
       setFormBillingModality(resolved.modality);
       setFormPaymentMethod(existing.paymentMethod || resolved.modality);
@@ -975,11 +977,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         billingModality: computedModality,
         barcode: formBarcode.trim() || undefined,
         pixKey: formPixKey.trim() || undefined,
-        // Retrocompatibilidade: mantém fileUrl apontando para o boleto (ou fatura se não houver boleto)
-        fileUrl: finalBoletoUrl || finalFaturaUrl || undefined,
-        fileName: (finalBoletoUrl ? finalBoletoName : finalFaturaName) || undefined,
-        fileType: (finalBoletoUrl ? finalBoletoType : finalFaturaType) || undefined,
-        // Campos distintos de PDF
+        // Limpa campo legado `fileUrl` para impedir qualquer fallback cruzado entre Fatura e Boleto
+        fileUrl: undefined,
+        fileName: undefined,
+        fileType: undefined,
+        // Campos estritamente distintos de PDF (sem mistura entre Fatura e Boleto)
         faturaFileUrl: finalFaturaUrl || undefined,
         faturaFileName: finalFaturaName || undefined,
         faturaFileType: finalFaturaType || undefined,
@@ -1515,18 +1517,32 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                         </span>
                       </td>
 
-                      {/* 7. Fatura / Boleto (Anexos PDF separados: Fatura x Boleto) */}
+                      {/* 7. Fatura / Boleto (Clique na tag abre diretamente o PDF da Fatura; botões distintos sem fallback cruzado) */}
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         {item.invoice ? (() => {
                           const resolvedDocs = resolveReceivableDocs(item.invoice);
+                          const dueLabel = (() => {
+                            const ymd = normalizeDateToYmd(item.invoice!.dueDate);
+                            return ymd ? new Date(ymd + 'T00:00:00').toLocaleDateString('pt-BR') : item.invoice!.dueDate;
+                          })();
                           return (
                             <div className="flex flex-col items-center gap-1">
                               <div className="flex items-center justify-center gap-1 flex-wrap">
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedInvoiceToView(item.invoice!)}
+                                  onClick={() => {
+                                    if (resolvedDocs.faturaPdfUrl) {
+                                      openDocumentInNewTab(resolvedDocs.faturaPdfUrl, `Fatura ${item.invoice!.invoiceNumber}`);
+                                    } else {
+                                      setSelectedInvoiceToView(item.invoice!);
+                                    }
+                                  }}
                                   className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/50 dark:hover:bg-purple-900/60 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-bold text-[11px] shadow-2xs transition-all cursor-pointer"
-                                  title={`Fatura: ${item.invoice.invoiceNumber}\nModalidade: ${resolvedDocs.modality}\nVencimento: ${new Date(item.invoice.dueDate + 'T00:00:00').toLocaleDateString('pt-BR')}\nValor: ${formatBrl(item.invoice.amount)}\nClique para ver o espelho`}
+                                  title={
+                                    resolvedDocs.faturaPdfUrl
+                                      ? `Fatura: ${item.invoice.invoiceNumber} (${resolvedDocs.modality})\nVencimento: ${dueLabel}\nValor: ${formatBrl(item.invoice.amount)}\nClique para abrir o PDF da Fatura diretamente`
+                                      : `Fatura: ${item.invoice.invoiceNumber} (${resolvedDocs.modality})\nVencimento: ${dueLabel}\nValor: ${formatBrl(item.invoice.amount)}\nSem PDF da Fatura anexado — clique para ver detalhes`
+                                  }
                                 >
                                   <Receipt className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
                                   <span className="font-mono">{item.invoice.invoiceNumber}</span>
@@ -1555,6 +1571,15 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                                     <span>Boleto PDF</span>
                                   </button>
                                 )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedInvoiceToView(item.invoice!)}
+                                  className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                                  title="Ver espelho / detalhes da cobrança"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                </button>
 
                                 <button
                                   type="button"
@@ -1872,14 +1897,43 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
               {/* Anexos Separados: PDF da Fatura x PDF do Boleto Bancário (com leitura automática) */}
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                     Anexos em PDF (Fatura x Boleto Bancário)
                   </label>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-600 dark:text-purple-400">
-                    <Sparkles className="w-3 h-3" />
-                    Leitura automática de vencimento e valor
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {(formFaturaFileUrl || formBoletoFileUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const tmpUrl = formFaturaFileUrl;
+                          const tmpName = formFaturaFileName;
+                          const tmpType = formFaturaFileType;
+                          const tmpFile = pendingFaturaFile;
+                          setFormFaturaFileUrl(formBoletoFileUrl);
+                          setFormFaturaFileName(formBoletoFileName);
+                          setFormFaturaFileType(formBoletoFileType);
+                          setPendingFaturaFile(pendingBoletoFile);
+                          setFormBoletoFileUrl(tmpUrl);
+                          setFormBoletoFileName(tmpName);
+                          setFormBoletoFileType(tmpType);
+                          setPendingBoletoFile(tmpFile);
+                          const nextMod = deriveBillingModality(Boolean(tmpUrl || tmpFile), Boolean(formBoletoFileUrl || pendingBoletoFile));
+                          setFormBillingModality(nextMod);
+                          setFormPaymentMethod(nextMod);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-[10px] font-bold cursor-pointer transition-colors"
+                        title="Trocar os arquivos entre PDF da Fatura e PDF do Boleto"
+                      >
+                        <ArrowLeftRight className="w-3 h-3" />
+                        <span>Inverter Fatura ↔ Boleto</span>
+                      </button>
+                    )}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-600 dark:text-purple-400">
+                      <Sparkles className="w-3 h-3" />
+                      Leitura automática de vencimento e valor
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
