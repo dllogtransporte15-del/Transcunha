@@ -1,0 +1,25 @@
+name: Keep WhatsApp Gateway Awake
+
+on:
+  schedule:
+    # Executa a cada 8 minutos para manter o Render Free sempre acordado (limite de inatividade é 15 min)
+    - cron: '*/8 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-whatsapp-awake
+  cancel-in-progress: true
+
+jobs:
+  ping-gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Transcunha WhatsApp Gateway (Render)
+        run: |
+          echo "Ping iniciado em $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          RESPONSE=$(curl -fsS --max-time 60 --retry 2 --retry-delay 5 "https://transcunha-whatsapp-api.onrender.com/")
+          echo "Resposta do gateway: $RESPONSE"
