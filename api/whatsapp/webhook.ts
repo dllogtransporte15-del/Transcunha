@@ -62,6 +62,39 @@ async function supabaseRest(path: string, method: string, body?: any, extraHeade
   return res;
 }
 
+async function upsertInstanceSafe(payload: Record<string, any>) {
+  try {
+    await supabaseRest(
+      'whatsapp_instances?on_conflict=instance_key',
+      'POST',
+      payload,
+      { Prefer: 'resolution=merge-duplicates,return=minimal' }
+    );
+  } catch (err: any) {
+    if (String(err?.message || '').includes('PGRST204') || String(err?.message || '').includes('schema cache')) {
+      const v1Payload = {
+        instance_key: payload.instance_key,
+        name: payload.name,
+        status: payload.status,
+        api_token: payload.api_token,
+        ...(payload.phone_number !== undefined ? { phone_number: payload.phone_number } : {}),
+        ...(payload.qr_code_base64 !== undefined ? { qr_code_base64: payload.qr_code_base64 } : {}),
+        ...(payload.last_connected_at !== undefined ? { last_connected_at: payload.last_connected_at } : {}),
+        ...(payload.last_disconnected_at !== undefined ? { last_disconnected_at: payload.last_disconnected_at } : {}),
+        updated_at: payload.updated_at
+      };
+      await supabaseRest(
+        'whatsapp_instances?on_conflict=instance_key',
+        'POST',
+        v1Payload,
+        { Prefer: 'resolution=merge-duplicates,return=minimal' }
+      );
+    } else {
+      throw err;
+    }
+  }
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
@@ -131,12 +164,7 @@ export default async function handler(req: any, res: any) {
           }
         }
 
-        await supabaseRest(
-          'whatsapp_instances?on_conflict=instance_key',
-          'POST',
-          updatePayload,
-          { Prefer: 'resolution=merge-duplicates,return=minimal' }
-        );
+        await upsertInstanceSafe(updatePayload);
       }
 
       return res.status(200).json({ ok: true, event: eventName, instance: instanceKey });
@@ -152,20 +180,15 @@ export default async function handler(req: any, res: any) {
             ? `data:image/png;base64,${rawQr}`
             : rawQr);
 
-        await supabaseRest(
-          'whatsapp_instances?on_conflict=instance_key',
-          'POST',
-          {
-            instance_key: instanceKey,
-            name: 'WhatsApp Principal Transcunha',
-            status: 'qrcode',
-            qr_code_base64: formattedQr,
-            api_token: String(process.env.EVOLUTION_API_KEY || 'managed_by_server'),
-            last_heartbeat_at: nowIso,
-            updated_at: nowIso
-          },
-          { Prefer: 'resolution=merge-duplicates,return=minimal' }
-        );
+        await upsertInstanceSafe({
+          instance_key: instanceKey,
+          name: 'WhatsApp Principal Transcunha',
+          status: 'qrcode',
+          qr_code_base64: formattedQr,
+          api_token: String(process.env.EVOLUTION_API_KEY || 'managed_by_server'),
+          last_heartbeat_at: nowIso,
+          updated_at: nowIso
+        });
       }
       return res.status(200).json({ ok: true, event: eventName, instance: instanceKey });
     }

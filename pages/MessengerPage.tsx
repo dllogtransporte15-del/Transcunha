@@ -412,6 +412,10 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
           instance={instance}
           currentUser={currentUser}
           onInstanceUpdated={(updated) => setInstance(updated)}
+          onGatewayHealthChange={(online, version) => {
+            setIsGatewayOnline(online);
+            if (version) setGatewayVersion(version);
+          }}
         />
       )}
 

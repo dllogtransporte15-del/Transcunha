@@ -40,11 +40,13 @@ interface WhatsAppConnectionCardProps {
   instance: WhatsAppInstance;
   currentUser?: User | null;
   onInstanceUpdated: (updated: WhatsAppInstance) => void;
+  onGatewayHealthChange?: (online: boolean, version?: string) => void;
 }
 
 export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
   instance,
-  onInstanceUpdated
+  onInstanceUpdated,
+  onGatewayHealthChange
 }) => {
   const [loading, setLoading] = useState(false);
   const [countdown, setCountdown] = useState<number>(40);
@@ -66,6 +68,9 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
 
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  const instanceStatusRef = useRef(instance.status);
+  instanceStatusRef.current = instance.status;
+
   // Checa saúde real do gateway e sincroniza status real ao abrir a tela
   useEffect(() => {
     let active = true;
@@ -73,18 +78,22 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
       if (!active) return;
       setGatewayOnline(res.success);
       if (res.version) setGatewayVersion(res.version);
+      onGatewayHealthChange?.(res.success, res.version);
     });
 
-    syncWhatsAppInstanceFromGateway().then(updated => {
-      if (!active) return;
-      onInstanceUpdated(updated);
-      if (updated.connection_error && updated.status !== 'connected') {
-        setWarningMsg(updated.connection_error);
-      }
-    }).catch(() => null);
+    if (instanceStatusRef.current !== 'qrcode') {
+      syncWhatsAppInstanceFromGateway().then(updated => {
+        if (!active) return;
+        onInstanceUpdated(updated);
+        if (updated.connection_error && updated.status !== 'connected') {
+          setWarningMsg(updated.connection_error);
+        }
+      }).catch(() => null);
+    }
 
-    // Heartbeat de status real a cada 25s enquanto a tela está aberta
+    // Heartbeat de status real a cada 25s (pausado enquanto exibe QR Code para não interromper a leitura)
     const heartbeat = setInterval(() => {
+      if (instanceStatusRef.current === 'qrcode') return;
       syncWhatsAppInstanceFromGateway().then(updated => {
         if (!active) return;
         onInstanceUpdated(updated);
@@ -218,6 +227,7 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
       setGatewayTestResult(result);
       setGatewayOnline(result.success);
       if (result.version) setGatewayVersion(result.version);
+      onGatewayHealthChange?.(result.success, result.version);
     } finally {
       setTestingGateway(false);
     }
@@ -238,6 +248,7 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
       const health = await testGatewayHealth(sanitized);
       setGatewayOnline(health.success);
       if (health.version) setGatewayVersion(health.version);
+      onGatewayHealthChange?.(health.success, health.version);
       if (health.success) {
         const updated = await syncWhatsAppInstanceFromGateway();
         onInstanceUpdated(updated);
@@ -265,6 +276,7 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
       ]);
       setGatewayOnline(health.success);
       if (health.version) setGatewayVersion(health.version);
+      onGatewayHealthChange?.(health.success, health.version);
       onInstanceUpdated(updated);
       if (updated.status === 'connected') {
         await syncAllWhatsAppConversationsAndHistory({ limit: 150 }).catch(() => null);
@@ -562,7 +574,7 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
               </div>
             )}
           </div>
-        ) : isQRCode && instance.qr_code_base64 ? (
+        ) : (isQRCode || isConnecting) && instance.qr_code_base64 ? (
           <div className="space-y-3.5 py-2 w-full flex flex-col items-center">
             <div className="bg-white p-3 rounded-2xl shadow-inner inline-block">
               <img

@@ -1026,6 +1026,10 @@ export async function syncWhatsAppInstanceFromGateway(): Promise<WhatsAppInstanc
     }
 
     if (check.status === 'connecting') {
+      // Se já estamos exibindo um QR Code aguardando leitura, NÃO sobrescreve para 'connecting' nem esconde o QR
+      if (current.status === 'qrcode' && current.qr_code_base64) {
+        return current;
+      }
       const updated: WhatsAppInstance = {
         ...current,
         instance_key: cfg.instanceName,
@@ -1315,11 +1319,37 @@ export async function saveWhatsAppInstance(instance: WhatsAppInstance): Promise<
   };
 
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('whatsapp_instances')
       .upsert(dbPayload, { onConflict: 'instance_key' })
       .select()
       .maybeSingle();
+
+    // Fallback automático caso a migration v2 (colunas extras) ainda não tenha sido aplicada no Supabase
+    if (error && (error.code === 'PGRST204' || String(error.message || '').includes('schema cache'))) {
+      const baseV1Payload = {
+        id: dbPayload.id,
+        name: dbPayload.name,
+        instance_key: dbPayload.instance_key,
+        phone_number: dbPayload.phone_number,
+        status: dbPayload.status,
+        qr_code_base64: dbPayload.qr_code_base64,
+        battery_level: dbPayload.battery_level,
+        is_plugged: dbPayload.is_plugged,
+        api_token: dbPayload.api_token,
+        webhook_url: dbPayload.webhook_url,
+        last_connected_at: dbPayload.last_connected_at,
+        last_disconnected_at: dbPayload.last_disconnected_at,
+        updated_at: dbPayload.updated_at
+      };
+      const retry = await supabase
+        .from('whatsapp_instances')
+        .upsert(baseV1Payload, { onConflict: 'instance_key' })
+        .select()
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (!error && data) {
       const merged: WhatsAppInstance = {
@@ -1649,11 +1679,44 @@ function buildSupabaseQueuePayload(item: WhatsAppQueueItem): Record<string, any>
 async function persistQueueItem(item: WhatsAppQueueItem): Promise<WhatsAppQueueItem> {
   try {
     const dbRow = buildSupabaseQueuePayload(item);
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('whatsapp_messages_queue')
       .upsert(dbRow, { onConflict: 'id' })
       .select()
       .maybeSingle();
+
+    if (error && (error.code === 'PGRST204' || String(error.message || '').includes('schema cache'))) {
+      const baseV1QueueRow = {
+        id: dbRow.id,
+        instance_id: dbRow.instance_id,
+        template_id: dbRow.template_id,
+        shipment_id: dbRow.shipment_id,
+        recipient_phone: dbRow.recipient_phone,
+        recipient_name: dbRow.recipient_name,
+        message_type: dbRow.message_type === 'sticker' ? 'image' : dbRow.message_type,
+        rendered_body: dbRow.rendered_body,
+        media_url: dbRow.media_url,
+        media_filename: dbRow.media_filename,
+        media_caption: dbRow.media_caption,
+        status: dbRow.status,
+        attempts: dbRow.attempts,
+        max_attempts: dbRow.max_attempts,
+        scheduled_for: dbRow.scheduled_for,
+        sent_at: dbRow.sent_at,
+        error_message: dbRow.error_message,
+        external_message_id: dbRow.external_message_id,
+        idempotency_key: dbRow.idempotency_key,
+        created_at: dbRow.created_at,
+        updated_at: dbRow.updated_at
+      };
+      const retry = await supabase
+        .from('whatsapp_messages_queue')
+        .upsert(baseV1QueueRow, { onConflict: 'id' })
+        .select()
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (!error && data) {
       const saved = { ...item, ...data } as WhatsAppQueueItem;
