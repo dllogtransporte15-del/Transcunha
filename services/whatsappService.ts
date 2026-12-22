@@ -90,8 +90,62 @@ export function getGatewayConfig(): WhatsAppGatewayConfig {
   };
 }
 
+const GATEWAY_CONFIG_INSTANCE_KEY = '__gateway_config__';
+const GATEWAY_CONFIG_ROW_ID = '00000000-0000-4000-8000-000000000001';
+
 let cloudGatewayHydrationPromise: Promise<WhatsAppGatewayConfig> | null = null;
 let cloudGatewayHydrated = false;
+let cloudAutoHealAttempted = false;
+
+/**
+ * Lê a configuração compartilhada diretamente do Supabase (priorizando a linha isolada
+ * em `whatsapp_instances` para evitar conflitos de escrita concorrente em `profile_permissions`,
+ * com fallback para `profile_permissions.permissions.whatsapp_gateway_config`).
+ */
+async function readGatewayConfigFromCloud(): Promise<WhatsAppGatewayConfig | null> {
+  // 1. Fonte primária isolada: linha dedicada em whatsapp_instances
+  try {
+    const { data, error } = await supabase
+      .from('whatsapp_instances')
+      .select('name, webhook_url, api_token')
+      .eq('instance_key', GATEWAY_CONFIG_INSTANCE_KEY)
+      .maybeSingle();
+
+    if (!error && data) {
+      const cleanUrl = String(data.webhook_url || '').trim().replace(/\/+$/, '');
+      const cleanKey = String(data.api_token || '').trim();
+      const cleanInstance = String(data.name || '').trim() || CLOUD_GATEWAY_DEFAULT.instanceName;
+      if (cleanUrl && !cleanUrl.includes('.up.railway.app') && cleanKey && cleanKey !== 'managed_by_server') {
+        return { url: cleanUrl, apiKey: cleanKey, instanceName: cleanInstance };
+      }
+    }
+  } catch (err) {
+    console.warn('[WhatsApp Gateway] Falha ao ler config em whatsapp_instances:', err);
+  }
+
+  // 2. Fonte secundária (fallback): profile_permissions.permissions.whatsapp_gateway_config
+  try {
+    const { data, error } = await supabase
+      .from('profile_permissions')
+      .select('permissions')
+      .eq('id', 1)
+      .maybeSingle();
+
+    const cloudCfg = (data?.permissions as any)?.whatsapp_gateway_config;
+    if (!error && cloudCfg && typeof cloudCfg === 'object') {
+      const cleanUrl = String(cloudCfg.url || '').trim().replace(/\/+$/, '');
+      const cleanKey = String(cloudCfg.apiKey || '').trim();
+      const cleanInstance = String(cloudCfg.instanceName || '').trim() || CLOUD_GATEWAY_DEFAULT.instanceName;
+      if (cleanUrl && !cleanUrl.includes('.up.railway.app') && cleanKey) {
+        return { url: cleanUrl, apiKey: cleanKey, instanceName: cleanInstance };
+      }
+    }
+  } catch (err) {
+    console.warn('[WhatsApp Gateway] Falha ao ler config em profile_permissions:', err);
+  }
+
+  return null;
+}
 
 /**
  * Carrega a configuração global do Gateway WhatsApp salva na nuvem (Supabase)
@@ -107,36 +161,15 @@ export async function hydrateGatewayConfigFromCloud(forceRefresh: boolean = fals
   }
 
   cloudGatewayHydrationPromise = (async () => {
-    try {
-      const { data, error } = await supabase
-        .from('profile_permissions')
-        .select('permissions')
-        .eq('id', 1)
-        .maybeSingle();
-
-      const cloudCfg = (data?.permissions as any)?.whatsapp_gateway_config;
-      if (!error && cloudCfg && typeof cloudCfg === 'object') {
-        const cleanUrl = String(cloudCfg.url || '').trim().replace(/\/+$/, '');
-        const cleanKey = String(cloudCfg.apiKey || '').trim();
-        const cleanInstance = String(cloudCfg.instanceName || '').trim() || CLOUD_GATEWAY_DEFAULT.instanceName;
-
-        if (cleanUrl && !cleanUrl.includes('.up.railway.app')) {
-          const synced: WhatsAppGatewayConfig = {
-            url: cleanUrl,
-            apiKey: cleanKey,
-            instanceName: cleanInstance
-          };
-          if (typeof window !== 'undefined') {
-            try {
-              localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify(synced));
-            } catch { /* ignore */ }
-          }
-          cloudGatewayHydrated = true;
-          return synced;
-        }
+    const cloudCfg = await readGatewayConfigFromCloud();
+    if (cloudCfg && cloudCfg.url && cloudCfg.apiKey) {
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify(cloudCfg));
+        } catch { /* ignore */ }
       }
-    } catch (err) {
-      console.warn('[WhatsApp Gateway] Falha ao carregar config compartilhada do Supabase:', err);
+      cloudGatewayHydrated = true;
+      return cloudCfg;
     }
 
     cloudGatewayHydrated = true;
@@ -151,7 +184,40 @@ export async function hydrateGatewayConfigFromCloud(forceRefresh: boolean = fals
 }
 
 /**
+ * Garante que a configuração do gateway (URL + API Key) foi hidratada da nuvem
+ * antes de qualquer chamada autenticada ao servidor WhatsApp.
+ */
+async function ensureGatewayConfig(): Promise<WhatsAppGatewayConfig> {
+  const current = getGatewayConfig();
+  if (cloudGatewayHydrated && current.url && current.apiKey) {
+    return current;
+  }
+  return hydrateGatewayConfigFromCloud(!current.url || !current.apiKey);
+}
+
+/**
+ * Se este dispositivo possui uma configuração VALIDADA (HTTP 200 autenticado) e a nuvem
+ * ainda não tem essa mesma configuração salva, sincroniza automaticamente em segundo plano.
+ */
+async function autoHealCloudGatewayConfigIfNeeded(verifiedCfg: WhatsAppGatewayConfig): Promise<void> {
+  if (cloudAutoHealAttempted || !verifiedCfg.url || !verifiedCfg.apiKey) return;
+  cloudAutoHealAttempted = true;
+  try {
+    const existingCloud = await readGatewayConfigFromCloud();
+    if (
+      !existingCloud ||
+      existingCloud.url !== verifiedCfg.url ||
+      existingCloud.apiKey !== verifiedCfg.apiKey ||
+      existingCloud.instanceName !== verifiedCfg.instanceName
+    ) {
+      await saveGatewayConfigToCloud(verifiedCfg);
+    }
+  } catch { /* ignore */ }
+}
+
+/**
  * Salva as configurações do servidor de Gateway localmente E na nuvem (Supabase)
+ * em dois locais seguros (linha isolada em whatsapp_instances + espelho em profile_permissions)
  * para funcionar automaticamente em todos os dispositivos e operadores autorizados.
  */
 export async function saveGatewayConfigToCloud(config: WhatsAppGatewayConfig): Promise<{ savedCloud: boolean; config: WhatsAppGatewayConfig }> {
@@ -164,6 +230,39 @@ export async function saveGatewayConfigToCloud(config: WhatsAppGatewayConfig): P
   saveGatewayConfig(sanitized);
   cloudGatewayHydrated = true;
 
+  let savedPrimary = false;
+  let savedMirror = false;
+
+  // 1. Gravação primária isolada em whatsapp_instances (sem risco de sobrescrita por outros módulos)
+  if (sanitized.url && sanitized.apiKey) {
+    try {
+      const { error: instErr } = await supabase
+        .from('whatsapp_instances')
+        .upsert(
+          {
+            id: GATEWAY_CONFIG_ROW_ID,
+            name: sanitized.instanceName,
+            instance_key: GATEWAY_CONFIG_INSTANCE_KEY,
+            status: 'connected',
+            api_token: sanitized.apiKey,
+            webhook_url: sanitized.url,
+            battery_level: 100,
+            is_plugged: true,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'instance_key' }
+        );
+      if (!instErr) {
+        savedPrimary = true;
+      } else {
+        console.warn('[WhatsApp Gateway] Não foi possível salvar config em whatsapp_instances:', instErr);
+      }
+    } catch (err) {
+      console.warn('[WhatsApp Gateway] Erro ao salvar config em whatsapp_instances:', err);
+    }
+  }
+
+  // 2. Espelho em profile_permissions (compatibilidade)
   try {
     const { data: existingRow } = await supabase
       .from('profile_permissions')
@@ -187,15 +286,20 @@ export async function saveGatewayConfigToCloud(config: WhatsAppGatewayConfig): P
       .upsert({ id: 1, permissions: currentPermissions });
 
     if (!error) {
-      broadcastWhatsAppEvent('gateway_config_updated', { config: sanitized }).catch(() => null);
-      return { savedCloud: true, config: sanitized };
+      savedMirror = true;
+    } else {
+      console.warn('[WhatsApp Gateway] Não foi possível salvar espelho em profile_permissions:', error);
     }
-    console.warn('[WhatsApp Gateway] Não foi possível salvar config global no Supabase:', error);
   } catch (err) {
-    console.warn('[WhatsApp Gateway] Erro ao salvar config global no Supabase:', err);
+    console.warn('[WhatsApp Gateway] Erro ao salvar espelho em profile_permissions:', err);
   }
 
-  return { savedCloud: false, config: sanitized };
+  const savedCloud = savedPrimary || savedMirror;
+  if (savedCloud) {
+    broadcastWhatsAppEvent('gateway_config_updated', { config: sanitized }).catch(() => null);
+  }
+
+  return { savedCloud, config: sanitized };
 }
 
 /**
@@ -589,9 +693,14 @@ export function getPossibleJids(phoneNumber: string): string[] {
  * - Suporta qualquer servidor configurado (Oracle Cloud Always Free, VPS, domínio próprio)
  *   ou variáveis de ambiente EVOLUTION_API_URL / EVOLUTION_API_KEY na Vercel.
  */
-async function fetchEvolution(endpoint: string, options: RequestInit = {}, overrideConfig?: WhatsAppGatewayConfig): Promise<Response> {
+async function fetchEvolution(
+  endpoint: string,
+  options: RequestInit = {},
+  overrideConfig?: WhatsAppGatewayConfig,
+  hasRetriedAuth: boolean = false
+): Promise<Response> {
   let cfg = overrideConfig || getGatewayConfig();
-  if (!overrideConfig && !cfg.url) {
+  if (!overrideConfig && (!cfg.url || !cfg.apiKey)) {
     cfg = await hydrateGatewayConfigFromCloud();
   }
   const cleanUrl = (cfg.url || '').trim().replace(/\/+$/, '');
@@ -616,6 +725,14 @@ async function fetchEvolution(endpoint: string, options: RequestInit = {}, overr
     });
     clearTimeout(proxyTimeout);
 
+    // Se recebeu 401/403 e não era um teste manual explícito, recarrega a chave mais recente da nuvem e tenta 1 vez
+    if ((proxyRes.status === 401 || proxyRes.status === 403) && !overrideConfig && !hasRetriedAuth) {
+      const freshCloudCfg = await hydrateGatewayConfigFromCloud(true);
+      if (freshCloudCfg.url && freshCloudCfg.apiKey && (freshCloudCfg.apiKey !== cfg.apiKey || freshCloudCfg.url !== cfg.url)) {
+        return fetchEvolution(endpoint, options, undefined, true);
+      }
+    }
+
     // Se o proxy respondeu normalmente (mesmo 400/401/404 da Evolution API), retorna a resposta real
     if (proxyRes.status !== 404 || !cleanUrl) {
       return proxyRes;
@@ -632,7 +749,7 @@ async function fetchEvolution(endpoint: string, options: RequestInit = {}, overr
 
   // 2. Fallback direto apenas se houver URL explícita configurada
   if (!cleanUrl) {
-    throw new Error('Servidor Evolution API não configurado. Informe a URL da Oracle Cloud/VPS ou defina EVOLUTION_API_URL na Vercel.');
+    throw new Error('Servidor Evolution API não configurado. Informe a URL do servidor Gateway ou defina EVOLUTION_API_URL na Vercel.');
   }
 
   const directController = new AbortController();
@@ -746,42 +863,66 @@ export async function configureInstanceWebhook(overrideWebhookUrl?: string): Pro
 }
 
 /**
- * Testa a conexão REAL com o servidor Gateway (Evolution API v2 - Oracle Cloud / VPS)
+ * Testa a conexão REAL e a validade da Chave de API com o servidor Gateway
  */
-export async function testGatewayHealth(config?: WhatsAppGatewayConfig): Promise<{ success: boolean; message: string; version?: string }> {
-  const cfg = config || getGatewayConfig();
+export async function testGatewayHealth(config?: WhatsAppGatewayConfig): Promise<{ success: boolean; message: string; version?: string; authFailed?: boolean }> {
+  const cfg = config || (await ensureGatewayConfig());
 
   try {
-    const res = await fetchEvolution('/', { method: 'GET' }, cfg);
-
-    if (res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const version = data?.version || data?.manager?.version || 'v2';
-      return {
-        success: true,
-        message: `Evolution API online e respondendo (${version})!`,
-        version
-      };
-    }
+    // 1. Verifica se o servidor HTTP está online
+    const res = await fetchEvolution('/', { method: 'GET' }, config);
 
     if (res.status === 401 || res.status === 403) {
       return {
         success: false,
+        authFailed: true,
         message: 'Chave de API (AUTHENTICATION_API_KEY) recusada pelo servidor (HTTP 401).'
       };
     }
 
-    const errData = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: errData?.error || `Servidor retornou HTTP ${res.status}: ${res.statusText}`
+      };
+    }
+
+    const data = await res.json().catch(() => ({}));
+    const version = data?.version || data?.manager?.version || 'v2';
+
+    // 2. Valida de verdade a AUTHENTICATION_API_KEY em um endpoint protegido
+    const authRes = await fetchEvolution(
+      `/instance/connectionState/${cfg.instanceName || 'transcunha_principal'}`,
+      { method: 'GET' },
+      config
+    ).catch(() => null);
+
+    if (authRes && (authRes.status === 401 || authRes.status === 403)) {
+      return {
+        success: false,
+        authFailed: true,
+        version,
+        message: 'Servidor online, mas a Chave de API (AUTHENTICATION_API_KEY) é inválida (HTTP 401). Confira a chave configurada na Render.'
+      };
+    }
+
+    // 3. Se validou com sucesso (200/404 autenticado) e o dispositivo tem URL + API Key locais, garante sincronização na nuvem
+    if (authRes && authRes.status !== 401 && authRes.status !== 403 && !config && cfg.url && cfg.apiKey) {
+      void autoHealCloudGatewayConfigIfNeeded(cfg);
+    }
+
     return {
-      success: false,
-      message: errData?.error || `Servidor retornou HTTP ${res.status}: ${res.statusText}`
+      success: true,
+      message: `Servidor Gateway online e chave autenticada (${version})!`,
+      version
     };
   } catch (err: any) {
     return {
       success: false,
       message: cfg.url
-        ? `Não foi possível acessar ${cfg.url}. Verifique se a VM na Oracle Cloud está ligada e as portas 80/443 estão liberadas.`
-        : 'Servidor Evolution API ainda não configurado. Informe a URL e a API Key da sua VM na Oracle Cloud.'
+        ? `Não foi possível acessar ${cfg.url}. Verifique se o servidor Gateway está online.`
+        : 'Servidor Gateway ainda não configurado. Informe a URL e a API Key do servidor.'
     };
   }
 }
@@ -827,7 +968,7 @@ async function fetchInstanceDetailsFromEvolution(cfg: WhatsAppGatewayConfig): Pr
  * Gera o QR Code oficial criptografado na Evolution API v2 para conectar qualquer WhatsApp
  */
 export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise<{ qrCode: string; instance: WhatsAppInstance; isRealGateway: boolean; warning?: string }> {
-  const cfg = getGatewayConfig();
+  const cfg = await ensureGatewayConfig();
   const current = await getWhatsAppInstance();
 
   try {
@@ -873,14 +1014,14 @@ export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise
       try {
         const qrDataRes = await fetchEvolution(`/instance/connect/${cfg.instanceName}`, {
           method: 'GET'
-        }, cfg).catch(() => null);
+        }).catch(() => null);
 
         if (qrDataRes && (qrDataRes.status === 401 || qrDataRes.status === 403)) {
           const updated: WhatsAppInstance = {
             ...current,
             instance_key: cfg.instanceName,
             status: 'disconnected',
-            connection_error: 'API Key inválida (HTTP 401). Verifique a chave em Servidor / Gateway.',
+            connection_error: 'API Key inválida (HTTP 401). Verifique a chave em Servidor Gateway.',
             updated_at: new Date().toISOString()
           };
           await saveWhatsAppInstance(updated);
@@ -888,7 +1029,7 @@ export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise
             qrCode: '',
             instance: updated,
             isRealGateway: false,
-            warning: 'Chave de API inválida (HTTP 401). Confira o AUTHENTICATION_API_KEY configurado na Oracle Cloud.'
+            warning: 'Chave de API inválida (HTTP 401). Confira o AUTHENTICATION_API_KEY em Servidor Gateway e clique em Salvar & Conectar.'
           };
         }
 
@@ -1057,11 +1198,11 @@ export async function checkGatewayConnectionStatus(): Promise<{
   battery?: number;
   reachable?: boolean;
 }> {
-  const cfg = getGatewayConfig();
+  const cfg = await ensureGatewayConfig();
   try {
     const res = await fetchEvolution(`/instance/connectionState/${cfg.instanceName}`, {
       method: 'GET'
-    }, cfg).catch(() => null);
+    }).catch(() => null);
 
     if (!res) {
       return { status: 'disconnected', reachable: false };
@@ -1071,11 +1212,16 @@ export async function checkGatewayConnectionStatus(): Promise<{
       return { status: 'disconnected', reachable: res.status !== 502 && res.status !== 504 };
     }
 
+    const activeCfg = getGatewayConfig();
+    if (activeCfg.url && activeCfg.apiKey) {
+      void autoHealCloudGatewayConfigIfNeeded(activeCfg);
+    }
+
     const data = await res.json().catch(() => ({}));
     const rawState = String(data?.instance?.state || data?.state || 'disconnected').toLowerCase();
 
     if (rawState === 'open' || rawState === 'connected') {
-      const details = await fetchInstanceDetailsFromEvolution(cfg);
+      const details = await fetchInstanceDetailsFromEvolution(activeCfg);
       return {
         status: 'connected',
         phone: details.phone,
@@ -1104,7 +1250,7 @@ export async function checkGatewayConnectionStatus(): Promise<{
  * Sincroniza o estado REAL da sessão entre Evolution API v2 e Supabase (sem mascarar desconexões)
  */
 export async function syncWhatsAppInstanceFromGateway(): Promise<WhatsAppInstance> {
-  const cfg = getGatewayConfig();
+  const cfg = await ensureGatewayConfig();
   const current = await getWhatsAppInstance();
   const nowIso = new Date().toISOString();
 
@@ -1316,7 +1462,11 @@ function initWARealtimeChannel(): ReturnType<typeof supabase.channel> {
       { event: '*', schema: 'public', table: 'whatsapp_instances' },
       (payload: any) => {
         if (payload.new) {
-          notifyLocalSubscribers('instance_status_changed', { instance: payload.new });
+          if (payload.new.instance_key === GATEWAY_CONFIG_INSTANCE_KEY) {
+            notifyLocalSubscribers('gateway_config_updated', {});
+          } else {
+            notifyLocalSubscribers('instance_status_changed', { instance: payload.new });
+          }
         }
       }
     );
@@ -3003,7 +3153,7 @@ export async function deleteWhatsAppChat(chatPhoneOrJid: string): Promise<void> 
  * Solicita código de pareamento numérico (Pairing Code de 8 dígitos) para QUALQUER número informado
  */
 export async function requestPairingCode(phoneNumber: string): Promise<{ code: string; success: boolean; message?: string }> {
-  const cfg = getGatewayConfig();
+  const cfg = await ensureGatewayConfig();
   const cleanPhone = sanitizePhoneNumber(phoneNumber);
   if (!cleanPhone || cleanPhone.length < 12) {
     return {

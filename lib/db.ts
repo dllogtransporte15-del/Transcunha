@@ -2554,7 +2554,17 @@ export async function saveProfilePermissions(permissions: ProfilePermissions): P
   try {
     const { data } = await supabase.from('profile_permissions').select('permissions').eq('id', 1).maybeSingle();
     const existing = (data?.permissions || {}) as Record<string, any>;
-    const preservedKeys = ['whatsapp_gateway_config', 'whatsapp_automation_rules', 'risk_query_options', 'client_branches'];
+    const preservedKeys = [
+      'whatsapp_gateway_config',
+      'whatsapp_automation_rules',
+      'risk_query_options',
+      'client_branches',
+      'client_extra_config',
+      'siga_config',
+      'siga_requests_list',
+      'rdo_requests_list',
+      'driver_last_locations'
+    ];
     for (const k of preservedKeys) {
       if (existing[k] !== undefined && mergedPermissions[k] === undefined) {
         mergedPermissions[k] = existing[k];

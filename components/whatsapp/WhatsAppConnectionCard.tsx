@@ -17,7 +17,9 @@ import {
   Copy,
   Check,
   Cloud,
-  Activity
+  Activity,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import type { WhatsAppInstance } from '../../types/whatsapp';
 import type { User } from '../../types';
@@ -60,7 +62,8 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
   const [showGatewayModal, setShowGatewayModal] = useState(false);
   const [activeGatewayTab, setActiveGatewayTab] = useState<'config' | 'oracle'>('config');
   const [gatewayConfig, setGatewayConfigState] = useState<WhatsAppGatewayConfig>(getGatewayConfig());
-  const [gatewayTestResult, setGatewayTestResult] = useState<{ success: boolean; message: string; version?: string } | null>(null);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [gatewayTestResult, setGatewayTestResult] = useState<{ success: boolean; message: string; version?: string; authFailed?: boolean } | null>(null);
   const [testingGateway, setTestingGateway] = useState(false);
   const [gatewayOnline, setGatewayOnline] = useState<boolean | null>(null);
   const [gatewayVersion, setGatewayVersion] = useState<string | null>(null);
@@ -78,11 +81,14 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
     hydrateGatewayConfigFromCloud(true).then(cloudCfg => {
       if (!active) return;
       setGatewayConfigState(cloudCfg);
-      testGatewayHealth(cloudCfg).then(res => {
+      testGatewayHealth().then(res => {
         if (!active) return;
         setGatewayOnline(res.success);
         if (res.version) setGatewayVersion(res.version);
         onGatewayHealthChange?.(res.success, res.version);
+        if (res.authFailed) {
+          setWarningMsg(res.message);
+        }
       });
 
       if (instanceStatusRef.current !== 'qrcode') {
@@ -244,17 +250,29 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
       apiKey: (gatewayConfig.apiKey || '').trim(),
       instanceName: (gatewayConfig.instanceName || '').trim() || 'transcunha_principal'
     };
-    const { savedCloud } = await saveGatewayConfigToCloud(sanitized);
     setGatewayConfigState(sanitized);
-    setShowGatewayModal(false);
-    setLoading(true);
-    setWarningMsg(null);
+    setTestingGateway(true);
+    setGatewayTestResult(null);
+
     try {
+      // 1. Valida URL + AUTHENTICATION_API_KEY antes de sobrescrever a configuração global na nuvem
       const health = await testGatewayHealth(sanitized);
+      setGatewayTestResult(health);
       setGatewayOnline(health.success);
       if (health.version) setGatewayVersion(health.version);
       onGatewayHealthChange?.(health.success, health.version);
-      if (health.success) {
+
+      if (!health.success) {
+        setWarningMsg(health.message);
+        return;
+      }
+
+      // 2. Chave autenticada com sucesso -> grava localmente e no banco compartilhado para todos os dispositivos
+      const { savedCloud } = await saveGatewayConfigToCloud(sanitized);
+      setShowGatewayModal(false);
+      setLoading(true);
+      setWarningMsg(null);
+      try {
         const updated = await syncWhatsAppInstanceFromGateway();
         onInstanceUpdated(updated);
         if (updated.status !== 'connected') {
@@ -262,14 +280,15 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
           onInstanceUpdated(qrRes.instance);
           setCountdown(40);
           if (qrRes.warning) setWarningMsg(qrRes.warning);
-        } else if (!savedCloud) {
+        }
+        if (!savedCloud) {
           setWarningMsg('Conectado neste computador, mas não foi possível salvar a configuração compartilhada no banco.');
         }
-      } else {
-        setWarningMsg(health.message);
+      } finally {
+        setLoading(false);
       }
     } finally {
-      setLoading(false);
+      setTestingGateway(false);
     }
   };
 
@@ -709,13 +728,28 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                     <label className="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
                       Chave de API (AUTHENTICATION_API_KEY)
                     </label>
-                    <input
-                      type="password"
-                      value={gatewayConfig.apiKey}
-                      onChange={(e) => setGatewayConfigState({ ...gatewayConfig, apiKey: e.target.value })}
-                      placeholder="Chave gerada pelo setup-oracle.sh"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-blue-500"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showApiKey ? 'text' : 'password'}
+                        name="wa_gateway_secret_key"
+                        autoComplete="new-password"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        data-no-uppercase="true"
+                        value={gatewayConfig.apiKey}
+                        onChange={(e) => setGatewayConfigState({ ...gatewayConfig, apiKey: e.target.value })}
+                        placeholder="Cole o AUTHENTICATION_API_KEY da Render"
+                        className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-blue-500 normal-case"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey(prev => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-1"
+                        title={showApiKey ? 'Ocultar chave' : 'Mostrar chave'}
+                      >
+                        {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
 
                   <div>

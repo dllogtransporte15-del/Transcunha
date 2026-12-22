@@ -95,13 +95,13 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
     try {
       setIsRefreshing(true);
       // Garante que a configuração compartilhada no Supabase seja carregada antes de consultar o gateway
-      const cloudCfg = await hydrateGatewayConfigFromCloud(true);
+      await hydrateGatewayConfigFromCloud(true);
       const [inst, q, tpls, rls, health] = await Promise.all([
         getWhatsAppInstance(),
         getWhatsAppQueue(),
         getWhatsAppTemplates(),
         getWhatsAppAutomationRules(),
-        testGatewayHealth(cloudCfg).catch(() => ({ success: false, message: 'Servidor Gateway inacessível', version: undefined }))
+        testGatewayHealth().catch(() => ({ success: false, message: 'Servidor Gateway inacessível', version: undefined }))
       ]);
       setInstance(inst);
       setQueue(q);
