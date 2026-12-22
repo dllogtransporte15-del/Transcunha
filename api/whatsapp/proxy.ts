@@ -51,8 +51,9 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    const headerTarget = String(req.headers['x-wa-target'] || '').trim();
-    const envTarget = String(process.env.EVOLUTION_API_URL || process.env.VITE_WA_GATEWAY_URL || '').trim();
+    const rawHeaderTarget = String(req.headers['x-wa-target'] || '').trim();
+    const headerTarget = rawHeaderTarget.includes('.up.railway.app') ? '' : rawHeaderTarget;
+    const envTarget = String(process.env.EVOLUTION_API_URL || '').trim();
     const targetBase = (headerTarget || envTarget).replace(/\/+$/, '');
 
     if (!targetBase || !isValidHttpUrl(targetBase)) {
@@ -61,8 +62,8 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    const headerKey = String(req.headers['apikey'] || '').trim();
-    const envKey = String(process.env.EVOLUTION_API_KEY || process.env.VITE_WA_GATEWAY_KEY || '').trim();
+    const headerKey = headerTarget ? String(req.headers['apikey'] || '').trim() : '';
+    const envKey = String(process.env.EVOLUTION_API_KEY || '').trim();
     const apiKey = headerKey || envKey;
 
     const targetUrl = `${targetBase}${endpoint === '/' ? '/' : endpoint}`;

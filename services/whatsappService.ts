@@ -52,9 +52,17 @@ export const CLOUD_GATEWAY_DEFAULT: WhatsAppGatewayConfig = {
  * Obtém as configurações do servidor de Gateway do WhatsApp (Evolution API v2 - Oracle Cloud / VPS)
  */
 export function getGatewayConfig(): WhatsAppGatewayConfig {
-  const envUrl = ((import.meta as any).env?.VITE_WA_GATEWAY_URL || '').trim().replace(/\/+$/, '');
-  const envKey = ((import.meta as any).env?.VITE_WA_GATEWAY_KEY || '').trim();
-  const envInstance = ((import.meta as any).env?.VITE_WA_INSTANCE_NAME || CLOUD_GATEWAY_DEFAULT.instanceName).trim();
+  const rawEnvUrl = ((import.meta as any).env?.VITE_WA_GATEWAY_URL || '').trim().replace(/\/+$/, '');
+  const rawEnvKey = ((import.meta as any).env?.VITE_WA_GATEWAY_KEY || '').trim();
+  const rawEnvInstance = ((import.meta as any).env?.VITE_WA_INSTANCE_NAME || '').trim();
+
+  // Ignora variáveis legadas antigas do Railway (deixando o proxy serverless /api/whatsapp/proxy usar EVOLUTION_API_URL/KEY da Vercel)
+  const isLegacyEnvRailway = rawEnvUrl.includes('.up.railway.app');
+  const envUrl = isLegacyEnvRailway ? '' : rawEnvUrl;
+  const envKey = isLegacyEnvRailway ? '' : rawEnvKey;
+  const envInstance = (!rawEnvInstance || rawEnvInstance === 'transcunha_matriz')
+    ? CLOUD_GATEWAY_DEFAULT.instanceName
+    : rawEnvInstance;
 
   const local = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_GATEWAY_CONFIG_KEY) : null;
   if (local) {
@@ -64,8 +72,7 @@ export function getGatewayConfig(): WhatsAppGatewayConfig {
       const savedKey = String(parsed?.apiKey || '').trim();
       const savedInstance = String(parsed?.instanceName || '').trim() || envInstance;
 
-      // Ignora URL legada desativada do Railway antigo se houver uma nova env configurada
-      const isLegacyDeadRailway = savedUrl.includes('evolution-api-production-e3eb.up.railway.app');
+      const isLegacyDeadRailway = savedUrl.includes('.up.railway.app');
       if (!isLegacyDeadRailway && savedUrl) {
         return {
           url: savedUrl,
