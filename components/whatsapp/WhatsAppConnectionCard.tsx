@@ -27,7 +27,8 @@ import {
   requestPairingCode,
   formatDisplayPhone,
   getGatewayConfig,
-  saveGatewayConfig,
+  hydrateGatewayConfigFromCloud,
+  saveGatewayConfigToCloud,
   testGatewayHealth,
   checkGatewayConnectionStatus,
   syncWhatsAppInstanceFromGateway,
@@ -71,25 +72,29 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
   const instanceStatusRef = useRef(instance.status);
   instanceStatusRef.current = instance.status;
 
-  // Checa saúde real do gateway e sincroniza status real ao abrir a tela
+  // Carrega config compartilhada do Supabase, checa saúde real do gateway e sincroniza status real ao abrir a tela
   useEffect(() => {
     let active = true;
-    testGatewayHealth().then(res => {
+    hydrateGatewayConfigFromCloud(true).then(cloudCfg => {
       if (!active) return;
-      setGatewayOnline(res.success);
-      if (res.version) setGatewayVersion(res.version);
-      onGatewayHealthChange?.(res.success, res.version);
-    });
-
-    if (instanceStatusRef.current !== 'qrcode') {
-      syncWhatsAppInstanceFromGateway().then(updated => {
+      setGatewayConfigState(cloudCfg);
+      testGatewayHealth(cloudCfg).then(res => {
         if (!active) return;
-        onInstanceUpdated(updated);
-        if (updated.connection_error && updated.status !== 'connected') {
-          setWarningMsg(updated.connection_error);
-        }
-      }).catch(() => null);
-    }
+        setGatewayOnline(res.success);
+        if (res.version) setGatewayVersion(res.version);
+        onGatewayHealthChange?.(res.success, res.version);
+      });
+
+      if (instanceStatusRef.current !== 'qrcode') {
+        syncWhatsAppInstanceFromGateway().then(updated => {
+          if (!active) return;
+          onInstanceUpdated(updated);
+          if (updated.connection_error && updated.status !== 'connected') {
+            setWarningMsg(updated.connection_error);
+          }
+        }).catch(() => null);
+      }
+    });
 
     // Heartbeat de status real a cada 25s (pausado enquanto exibe QR Code para não interromper a leitura)
     const heartbeat = setInterval(() => {
@@ -239,7 +244,7 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
       apiKey: (gatewayConfig.apiKey || '').trim(),
       instanceName: (gatewayConfig.instanceName || '').trim() || 'transcunha_principal'
     };
-    saveGatewayConfig(sanitized);
+    const { savedCloud } = await saveGatewayConfigToCloud(sanitized);
     setGatewayConfigState(sanitized);
     setShowGatewayModal(false);
     setLoading(true);
@@ -257,6 +262,8 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
           onInstanceUpdated(qrRes.instance);
           setCountdown(40);
           if (qrRes.warning) setWarningMsg(qrRes.warning);
+        } else if (!savedCloud) {
+          setWarningMsg('Conectado neste computador, mas não foi possível salvar a configuração compartilhada no banco.');
         }
       } else {
         setWarningMsg(health.message);
@@ -637,10 +644,10 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-black text-slate-900 dark:text-white">
-                    Servidor Evolution API v2 (Oracle Cloud 24/7 Grátis)
+                    Servidor Gateway WhatsApp (Sincronizado na Nuvem)
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Configure a URL HTTPS e a API Key da sua VM para manter o WhatsApp conectado 24h.
+                    Ao salvar aqui, a configuração fica gravada no banco para todos os dispositivos e operadores autorizados.
                   </p>
                 </div>
               </div>

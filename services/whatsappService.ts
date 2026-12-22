@@ -90,8 +90,116 @@ export function getGatewayConfig(): WhatsAppGatewayConfig {
   };
 }
 
+let cloudGatewayHydrationPromise: Promise<WhatsAppGatewayConfig> | null = null;
+let cloudGatewayHydrated = false;
+
 /**
- * Salva as configurações do servidor de Gateway do WhatsApp
+ * Carrega a configuração global do Gateway WhatsApp salva na nuvem (Supabase)
+ * para que qualquer operador autorizado em qualquer dispositivo/navegador
+ * já abra com o servidor e instância configurados automaticamente.
+ */
+export async function hydrateGatewayConfigFromCloud(forceRefresh: boolean = false): Promise<WhatsAppGatewayConfig> {
+  if (cloudGatewayHydrated && !forceRefresh) {
+    return getGatewayConfig();
+  }
+  if (cloudGatewayHydrationPromise && !forceRefresh) {
+    return cloudGatewayHydrationPromise;
+  }
+
+  cloudGatewayHydrationPromise = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from('profile_permissions')
+        .select('permissions')
+        .eq('id', 1)
+        .maybeSingle();
+
+      const cloudCfg = (data?.permissions as any)?.whatsapp_gateway_config;
+      if (!error && cloudCfg && typeof cloudCfg === 'object') {
+        const cleanUrl = String(cloudCfg.url || '').trim().replace(/\/+$/, '');
+        const cleanKey = String(cloudCfg.apiKey || '').trim();
+        const cleanInstance = String(cloudCfg.instanceName || '').trim() || CLOUD_GATEWAY_DEFAULT.instanceName;
+
+        if (cleanUrl && !cleanUrl.includes('.up.railway.app')) {
+          const synced: WhatsAppGatewayConfig = {
+            url: cleanUrl,
+            apiKey: cleanKey,
+            instanceName: cleanInstance
+          };
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify(synced));
+            } catch { /* ignore */ }
+          }
+          cloudGatewayHydrated = true;
+          return synced;
+        }
+      }
+    } catch (err) {
+      console.warn('[WhatsApp Gateway] Falha ao carregar config compartilhada do Supabase:', err);
+    }
+
+    cloudGatewayHydrated = true;
+    return getGatewayConfig();
+  })();
+
+  try {
+    return await cloudGatewayHydrationPromise;
+  } finally {
+    cloudGatewayHydrationPromise = null;
+  }
+}
+
+/**
+ * Salva as configurações do servidor de Gateway localmente E na nuvem (Supabase)
+ * para funcionar automaticamente em todos os dispositivos e operadores autorizados.
+ */
+export async function saveGatewayConfigToCloud(config: WhatsAppGatewayConfig): Promise<{ savedCloud: boolean; config: WhatsAppGatewayConfig }> {
+  const sanitized: WhatsAppGatewayConfig = {
+    url: (config.url || '').trim().replace(/\/+$/, ''),
+    apiKey: (config.apiKey || '').trim(),
+    instanceName: (config.instanceName || '').trim() || 'transcunha_principal'
+  };
+
+  saveGatewayConfig(sanitized);
+  cloudGatewayHydrated = true;
+
+  try {
+    const { data: existingRow } = await supabase
+      .from('profile_permissions')
+      .select('permissions')
+      .eq('id', 1)
+      .maybeSingle();
+
+    const currentPermissions = (existingRow?.permissions && typeof existingRow.permissions === 'object')
+      ? { ...(existingRow.permissions as Record<string, any>) }
+      : {};
+
+    currentPermissions.whatsapp_gateway_config = {
+      url: sanitized.url,
+      apiKey: sanitized.apiKey,
+      instanceName: sanitized.instanceName,
+      updatedAt: new Date().toISOString()
+    };
+
+    const { error } = await supabase
+      .from('profile_permissions')
+      .upsert({ id: 1, permissions: currentPermissions });
+
+    if (!error) {
+      broadcastWhatsAppEvent('gateway_config_updated', { config: sanitized }).catch(() => null);
+      return { savedCloud: true, config: sanitized };
+    }
+    console.warn('[WhatsApp Gateway] Não foi possível salvar config global no Supabase:', error);
+  } catch (err) {
+    console.warn('[WhatsApp Gateway] Erro ao salvar config global no Supabase:', err);
+  }
+
+  return { savedCloud: false, config: sanitized };
+}
+
+/**
+ * Salva as configurações do servidor de Gateway do WhatsApp no navegador local
  */
 export function saveGatewayConfig(config: WhatsAppGatewayConfig): void {
   const sanitized: WhatsAppGatewayConfig = {
@@ -482,7 +590,10 @@ export function getPossibleJids(phoneNumber: string): string[] {
  *   ou variáveis de ambiente EVOLUTION_API_URL / EVOLUTION_API_KEY na Vercel.
  */
 async function fetchEvolution(endpoint: string, options: RequestInit = {}, overrideConfig?: WhatsAppGatewayConfig): Promise<Response> {
-  const cfg = overrideConfig || getGatewayConfig();
+  let cfg = overrideConfig || getGatewayConfig();
+  if (!overrideConfig && !cfg.url) {
+    cfg = await hydrateGatewayConfigFromCloud();
+  }
   const cleanUrl = (cfg.url || '').trim().replace(/\/+$/, '');
   const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 
@@ -1555,6 +1666,25 @@ function normalizeRule(raw: any): WhatsAppAutomationRule {
   };
 }
 
+async function saveRulesToSharedSettings(rules: WhatsAppAutomationRule[]): Promise<void> {
+  try {
+    const { data: existingRow } = await supabase
+      .from('profile_permissions')
+      .select('permissions')
+      .eq('id', 1)
+      .maybeSingle();
+
+    const currentPermissions = (existingRow?.permissions && typeof existingRow.permissions === 'object')
+      ? { ...(existingRow.permissions as Record<string, any>) }
+      : {};
+
+    currentPermissions.whatsapp_automation_rules = rules;
+    await supabase.from('profile_permissions').upsert({ id: 1, permissions: currentPermissions });
+  } catch (err) {
+    console.warn('[WhatsApp Rules] Falha ao sincronizar regras em profile_permissions:', err);
+  }
+}
+
 export async function getWhatsAppAutomationRules(): Promise<WhatsAppAutomationRule[]> {
   try {
     const { data, error } = await supabase
@@ -1570,8 +1700,25 @@ export async function getWhatsAppAutomationRules(): Promise<WhatsAppAutomationRu
       return normalized;
     }
   } catch (err) {
-    console.warn('Usando regras locais de disparo automático:', err);
+    console.warn('Tabela whatsapp_automation_rules indisponível, checando config compartilhada:', err);
   }
+
+  // Fallback nuvem compartilhado em profile_permissions (funciona em todos os dispositivos mesmo antes da migration v2)
+  try {
+    const { data, error } = await supabase
+      .from('profile_permissions')
+      .select('permissions')
+      .eq('id', 1)
+      .maybeSingle();
+    const sharedRules = (data?.permissions as any)?.whatsapp_automation_rules;
+    if (!error && Array.isArray(sharedRules) && sharedRules.length > 0) {
+      const normalized = sharedRules.map(normalizeRule);
+      try {
+        localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(normalized));
+      } catch { /* ignore */ }
+      return normalized;
+    }
+  } catch { /* ignore */ }
 
   if (typeof window !== 'undefined') {
     const local = localStorage.getItem(STORAGE_RULES_KEY);
@@ -1598,31 +1745,20 @@ export async function saveWhatsAppAutomationRule(rule: WhatsAppAutomationRule): 
     updated_at: new Date().toISOString()
   });
 
-  try {
-    const { data, error } = await supabase
-      .from('whatsapp_automation_rules')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
-
-    if (!error && data) {
-      const saved = normalizeRule(data);
-      const current = await getWhatsAppAutomationRules();
-      const updated = current.some(r => r.id === saved.id)
-        ? current.map(r => (r.id === saved.id ? saved : r))
-        : [...current, saved];
-      localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(updated));
-      broadcastWhatsAppEvent('rules_updated', { rules: updated });
-      return saved;
-    }
-  } catch (err) {
-    console.warn('Erro ao salvar regra no Supabase, mantendo local:', err);
-  }
-
   const current = await getWhatsAppAutomationRules();
   const updated = current.some(r => r.id === payload.id)
     ? current.map(r => (r.id === payload.id ? payload : r))
     : [...current, payload];
+
+  try {
+    await supabase
+      .from('whatsapp_automation_rules')
+      .upsert(payload, { onConflict: 'id' });
+  } catch (err) {
+    console.warn('Tabela whatsapp_automation_rules ainda não criada, salvando em config compartilhada:', err);
+  }
+
+  await saveRulesToSharedSettings(updated);
   localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(updated));
   broadcastWhatsAppEvent('rules_updated', { rules: updated });
   return payload;
@@ -1644,6 +1780,7 @@ export async function deleteWhatsAppAutomationRule(ruleId: string): Promise<void
 
   const current = await getWhatsAppAutomationRules();
   const updated = current.filter(r => r.id !== ruleId);
+  await saveRulesToSharedSettings(updated);
   localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(updated));
   broadcastWhatsAppEvent('rules_updated', { rules: updated });
 }

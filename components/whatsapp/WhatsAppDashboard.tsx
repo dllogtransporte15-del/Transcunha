@@ -16,6 +16,7 @@ import {
 import type { WhatsAppInstance, WhatsAppTemplate, WhatsAppQueueItem, WhatsAppAutomationRule } from '../../types/whatsapp';
 import { 
   getWhatsAppInstance, 
+  hydrateGatewayConfigFromCloud,
   syncWhatsAppInstanceFromGateway,
   getWhatsAppTemplates, 
   getWhatsAppQueue, 
@@ -51,6 +52,7 @@ export const WhatsAppDashboard: React.FC<WhatsAppDashboardProps> = ({ currentUse
   const loadAllData = async () => {
     setLoading(true);
     try {
+      await hydrateGatewayConfigFromCloud(true);
       const [instData, tplData, queueData, rulesData] = await Promise.all([
         getWhatsAppInstance(),
         getWhatsAppTemplates(),

@@ -4,6 +4,7 @@ import {
   getWhatsAppTemplates, 
   getWhatsAppAutomationRules,
   getWhatsAppInstance,
+  hydrateGatewayConfigFromCloud,
   enqueueAndDispatchMessage, 
   sanitizePhoneNumber 
 } from './whatsappService';
@@ -495,6 +496,9 @@ export async function dispatchShipmentWhatsAppTrigger(
     if (!triggerDef) {
       return { success: false, dispatchedItems: 0, error: `Gatilho "${trigger}" não reconhecido.` };
     }
+
+    // 0. Garante que as configurações compartilhadas do servidor WhatsApp estejam carregadas na nuvem
+    await hydrateGatewayConfigFromCloud();
 
     // 1. Consulta regras de locais/etapas configuradas pelo usuário
     let matchedRule: WhatsAppAutomationRule | undefined;

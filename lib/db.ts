@@ -2549,7 +2549,20 @@ export async function insertShipment(shipment: Shipment): Promise<void> {
 }
 
 export async function saveProfilePermissions(permissions: ProfilePermissions): Promise<void> {
-  const { error } = await supabase.from('profile_permissions').upsert({ id: 1, permissions });
+  // Preserva chaves auxiliares compartilhadas salvas no JSONB (ex.: gateway WhatsApp, regras, opções de risco, filiais)
+  let mergedPermissions: any = { ...permissions };
+  try {
+    const { data } = await supabase.from('profile_permissions').select('permissions').eq('id', 1).maybeSingle();
+    const existing = (data?.permissions || {}) as Record<string, any>;
+    const preservedKeys = ['whatsapp_gateway_config', 'whatsapp_automation_rules', 'risk_query_options', 'client_branches'];
+    for (const k of preservedKeys) {
+      if (existing[k] !== undefined && mergedPermissions[k] === undefined) {
+        mergedPermissions[k] = existing[k];
+      }
+    }
+  } catch { /* ignore */ }
+
+  const { error } = await supabase.from('profile_permissions').upsert({ id: 1, permissions: mergedPermissions });
   if (error) throw error;
 }
 

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   getWhatsAppInstance,
+  hydrateGatewayConfigFromCloud,
   syncWhatsAppInstanceFromGateway,
   enqueueWhatsAppMessage,
   getWhatsAppQueue,
@@ -93,12 +94,14 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
   const loadData = async () => {
     try {
       setIsRefreshing(true);
+      // Garante que a configuração compartilhada no Supabase seja carregada antes de consultar o gateway
+      const cloudCfg = await hydrateGatewayConfigFromCloud(true);
       const [inst, q, tpls, rls, health] = await Promise.all([
         getWhatsAppInstance(),
         getWhatsAppQueue(),
         getWhatsAppTemplates(),
         getWhatsAppAutomationRules(),
-        testGatewayHealth().catch(() => ({ success: false, message: 'Servidor Gateway inacessível', version: undefined }))
+        testGatewayHealth(cloudCfg).catch(() => ({ success: false, message: 'Servidor Gateway inacessível', version: undefined }))
       ]);
       setInstance(inst);
       setQueue(q);
@@ -126,6 +129,9 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
       }
       if (event === 'rules_updated' && payload?.rules) {
         setRules(payload.rules);
+      }
+      if (event === 'gateway_config_updated') {
+        loadData();
       }
       if (event === 'message_sent' || event === 'message_queued') {
         getWhatsAppQueue().then(setQueue);
