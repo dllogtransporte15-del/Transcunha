@@ -8,8 +8,10 @@ import makeWASocket, {
   BufferJSON,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   initAuthCreds,
   makeCacheableSignalKeyStore,
+  proto,
   useMultiFileAuthState
 } from '@whiskeysockets/baileys';
 
@@ -102,7 +104,9 @@ async function usePostgresAuthState(instanceKey) {
             ids.map(async (id) => {
               let value = await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
-                value = value;
+                value = typeof proto?.Message?.AppStateSyncKeyData?.create === 'function'
+                  ? proto.Message.AppStateSyncKeyData.create(value)
+                  : proto.Message.AppStateSyncKeyData.fromObject(value);
               }
               result[id] = value;
             })
@@ -199,21 +203,30 @@ async function startInstance(instanceKey) {
 
   try {
     const { state, saveCreds } = await usePostgresAuthState(instanceKey);
-    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] }));
+    let version;
+    try {
+      const waRes = typeof fetchLatestWaWebVersion === 'function'
+        ? await fetchLatestWaWebVersion({})
+        : await fetchLatestBaileysVersion();
+      version = waRes?.version;
+    } catch {
+      const fallbackRes = await fetchLatestBaileysVersion().catch(() => null);
+      version = fallbackRes?.version;
+    }
 
     const sock = makeWASocket({
-      version,
+      ...(version ? { version } : {}),
       auth: {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, logger)
       },
       printQRInTerminal: false,
       logger,
-      browser: ['Transcunha Logistica', 'Chrome', '128.0.0'],
+      browser: ['Ubuntu', 'Chrome', '22.04.0'],
       markOnlineOnConnect: false,
       syncFullHistory: false,
-      connectTimeoutMs: 30000,
-      defaultQueryTimeoutMs: 25000
+      connectTimeoutMs: 45000,
+      defaultQueryTimeoutMs: 60000
     });
 
     rec.sock = sock;
@@ -560,6 +573,7 @@ const server = http.createServer(async (req, res) => {
       const text = String(body.text || '').trim();
       if (!text) return sendJson(res, 400, { error: 'Texto da mensagem vazio.' });
 
+      console.log(`[Gateway] Enviando texto de ${rec.name} para ${jid}...`);
       const sent = await rec.sock.sendMessage(jid, { text });
       return sendJson(res, 201, { key: sent?.key, messageId: sent?.key?.id, status: 'SENT' });
     }
