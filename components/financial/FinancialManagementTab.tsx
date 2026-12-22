@@ -463,6 +463,8 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
     // =========================================================================
     const recBoletoAberto: TreasuryAuditItem[] = [];
     const recFaturaAberto: TreasuryAuditItem[] = [];
+    const recBoletoVencido: TreasuryAuditItem[] = [];
+    const recFaturaVencido: TreasuryAuditItem[] = [];
     const recBoletoPago: TreasuryAuditItem[] = [];
     const recFaturaPago: TreasuryAuditItem[] = [];
     let prevReceivedTotal = 0;
@@ -548,6 +550,12 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       } else if (inPrevPeriod(refDate) && isReceived) {
         prevReceivedTotal += amount;
       }
+
+      // Vencidos do Contas a Receber (alerta imediato para qualquer boleto/fatura vencido até o fim do período)
+      if (controlStatus === 'VENCIDO' && (!refDate || refDate <= endDate)) {
+        if (isBoleto) recBoletoVencido.push(auditEntry);
+        else recFaturaVencido.push(auditEntry);
+      }
     }
 
     // 2. Transações manuais de Receita (type === 'receivable')
@@ -591,6 +599,11 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       } else if (inPrevPeriod(txDate) && isReceived) {
         prevReceivedTotal += amt;
       }
+
+      if (isOverdueTx && (!txDueDate || txDueDate <= endDate)) {
+        if (isBoleto) recBoletoVencido.push(auditEntry);
+        else recFaturaVencido.push(auditEntry);
+      }
     }
 
     const sumItems = (arr: TreasuryAuditItem[]) => Number(arr.reduce((s, i) => s + (i.amount || 0), 0).toFixed(2));
@@ -598,6 +611,10 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
     const totalReceberBoleto = sumItems(recBoletoAberto);
     const totalReceberFatura = sumItems(recFaturaAberto);
     const totalReceberGeral = Number((totalReceberBoleto + totalReceberFatura).toFixed(2));
+
+    const totalReceberBoletoVencido = sumItems(recBoletoVencido);
+    const totalReceberFaturaVencido = sumItems(recFaturaVencido);
+    const totalReceberVencidoGeral = Number((totalReceberBoletoVencido + totalReceberFaturaVencido).toFixed(2));
 
     const totalRecebidoBoleto = sumItems(recBoletoPago);
     const totalRecebidoFatura = sumItems(recFaturaPago);
@@ -910,11 +927,16 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       // Recebíveis
       recBoletoAberto,
       recFaturaAberto,
+      recBoletoVencido,
+      recFaturaVencido,
       recBoletoPago,
       recFaturaPago,
       totalReceberBoleto,
       totalReceberFatura,
       totalReceberGeral,
+      totalReceberBoletoVencido,
+      totalReceberFaturaVencido,
+      totalReceberVencidoGeral,
       totalRecebidoBoleto,
       totalRecebidoFatura,
       totalRecebidoGeral,
@@ -1110,15 +1132,18 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                         { label: 'A Receber em Aberto (Boletos)', value: fmtCurrency(calc.totalReceberBoleto) },
                         { label: 'A Receber em Aberto (Faturas)', value: fmtCurrency(calc.totalReceberFatura) },
                         { label: 'Total a Receber em Aberto', value: fmtCurrency(calc.totalReceberGeral), isTotal: true },
+                        { label: 'Total de Boletos Vencidos (Contas a Receber)', value: fmtCurrency(calc.totalReceberBoletoVencido) },
+                        { label: 'Total de Faturas Vencidas (Contas a Receber)', value: fmtCurrency(calc.totalReceberFaturaVencido) },
+                        { label: 'Total Vencido a Receber (Boletos + Faturas)', value: fmtCurrency(calc.totalReceberVencidoGeral) },
                         { label: 'Total Recebido no Período (Boletos + Faturas)', value: fmtCurrency(calc.totalRecebidoGeral), isTotal: true },
                       ],
                     },
                     {
                       sectionTitle: 'Bloco C — Contas a Pagar (Vencidos & A Vencer)',
                       rows: [
-                        { label: 'Total Vencido (Boletos)', value: fmtCurrency(calc.totalVencidoBoleto) },
-                        { label: 'Total Vencido (Faturas)', value: fmtCurrency(calc.totalVencidoFatura) },
-                        { label: 'Total Vencido Geral', value: fmtCurrency(calc.totalVencidoGeral) },
+                        { label: 'Boletos a Pagar Vencidos', value: fmtCurrency(calc.totalVencidoBoleto) },
+                        { label: 'Faturas / Guias a Pagar Vencidas', value: fmtCurrency(calc.totalVencidoFatura) },
+                        { label: 'Total Vencido a Pagar Geral', value: fmtCurrency(calc.totalVencidoGeral) },
                         { label: 'Total a Vencer (Boletos + Faturas)', value: fmtCurrency(calc.totalAVencer) },
                         { label: 'Total Geral a Pagar em Aberto', value: fmtCurrency(calc.totalGeralAPagar), isTotal: true },
                       ],
@@ -1628,6 +1653,12 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                   <span className="text-[10px] text-slate-400">Clique em qualquer card para auditar os títulos</span>
                 </div>
               </div>
+              {calc.totalReceberVencidoGeral > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/40 animate-pulse">
+                  <AlertTriangle className="w-3 h-3" />
+                  {calc.recBoletoVencido.length + calc.recFaturaVencido.length} título(s) vencido(s)
+                </span>
+              )}
             </div>
 
             {/* Subgrupo 1: A Receber (Em Aberto) */}
@@ -1703,7 +1734,64 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
               </div>
             </div>
 
-            {/* Subgrupo 2: Já Recebido (Baixado no Caixa) */}
+            {/* Subgrupo 2: Vencidos em Atraso (Contas a Receber) */}
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 block">
+                Vencidos em Atraso (Contas a Receber)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  type="button"
+                  onClick={() => openAudit('Total de Boletos Vencidos', 'Boletos do Contas a Receber vencidos e sem baixa', 'rose', calc.recBoletoVencido)}
+                  className="text-left p-3.5 rounded-2xl bg-rose-50/60 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-800/70 hover:border-rose-500 transition-all cursor-pointer"
+                >
+                  <span className="text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 block">
+                    Total de Boletos Vencidos
+                  </span>
+                  <span className="text-lg font-black text-rose-700 dark:text-rose-300 mt-1 block">
+                    {fmtCurrency(calc.totalReceberBoletoVencido)}
+                  </span>
+                  <span className="text-[10px] text-rose-500/80">{calc.recBoletoVencido.length} boleto(s) vencido(s)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openAudit('Total de Faturas Vencidas', 'Faturas do Contas a Receber vencidas e sem baixa', 'rose', calc.recFaturaVencido)}
+                  className="text-left p-3.5 rounded-2xl bg-rose-50/60 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-800/70 hover:border-rose-500 transition-all cursor-pointer"
+                >
+                  <span className="text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 block">
+                    Total de Faturas Vencidas
+                  </span>
+                  <span className="text-lg font-black text-rose-700 dark:text-rose-300 mt-1 block">
+                    {fmtCurrency(calc.totalReceberFaturaVencido)}
+                  </span>
+                  <span className="text-[10px] text-rose-500/80">{calc.recFaturaVencido.length} fatura(s) vencida(s)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAudit('Total Vencido a Receber (Boleto + Fatura)', 'Todos os títulos do Contas a Receber vencidos', 'rose', [
+                      ...calc.recBoletoVencido,
+                      ...calc.recFaturaVencido,
+                    ])
+                  }
+                  className="text-left p-3.5 rounded-2xl bg-rose-600 text-white shadow-sm hover:bg-rose-500 transition-all cursor-pointer"
+                >
+                  <span className="text-[10px] font-black uppercase text-rose-100 block">
+                    Total Vencido a Receber (Boleto + Fatura)
+                  </span>
+                  <span className="text-xl font-black text-white mt-1 block">
+                    {fmtCurrency(calc.totalReceberVencidoGeral)}
+                  </span>
+                  <span className="text-[10px] text-rose-100/85">
+                    {calc.recBoletoVencido.length + calc.recFaturaVencido.length} título(s) em atraso
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Subgrupo 3: Já Recebido (Baixado no Caixa) */}
             <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">
                 Já Recebido (Baixado no Caixa)
@@ -1788,11 +1876,11 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
                 type="button"
-                onClick={() => openAudit('Total Vencido (Boletos)', 'Boletos vencidos e não baixados', 'rose', calc.vencidosBoleto)}
+                onClick={() => openAudit('Boletos a Pagar Vencidos', 'Boletos do Contas a Pagar vencidos e não baixados', 'rose', calc.vencidosBoleto)}
                 className="text-left p-3.5 rounded-2xl bg-rose-50/60 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-800/70 hover:border-rose-500 transition-all cursor-pointer"
               >
                 <span className="text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 block">
-                  Total Vencido (Boletos)
+                  Boletos a Pagar Vencidos
                 </span>
                 <span className="text-lg font-black text-rose-700 dark:text-rose-300 mt-1 block">
                   {fmtCurrency(calc.totalVencidoBoleto)}
@@ -1802,11 +1890,11 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
               <button
                 type="button"
-                onClick={() => openAudit('Total Vencido (Faturas)', 'Faturas e guias vencidas e não baixadas', 'rose', calc.vencidosFatura)}
+                onClick={() => openAudit('Faturas / Guias a Pagar Vencidas', 'Faturas e guias do Contas a Pagar vencidas e não baixadas', 'rose', calc.vencidosFatura)}
                 className="text-left p-3.5 rounded-2xl bg-rose-50/60 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-800/70 hover:border-rose-500 transition-all cursor-pointer"
               >
                 <span className="text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 block">
-                  Total Vencido (Faturas / Guias)
+                  Faturas / Guias a Pagar Vencidas
                 </span>
                 <span className="text-lg font-black text-rose-700 dark:text-rose-300 mt-1 block">
                   {fmtCurrency(calc.totalVencidoFatura)}
@@ -1817,7 +1905,7 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  openAudit('Total Vencido (Boleto + Fatura)', 'Todos os títulos vencidos em aberto', 'rose', [
+                  openAudit('Total Vencido a Pagar (Boleto + Fatura)', 'Todos os títulos do Contas a Pagar vencidos em aberto', 'rose', [
                     ...calc.vencidosBoleto,
                     ...calc.vencidosFatura,
                   ])
@@ -1825,7 +1913,7 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                 className="text-left p-3.5 rounded-2xl bg-rose-600 text-white shadow-sm hover:bg-rose-500 transition-all cursor-pointer"
               >
                 <span className="text-[10px] font-black uppercase text-rose-100 block">
-                  Total Vencido (Boleto + Fatura)
+                  Total Vencido a Pagar (Boleto + Fatura)
                 </span>
                 <span className="text-xl font-black text-white mt-1 block">
                   {fmtCurrency(calc.totalVencidoGeral)}
