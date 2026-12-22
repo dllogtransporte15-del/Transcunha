@@ -45,6 +45,9 @@ export interface WhatsAppInstance {
   name: string;
   instance_key: string;
   phone_number?: string;
+  profile_name?: string;
+  profile_pic_url?: string;
+  gateway_url?: string;
   status: WhatsAppConnectionStatus;
   qr_code_base64?: string;
   battery_level?: number;
@@ -53,8 +56,40 @@ export interface WhatsAppInstance {
   webhook_url?: string;
   last_connected_at?: string;
   last_disconnected_at?: string;
-  /** Quando true, o sistema nunca sobrescreve o status com 'disconnected' durante sync automático */
+  last_heartbeat_at?: string;
+  connection_error?: string;
+  auto_reconnect?: boolean;
+  /** @deprecated Mantido apenas por compatibilidade de leitura; o sistema agora usa sempre o status real do Gateway */
   always_online_mode?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type WhatsAppAutomationModule = 'shipments' | 'loads' | 'risk' | 'financial' | 'custom';
+
+export type WhatsAppRecipientMode = 'driver' | 'client' | 'whatsapp_group' | 'fixed_phones' | 'driver_and_group';
+
+export interface WhatsAppAutomationRule {
+  id: string;
+  name: string;
+  description?: string;
+  is_active: boolean;
+  module: WhatsAppAutomationModule;
+  trigger_event: WhatsAppTriggerEvent;
+  /** Nome da instância remetente; vazio/undefined = usa o WhatsApp principal conectado */
+  instance_key?: string;
+  template_id?: string;
+  recipient_mode: WhatsAppRecipientMode;
+  /** Lista vazia = todas as filiais; preenchida = dispara apenas para essas filiais */
+  scope_branch_ids: string[];
+  /** Lista vazia = todos os clientes; preenchida = dispara apenas para esses clientes */
+  scope_client_ids: string[];
+  /** Lista vazia = todas as origens; preenchida = dispara apenas para origens/locais que correspondam */
+  scope_origins: string[];
+  /** Lista vazia = todos os destinos; preenchida = dispara apenas para destinos/locais que correspondam */
+  scope_destinations: string[];
+  send_attachments: boolean;
+  delay_seconds: number;
   created_at: string;
   updated_at: string;
 }
@@ -85,8 +120,12 @@ export interface WhatsAppTemplate {
 export interface WhatsAppQueueItem {
   id: string;
   instance_id?: string;
+  instance_key?: string;
+  rule_id?: string;
   template_id?: string;
+  template_ref?: string;
   shipment_id?: string;
+  shipment_ref?: string;
   driver_id?: string;
   recipient_phone: string;
   recipient_name?: string;

@@ -1,7 +1,9 @@
 import { Shipment, Cargo, Client, Driver, User, ShipmentStatus } from '../types';
-import { WhatsAppTemplate, WhatsAppTriggerEvent } from '../types/whatsapp';
+import { WhatsAppTemplate, WhatsAppTriggerEvent, WhatsAppAutomationRule } from '../types/whatsapp';
 import { 
   getWhatsAppTemplates, 
+  getWhatsAppAutomationRules,
+  getWhatsAppInstance,
   enqueueAndDispatchMessage, 
   sanitizePhoneNumber 
 } from './whatsappService';
@@ -419,13 +421,68 @@ export function buildInterpolatedMessage(
 }
 
 /**
+ * Avalia se um embarque/carga corresponde aos filtros de locais (filial, cliente, origem e destino) da regra
+ */
+export function matchesAutomationRuleScope(
+  rule: WhatsAppAutomationRule,
+  context: ShipmentAutomationContext
+): boolean {
+  const { shipment, cargo, client } = context;
+
+  // 1. Filtro por Filial (vazio = todas)
+  if (rule.scope_branch_ids && rule.scope_branch_ids.length > 0) {
+    const branchCandidates = [
+      cargo?.branchId,
+      cargo?.billingBranchKey,
+      (shipment as any)?.branchId
+    ]
+      .filter(Boolean)
+      .map(v => String(v).toLowerCase());
+
+    const branchMatch = rule.scope_branch_ids.some(allowed =>
+      branchCandidates.includes(String(allowed).toLowerCase())
+    );
+    if (!branchMatch) return false;
+  }
+
+  // 2. Filtro por Cliente / Embarcador (vazio = todos)
+  if (rule.scope_client_ids && rule.scope_client_ids.length > 0) {
+    const clientCandidates = [cargo?.clientId, client?.id].filter(Boolean).map(String);
+    const clientMatch = rule.scope_client_ids.some(id => clientCandidates.includes(String(id)));
+    if (!clientMatch) return false;
+  }
+
+  // 3. Filtro por Local / Cidade de Origem (vazio = todas)
+  if (rule.scope_origins && rule.scope_origins.length > 0) {
+    const originHaystack = `${cargo?.origin || ''} ${cargo?.originLocation || ''}`.toLowerCase();
+    const originMatch = rule.scope_origins.some(loc =>
+      originHaystack.includes(loc.trim().toLowerCase())
+    );
+    if (!originMatch) return false;
+  }
+
+  // 4. Filtro por Local / Cidade de Destino (vazio = todos)
+  if (rule.scope_destinations && rule.scope_destinations.length > 0) {
+    const destHaystack = `${cargo?.destination || ''} ${cargo?.destinationLocation || ''}`.toLowerCase();
+    const destMatch = rule.scope_destinations.some(loc =>
+      destHaystack.includes(loc.trim().toLowerCase())
+    );
+    if (!destMatch) return false;
+  }
+
+  return true;
+}
+
+/**
  * Função principal para disparar automaticamente as mensagens e anexos do WhatsApp
+ * respeitando as regras de locais (filiais, clientes, origens e destinos) e o WhatsApp conectado.
  */
 export async function dispatchShipmentWhatsAppTrigger(
   trigger: ShipmentWhatsAppTriggerType, 
   context: ShipmentAutomationContext
 ): Promise<{
   success: boolean;
+  skipped?: boolean;
   phone?: string;
   message?: string;
   dispatchedItems: number;
@@ -434,7 +491,32 @@ export async function dispatchShipmentWhatsAppTrigger(
   try {
     const { shipment, driver, drivers } = context;
 
-    // 1. Busca número válido do motorista
+    const triggerDef = SHIPMENT_TRIGGER_TEMPLATES[trigger];
+    if (!triggerDef) {
+      return { success: false, dispatchedItems: 0, error: `Gatilho "${trigger}" não reconhecido.` };
+    }
+
+    // 1. Consulta regras de locais/etapas configuradas pelo usuário
+    let matchedRule: WhatsAppAutomationRule | undefined;
+    try {
+      const allRules = await getWhatsAppAutomationRules();
+      const triggerRules = allRules.filter(r => r.trigger_event === triggerDef.triggerEvent);
+      if (triggerRules.length > 0) {
+        matchedRule = triggerRules.find(r => r.is_active && matchesAutomationRuleScope(r, context));
+        if (!matchedRule) {
+          return {
+            success: false,
+            skipped: true,
+            dispatchedItems: 0,
+            message: `Disparo automático "${triggerDef.name}" não aplicado para os locais/filtros configurados.`
+          };
+        }
+      }
+    } catch (ruleErr) {
+      console.warn('[WhatsApp Automation] Erro ao consultar regras de locais, seguindo com padrão:', ruleErr);
+    }
+
+    // 2. Busca número válido do motorista
     const resolved = resolveDriverWhatsApp(shipment, driver, drivers);
     if (!resolved) {
       console.warn(`[WhatsApp Automation] Motorista sem telefone válido cadastrado para o embarque ${shipment.id} (${shipment.driverName})`);
@@ -446,18 +528,21 @@ export async function dispatchShipmentWhatsAppTrigger(
     }
 
     const { cleanPhone, driverName } = resolved;
-    const triggerDef = SHIPMENT_TRIGGER_TEMPLATES[trigger];
-    if (!triggerDef) {
-      return { success: false, dispatchedItems: 0, error: `Gatilho "${trigger}" não reconhecido.` };
-    }
+    const activeInstance = await getWhatsAppInstance();
+    const targetInstanceKey = matchedRule?.instance_key || activeInstance?.instance_key;
 
-    // 2. Busca templates customizados do usuário ou usa padrão
+    // 3. Busca template selecionado na regra ou template customizado do gatilho
     let templateText = triggerDef.bodyText;
-    let templateId: string | undefined = undefined;
+    let templateId: string | undefined = matchedRule?.template_id;
 
     try {
       const activeTemplates = await getWhatsAppTemplates();
-      const customMatch = activeTemplates.find(t => t.trigger_event === triggerDef.triggerEvent && t.is_active);
+      const customMatch =
+        (matchedRule?.template_id
+          ? activeTemplates.find(t => t.id === matchedRule!.template_id)
+          : undefined) ||
+        activeTemplates.find(t => t.trigger_event === triggerDef.triggerEvent && t.is_active);
+
       if (customMatch && customMatch.body_text && customMatch.body_text.trim()) {
         templateText = customMatch.body_text;
         templateId = customMatch.id;
@@ -466,45 +551,65 @@ export async function dispatchShipmentWhatsAppTrigger(
       // Usa template padrão do código
     }
 
-    // 3. Resolve anexos pertinentes para esse gatilho
-    const attachments = resolveTriggerAttachments(trigger, context);
+    // 4. Resolve anexos pertinentes para esse gatilho (respeitando send_attachments da regra)
+    const allowAttachments = matchedRule ? matchedRule.send_attachments : true;
+    const attachments = allowAttachments ? resolveTriggerAttachments(trigger, context) : [];
     const hasAgendamento = attachments.some(a => a.documentType.toLowerCase().includes('agendamento'));
 
-    // 4. Renderiza corpo da mensagem
+    // 5. Renderiza corpo da mensagem
     const renderedBody = buildInterpolatedMessage(templateText, context, hasAgendamento);
 
     let dispatchedCount = 0;
+    const delayMs = Math.max(1000, (matchedRule?.delay_seconds ?? 2) * 1000);
 
-    // 5. Envia texto principal
-    await enqueueAndDispatchMessage({
+    // 6. Envia texto principal (real, sem simulação)
+    const textResult = await enqueueAndDispatchMessage({
       phone: cleanPhone,
+      recipientName: driverName,
       renderedBody: renderedBody,
       templateId: templateId,
       driverId: shipment.driverCpf || shipment.driverName,
       shipmentId: shipment.id,
+      ruleId: matchedRule?.id,
+      instanceKey: targetInstanceKey,
+      idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:text`,
       mediaType: 'text',
       metadata: {
         trigger,
         triggerEvent: triggerDef.triggerEvent,
+        ruleName: matchedRule?.name,
         shipmentId: shipment.id,
         driverName: driverName,
         attachmentCount: attachments.length
       }
     });
+
+    if (textResult.status === 'failed') {
+      return {
+        success: false,
+        phone: cleanPhone,
+        dispatchedItems: 0,
+        error: textResult.error_message || 'Falha ao enviar mensagem pelo WhatsApp conectado. Verifique a conexão na aba Mensageiro.'
+      };
+    }
     dispatchedCount++;
 
-    // 6. Se houver anexos (CT-e, MDF-e, NF-e, Comprovantes de Adiantamento/Saldo), envia individualmente
+    // 7. Se houver anexos (CT-e, MDF-e, NF-e, Comprovantes de Adiantamento/Saldo), envia individualmente
     if (attachments.length > 0) {
-      for (const att of attachments) {
-        // Pausa entre envios para preservar ordenação e evitar bloqueio da API
-        await new Promise(r => setTimeout(r, 1200));
+      for (let i = 0; i < attachments.length; i++) {
+        const att = attachments[i];
+        await new Promise(r => setTimeout(r, delayMs));
 
         try {
-          await enqueueAndDispatchMessage({
+          const attRes = await enqueueAndDispatchMessage({
             phone: cleanPhone,
+            recipientName: driverName,
             renderedBody: `📎 ${att.label} - Embarque #${shipment.id}`,
             driverId: shipment.driverCpf || shipment.driverName,
             shipmentId: shipment.id,
+            ruleId: matchedRule?.id,
+            instanceKey: targetInstanceKey,
+            idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:att:${i}:${att.filename}`,
             mediaType: 'document',
             mediaUrl: att.url,
             mediaFilename: att.filename,
@@ -516,7 +621,9 @@ export async function dispatchShipmentWhatsAppTrigger(
               driverName: driverName
             }
           });
-          dispatchedCount++;
+          if (attRes.status !== 'failed') {
+            dispatchedCount++;
+          }
         } catch (attErr) {
           console.warn(`[WhatsApp Automation] Falha ao enviar anexo ${att.filename}:`, attErr);
         }
@@ -527,7 +634,7 @@ export async function dispatchShipmentWhatsAppTrigger(
       success: true,
       phone: cleanPhone,
       dispatchedItems: dispatchedCount,
-      message: `WhatsApp enviado com sucesso para ${driverName} (${dispatchedCount} mensagem/anexos).`
+      message: `WhatsApp enviado com sucesso para ${driverName} (${dispatchedCount} envio${dispatchedCount > 1 ? 's' : ''}).`
     };
   } catch (err: any) {
     console.error(`[WhatsApp Automation] Erro no gatilho ${trigger}:`, err);

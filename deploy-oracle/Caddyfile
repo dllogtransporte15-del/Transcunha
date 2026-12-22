@@ -1,0 +1,6 @@
+{$EVOLUTION_DOMAIN} {
+    encode gzip zstd
+    reverse_proxy evolution-api:8080 {
+        flush_interval -1
+    }
+}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, 
   Send, 
@@ -36,6 +36,12 @@ export const WhatsAppLiveTestModal: React.FC<WhatsAppLiveTestModalProps> = ({
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (template?.body_text) {
+      setCustomBody(template.body_text);
+    }
+  }, [template]);
+
   if (!isOpen) return null;
 
   const handleSendTest = async () => {
@@ -49,9 +55,17 @@ export const WhatsAppLiveTestModal: React.FC<WhatsAppLiveTestModalProps> = ({
 
     try {
       const rendered = interpolateTemplate(customBody || template?.body_text || '', {
+        nome_motorista: recipientName,
         motorista_nome: recipientName,
         origem: 'Santos - SP',
         destino: 'Curitiba - PR',
+        nome_embarcador: 'Transcunha Logística',
+        endereco_carregamento: 'Terminal Graneleiro 01',
+        contato_embarcador: '(35) 99999-0000',
+        data_horario_carregamento: '20/09/2026 às 14:00',
+        local_descarga: 'Armazém Geral - Curitiba PR',
+        destinatario: 'Destinatário Teste',
+        status_atual: 'Em trânsito',
         mercadoria: 'Soja em Grãos',
         peso: '32.000 kg',
         valor_frete: '6.800,00',
@@ -71,9 +85,7 @@ export const WhatsAppLiveTestModal: React.FC<WhatsAppLiveTestModalProps> = ({
         recipientName: recipientName,
         templateId: template?.id,
         renderedBody: rendered,
-        messageType: template?.attachment_type !== 'none' ? 'document' : 'text',
-        mediaFilename: template?.default_filename || 'Comprovante_Transcunha.pdf',
-        mediaUrl: template?.attachment_type !== 'none' ? 'https://transcunha.log/docs/exemplo_teste.pdf' : undefined
+        messageType: 'text'
       });
 
       setSuccess(true);

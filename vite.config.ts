@@ -18,6 +18,66 @@ export default defineConfig({
   plugins: [
     react(),
     {
+      name: 'whatsapp-proxy-endpoint',
+      configureServer(server) {
+        server.middlewares.use('/api/whatsapp/proxy', async (req, res) => {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, apikey, x-wa-endpoint, x-wa-target, Accept');
+
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 200;
+            res.end();
+            return;
+          }
+
+          const rawEndpoint = String(req.headers['x-wa-endpoint'] || '/').trim();
+          const endpoint = rawEndpoint.startsWith('/') ? rawEndpoint : `/${rawEndpoint}`;
+          const targetBase = String(req.headers['x-wa-target'] || process.env.EVOLUTION_API_URL || process.env.VITE_WA_GATEWAY_URL || '')
+            .trim()
+            .replace(/\/+$/, '');
+          const apiKey = String(req.headers['apikey'] || process.env.EVOLUTION_API_KEY || process.env.VITE_WA_GATEWAY_KEY || '').trim();
+
+          if (!targetBase) {
+            res.statusCode = 400;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: 'URL do Gateway Evolution API não informada.' }));
+            return;
+          }
+
+          const chunks: Buffer[] = [];
+          req.on('data', chunk => chunks.push(Buffer.from(chunk)));
+          req.on('end', async () => {
+            const bodyStr = Buffer.concat(chunks).toString('utf8');
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 25000);
+            try {
+              const upstream = await fetch(`${targetBase}${endpoint}`, {
+                method: req.method || 'GET',
+                headers: {
+                  Accept: 'application/json',
+                  'Content-Type': 'application/json',
+                  ...(apiKey ? { apikey: apiKey } : {})
+                },
+                body: ['POST', 'PUT', 'PATCH'].includes((req.method || '').toUpperCase()) && bodyStr ? bodyStr : undefined,
+                signal: controller.signal
+              });
+              clearTimeout(timeoutId);
+              const text = await upstream.text();
+              res.statusCode = upstream.status;
+              res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+              res.end(text);
+            } catch (err: any) {
+              clearTimeout(timeoutId);
+              res.statusCode = err?.name === 'AbortError' ? 504 : 502;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Falha ao conectar no servidor Evolution API', details: err?.message || String(err) }));
+            }
+          });
+        });
+      }
+    },
+    {
       name: 'unshorten-url-endpoint',
       configureServer(server) {
         server.middlewares.use('/api/unshorten', async (req, res) => {

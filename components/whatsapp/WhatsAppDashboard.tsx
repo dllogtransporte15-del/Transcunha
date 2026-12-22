@@ -11,16 +11,20 @@ import {
   Zap, 
   ShieldCheck,
   RefreshCw,
-  Plus
+  SlidersHorizontal
 } from 'lucide-react';
-import type { WhatsAppInstance, WhatsAppTemplate, WhatsAppQueueItem } from '../../types/whatsapp';
+import type { WhatsAppInstance, WhatsAppTemplate, WhatsAppQueueItem, WhatsAppAutomationRule } from '../../types/whatsapp';
 import { 
   getWhatsAppInstance, 
   syncWhatsAppInstanceFromGateway,
   getWhatsAppTemplates, 
   getWhatsAppQueue, 
   saveWhatsAppTemplate, 
-  deleteWhatsAppTemplate 
+  deleteWhatsAppTemplate,
+  getWhatsAppAutomationRules,
+  saveWhatsAppAutomationRule,
+  toggleWhatsAppAutomationRule,
+  deleteWhatsAppAutomationRule
 } from '../../services/whatsappService';
 import type { User } from '../../types';
 import { WhatsAppConnectionCard } from './WhatsAppConnectionCard';
@@ -28,32 +32,35 @@ import { WhatsAppTemplateEditor } from './WhatsAppTemplateEditor';
 import { WhatsAppLogsTable } from './WhatsAppLogsTable';
 import { WhatsAppLiveTestModal } from './WhatsAppLiveTestModal';
 import { WhatsAppChatPanel } from './WhatsAppChatPanel';
+import { WhatsAppAutomationRulesPanel } from './WhatsAppAutomationRulesPanel';
 
 interface WhatsAppDashboardProps {
   currentUser?: User | null;
 }
 
 export const WhatsAppDashboard: React.FC<WhatsAppDashboardProps> = ({ currentUser }) => {
-  const [activeTab, setActiveTab] = useState<'chats' | 'templates' | 'connection' | 'logs'>('chats');
+  const [activeTab, setActiveTab] = useState<'chats' | 'rules' | 'templates' | 'connection' | 'logs'>('connection');
   const [instance, setInstance] = useState<WhatsAppInstance | null>(null);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
+  const [rules, setRules] = useState<WhatsAppAutomationRule[]>([]);
   const [queue, setQueue] = useState<WhatsAppQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [testModalOpen, setTestModalOpen] = useState(false);
-  const [chatModalOpen, setChatModalOpen] = useState(false);
   const [selectedTemplateForTest, setSelectedTemplateForTest] = useState<WhatsAppTemplate | null>(null);
 
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const [instData, tplData, queueData] = await Promise.all([
+      const [instData, tplData, queueData, rulesData] = await Promise.all([
         getWhatsAppInstance(),
         getWhatsAppTemplates(),
-        getWhatsAppQueue()
+        getWhatsAppQueue(),
+        getWhatsAppAutomationRules()
       ]);
       setInstance(instData);
       setTemplates(tplData);
       setQueue(queueData);
+      setRules(rulesData);
 
       // Sincroniza em segundo plano sem travar a interface
       syncWhatsAppInstanceFromGateway().then(updated => {
@@ -192,6 +199,22 @@ export const WhatsAppDashboard: React.FC<WhatsAppDashboardProps> = ({ currentUse
 
         <button
           type="button"
+          onClick={() => setActiveTab('rules')}
+          className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+            activeTab === 'rules'
+              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/30'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+          <span>Locais &amp; Regras</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20 text-white">
+            {rules.filter(r => r.is_active).length}
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('templates')}
           className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'templates'
@@ -245,6 +268,27 @@ export const WhatsAppDashboard: React.FC<WhatsAppDashboardProps> = ({ currentUse
           mode="embedded" 
           currentUser={currentUser}
           onOpenFloating={() => window.dispatchEvent(new CustomEvent('transcunha:open_whatsapp_chat'))}
+        />
+      )}
+
+      {activeTab === 'rules' && (
+        <WhatsAppAutomationRulesPanel
+          instance={instance}
+          rules={rules}
+          templates={templates}
+          onSaveRule={async (rule) => {
+            const saved = await saveWhatsAppAutomationRule(rule);
+            setRules(prev => (prev.some(r => r.id === saved.id) ? prev.map(r => (r.id === saved.id ? saved : r)) : [...prev, saved]));
+          }}
+          onToggleRule={async (id, isActive) => {
+            const saved = await toggleWhatsAppAutomationRule(id, isActive);
+            if (saved) setRules(prev => prev.map(r => (r.id === saved.id ? saved : r)));
+          }}
+          onDeleteRule={async (id) => {
+            await deleteWhatsAppAutomationRule(id);
+            setRules(prev => prev.filter(r => r.id !== id));
+          }}
+          onGoToConnection={() => setActiveTab('connection')}
         />
       )}
 

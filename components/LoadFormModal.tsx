@@ -8,7 +8,7 @@ import { PlusIcon } from './icons/PlusIcon';
 import { XIcon } from './icons/XIcon';
 import { PaperclipIcon } from './icons/PaperclipIcon';
 import { UserPlusIcon } from './icons/UserPlusIcon';
-import { Users, Search, Sparkles, History, Zap, Check, Loader2, Globe2, MapPin, Building2, Edit2, Landmark, BadgePercent, CircleDollarSign, Calendar, FileText } from 'lucide-react';
+import { Users, Search, Sparkles, History, Zap, Check, Loader2, Globe2, MapPin, Building2, Edit2, Landmark, BadgePercent, CircleDollarSign, Calendar, FileText, ChevronLeft, ChevronRight } from 'lucide-react';
 import { BRAZILIAN_CITIES } from '../brazilianCities';
 import { geocodeCity } from '../utils/geocoding';
 import { useToast } from '../hooks/useToast';
@@ -37,6 +37,15 @@ interface LoadFormModalProps {
 }
 
 const STEPS = ['Informações da Carga', 'Programação Diária', 'Valores e Regras'];
+
+const CALENDAR_MONTHS_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+];
+const CALENDAR_WEEKDAYS_PT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+const formatCalendarYMD = (year: number, monthIndex: number, day: number): string =>
+  `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
 const DEFAULT_ALLOWED_VEHICLE_TYPES: { setType: VehicleSetType; bodyTypes: VehicleBodyType[] }[] = [
   {
@@ -206,8 +215,14 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   const [showSalesperson, setShowSalesperson] = useState(false);
   const [showFinancialCost, setShowFinancialCost] = useState(false);
   
-  const [newScheduleStartDate, setNewScheduleStartDate] = useState('');
-  const [newScheduleEndDate, setNewScheduleEndDate] = useState('');
+  const [selectedScheduleDates, setSelectedScheduleDates] = useState<string[]>([]);
+  const [isScheduleCalendarOpen, setIsScheduleCalendarOpen] = useState(false);
+  const [calendarViewDate, setCalendarViewDate] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [lastClickedScheduleDate, setLastClickedScheduleDate] = useState<string | null>(null);
+  const scheduleCalendarRef = useRef<HTMLDivElement>(null);
   const [newScheduleType, setNewScheduleType] = useState<DailyScheduleType>(DailyScheduleType.Livre);
   const [newScheduleTonnage, setNewScheduleTonnage] = useState<number | undefined>();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -316,6 +331,21 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   useEffect(() => {
     if (isOpen && !prevIsOpen.current) {
         setStep(initialStep);
+        setSelectedScheduleDates([]);
+        setIsScheduleCalendarOpen(false);
+        setLastClickedScheduleDate(null);
+        const refSchedule = loadToEdit?.dailySchedule;
+        if (refSchedule && refSchedule.length > 0) {
+            const sortedDates = [...refSchedule].map(e => e.date).sort();
+            const latest = sortedDates[sortedDates.length - 1];
+            const parts = latest.split('-').map(Number);
+            if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+                setCalendarViewDate({ year: parts[0], month: parts[1] - 1 });
+            }
+        } else {
+            const now = new Date();
+            setCalendarViewDate({ year: now.getFullYear(), month: now.getMonth() });
+        }
         if (loadToEdit) {
             const { history, createdAt, id, scheduledVolume, loadedVolume, ...editableLoad } = loadToEdit;
             const calcType = editableLoad.freightCalculationType || editableLoad.freightLegs?.[0]?.freightCalculationType || FreightCalculationType.PerTon;
@@ -814,32 +844,127 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
     }
   };
   
+  useEffect(() => {
+    if (!isScheduleCalendarOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (scheduleCalendarRef.current && !scheduleCalendarRef.current.contains(event.target as Node)) {
+        setIsScheduleCalendarOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsScheduleCalendarOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isScheduleCalendarOpen]);
+
+  const existingScheduleMap = useMemo(() => {
+    const map = new Map<string, DailyScheduleEntry>();
+    (load.dailySchedule || []).forEach(entry => {
+      map.set(entry.date, entry);
+    });
+    return map;
+  }, [load.dailySchedule]);
+
+  const scheduleCalendarCells = useMemo(() => {
+    const { year, month } = calendarViewDate;
+    const firstDayOfWeek = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: Array<{ dateStr: string; day: number } | null> = [];
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push(null);
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      cells.push({ dateStr: formatCalendarYMD(year, month, day), day });
+    }
+    return cells;
+  }, [calendarViewDate]);
+
+  const handleToggleScheduleDate = (dateStr: string, shiftKey = false) => {
+    if (existingScheduleMap.has(dateStr)) {
+      const formatted = new Date(dateStr + 'T00:00:00').toLocaleDateString('pt-BR');
+      showToast(`A data ${formatted} já está na timeline de programação.`, 'warning');
+      return;
+    }
+
+    if (shiftKey && lastClickedScheduleDate) {
+      const [startStr, endStr] = lastClickedScheduleDate <= dateStr
+        ? [lastClickedScheduleDate, dateStr]
+        : [dateStr, lastClickedScheduleDate];
+      const [sy, sm, sd] = startStr.split('-').map(Number);
+      const [ey, em, ed] = endStr.split('-').map(Number);
+      const rangeDates: string[] = [];
+      const cursor = new Date(sy, sm - 1, sd);
+      const endDate = new Date(ey, em - 1, ed);
+      while (cursor <= endDate) {
+        const ymd = formatCalendarYMD(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
+        if (!existingScheduleMap.has(ymd)) {
+          rangeDates.push(ymd);
+        }
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      setSelectedScheduleDates(prev => Array.from(new Set([...prev, ...rangeDates])).sort());
+      setLastClickedScheduleDate(dateStr);
+      return;
+    }
+
+    setSelectedScheduleDates(prev => {
+      if (prev.includes(dateStr)) {
+        return prev.filter(d => d !== dateStr);
+      }
+      return [...prev, dateStr].sort();
+    });
+    setLastClickedScheduleDate(dateStr);
+  };
+
+  const handleSelectMonthWeekdays = () => {
+    const { year, month } = calendarViewDate;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const weekdays: string[] = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dow = new Date(year, month, day).getDay();
+      if (dow >= 1 && dow <= 5) {
+        const ymd = formatCalendarYMD(year, month, day);
+        if (!existingScheduleMap.has(ymd)) {
+          weekdays.push(ymd);
+        }
+      }
+    }
+    if (weekdays.length === 0) {
+      showToast('Todos os dias úteis deste mês já estão na timeline.', 'warning');
+      return;
+    }
+    setSelectedScheduleDates(prev => Array.from(new Set([...prev, ...weekdays])).sort());
+  };
+
+  const handleNavigateCalendarMonth = (delta: number) => {
+    setCalendarViewDate(prev => {
+      const next = new Date(prev.year, prev.month + delta, 1);
+      return { year: next.getFullYear(), month: next.getMonth() };
+    });
+  };
+
   const handleAddSchedule = () => {
-    if (!newScheduleStartDate) {
-        showToast('Por favor, selecione a data inicial.', 'warning');
-        return;
-    }
-    if (!newScheduleEndDate) {
-        showToast('Por favor, selecione a data final.', 'warning');
-        return;
-    }
-    if (newScheduleEndDate < newScheduleStartDate) {
-        showToast('A data final deve ser igual ou posterior à data inicial.', 'warning');
+    if (selectedScheduleDates.length === 0) {
+        showToast('Por favor, selecione ao menos uma data no calendário.', 'warning');
         return;
     }
     if (!newScheduleTonnage || newScheduleTonnage <= 0) {
-        showToast('Informe a quantidade de toneladas previstas para o período.', 'warning');
+        showToast('Informe a quantidade de toneladas previstas para as datas selecionadas.', 'warning');
         return;
     }
 
     const entries: DailyScheduleEntry[] = [];
-    const start = new Date(newScheduleStartDate + 'T00:00:00');
-    const end = new Date(newScheduleEndDate + 'T00:00:00');
     const existing = new Set((load.dailySchedule || []).map(e => e.date));
     const skipped: string[] = [];
 
-    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        const dateStr = d.toISOString().split('T')[0];
+    for (const dateStr of [...selectedScheduleDates].sort()) {
         if (existing.has(dateStr)) {
             skipped.push(new Date(dateStr + 'T00:00:00').toLocaleDateString('pt-BR'));
         } else {
@@ -852,7 +977,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
     }
 
     if (entries.length === 0) {
-        showToast('Todas as datas do período já possuem programação.', 'warning');
+        showToast('Todas as datas selecionadas já possuem programação.', 'warning');
         return;
     }
 
@@ -865,8 +990,9 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
         dailySchedule: [...(prev.dailySchedule || []), ...entries].sort((a,b) => a.date.localeCompare(b.date)),
     }));
     
-    setNewScheduleStartDate('');
-    setNewScheduleEndDate('');
+    setSelectedScheduleDates([]);
+    setLastClickedScheduleDate(null);
+    setIsScheduleCalendarOpen(false);
     setNewScheduleType(DailyScheduleType.Livre);
     setNewScheduleTonnage(undefined);
   };
@@ -937,8 +1063,8 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   const leg2 = load.freightLegs?.[1] || { companyFreightValuePerTon: 0, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: false, icmsPercentage: 0 };
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex justify-center items-center p-1.5 sm:p-2.5 overscroll-contain">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl px-4 py-3 sm:px-5 sm:py-3.5 max-w-[97vw] xl:max-w-[1440px] w-full h-[96vh] max-h-[96vh] flex flex-col border border-gray-100 dark:border-gray-700 transition-all overscroll-contain">
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex justify-center items-center p-2 sm:p-4 overscroll-contain">
+      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl px-4 py-3 sm:px-5 sm:py-3.5 max-w-[1680px] w-full h-full max-h-full flex flex-col border border-gray-100 dark:border-gray-700 transition-all overscroll-contain">
         
         {/* Compact Header: Title + Stepper */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-2.5 mb-3 border-b dark:border-gray-700 shrink-0">
@@ -1589,23 +1715,191 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                  {/* Timeline Addition Card */}
                  <div className="p-4 border border-gray-200 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-900/40 shadow-xs space-y-3">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                       <div>
+                       <div ref={scheduleCalendarRef} className="relative">
                          <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Datas</label>
-                         <div className="grid grid-cols-2 gap-2">
-                            <input 
-                              type="date" 
-                              value={newScheduleStartDate} 
-                              onChange={(e) => setNewScheduleStartDate(e.target.value)} 
-                              className="py-2 px-2.5 w-full border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-xs text-gray-900 dark:text-white"
-                            />
-                            <input 
-                              type="date" 
-                              value={newScheduleEndDate} 
-                              min={newScheduleStartDate} 
-                              onChange={(e) => setNewScheduleEndDate(e.target.value)} 
-                              className="py-2 px-2.5 w-full border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-xs text-gray-900 dark:text-white"
-                            />
-                         </div>
+                         <button
+                           type="button"
+                           onClick={() => setIsScheduleCalendarOpen(prev => !prev)}
+                           className={`py-2 px-3 w-full border rounded-lg bg-white dark:bg-gray-700 text-sm text-left flex items-center justify-between gap-2 transition-all ${
+                             isScheduleCalendarOpen
+                               ? 'border-emerald-500 ring-2 ring-emerald-500/30 text-gray-900 dark:text-white'
+                               : 'border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white hover:border-emerald-500/70'
+                           }`}
+                         >
+                           <div className="flex items-center gap-2 min-w-0">
+                             <Calendar className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                             <span className={`truncate ${selectedScheduleDates.length === 0 ? 'text-gray-400 dark:text-gray-400' : 'font-semibold text-gray-900 dark:text-white'}`}>
+                               {selectedScheduleDates.length === 0
+                                 ? 'Clique para selecionar as datas...'
+                                 : selectedScheduleDates.length === 1
+                                   ? new Date(selectedScheduleDates[0] + 'T00:00:00').toLocaleDateString('pt-BR')
+                                   : `${selectedScheduleDates.length} datas selecionadas (${selectedScheduleDates.slice(0, 2).map(d => {
+                                       const [, m, day] = d.split('-');
+                                       return `${day}/${m}`;
+                                     }).join(', ')}${selectedScheduleDates.length > 2 ? '...' : ''})`}
+                             </span>
+                           </div>
+                           {selectedScheduleDates.length > 0 && (
+                             <span
+                               role="button"
+                               tabIndex={0}
+                               onClick={(e) => {
+                                 e.stopPropagation();
+                                 setSelectedScheduleDates([]);
+                                 setLastClickedScheduleDate(null);
+                               }}
+                               onKeyDown={(e) => {
+                                 if (e.key === 'Enter' || e.key === ' ') {
+                                   e.preventDefault();
+                                   e.stopPropagation();
+                                   setSelectedScheduleDates([]);
+                                   setLastClickedScheduleDate(null);
+                                 }
+                               }}
+                               title="Limpar datas selecionadas"
+                               className="p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-400 hover:text-gray-700 dark:hover:text-white shrink-0"
+                             >
+                               <XIcon className="w-3.5 h-3.5" />
+                             </span>
+                           )}
+                         </button>
+
+                         {/* Popover do Calendário Multi-Seleção */}
+                         {isScheduleCalendarOpen && (
+                           <div className="absolute left-0 top-full mt-1.5 z-40 w-[330px] sm:w-[360px] p-3.5 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-2xl space-y-3 animate-fade-in">
+                             {/* Cabeçalho Mês/Ano */}
+                             <div className="flex items-center justify-between gap-2">
+                               <button
+                                 type="button"
+                                 onClick={() => handleNavigateCalendarMonth(-1)}
+                                 className="p-1.5 rounded-lg border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200"
+                                 title="Mês anterior"
+                               >
+                                 <ChevronLeft className="w-4 h-4" />
+                               </button>
+                               <div className="flex items-center gap-2">
+                                 <span className="text-sm font-bold text-gray-900 dark:text-white">
+                                   {CALENDAR_MONTHS_PT[calendarViewDate.month]} {calendarViewDate.year}
+                                 </span>
+                                 <button
+                                   type="button"
+                                   onClick={() => {
+                                     const now = new Date();
+                                     setCalendarViewDate({ year: now.getFullYear(), month: now.getMonth() });
+                                   }}
+                                   className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 hover:text-emerald-700 dark:hover:text-emerald-300"
+                                 >
+                                   Hoje
+                                 </button>
+                               </div>
+                               <button
+                                 type="button"
+                                 onClick={() => handleNavigateCalendarMonth(1)}
+                                 className="p-1.5 rounded-lg border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200"
+                                 title="Próximo mês"
+                               >
+                                 <ChevronRight className="w-4 h-4" />
+                               </button>
+                             </div>
+
+                             {/* Dias da Semana */}
+                             <div className="grid grid-cols-7 gap-1 text-center">
+                               {CALENDAR_WEEKDAYS_PT.map(wd => (
+                                 <div key={wd} className="text-[11px] font-bold text-gray-400 dark:text-gray-400 py-1 uppercase">
+                                   {wd}
+                                 </div>
+                               ))}
+                             </div>
+
+                             {/* Grade de Dias */}
+                             <div className="grid grid-cols-7 gap-1">
+                               {scheduleCalendarCells.map((cell, idx) => {
+                                 if (!cell) {
+                                   return <div key={`empty-${idx}`} className="h-9" />;
+                                 }
+                                 const now = new Date();
+                                 const todayStr = formatCalendarYMD(now.getFullYear(), now.getMonth(), now.getDate());
+                                 const isSelected = selectedScheduleDates.includes(cell.dateStr);
+                                 const existingEntry = existingScheduleMap.get(cell.dateStr);
+                                 const isToday = cell.dateStr === todayStr;
+
+                                 return (
+                                   <button
+                                     key={cell.dateStr}
+                                     type="button"
+                                     onClick={(e) => handleToggleScheduleDate(cell.dateStr, e.shiftKey)}
+                                     title={
+                                       existingEntry
+                                         ? `Já na timeline: ${existingEntry.type} (${(existingEntry.tonnage || 0).toLocaleString('pt-BR')} ton)`
+                                         : isSelected
+                                           ? 'Clique para desmarcar'
+                                           : 'Clique para selecionar (Shift+Clique para intervalo)'
+                                     }
+                                     className={`relative h-9 rounded-lg text-xs font-bold flex flex-col items-center justify-center transition-all select-none ${
+                                       isSelected
+                                         ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400/50 hover:bg-emerald-700'
+                                         : existingEntry
+                                           ? 'bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 border border-sky-300/70 dark:border-sky-700/70 cursor-not-allowed opacity-85'
+                                           : isToday
+                                             ? 'bg-gray-100 dark:bg-gray-700/80 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/60 hover:bg-emerald-50 dark:hover:bg-emerald-900/40'
+                                             : 'text-gray-800 dark:text-gray-200 hover:bg-emerald-50 dark:hover:bg-emerald-900/40'
+                                     }`}
+                                   >
+                                     <span>{cell.day}</span>
+                                     {existingEntry && (
+                                       <span className="w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-sky-400 absolute bottom-1" />
+                                     )}
+                                   </button>
+                                 );
+                               })}
+                             </div>
+
+                             {/* Legenda + Dica */}
+                             <div className="flex items-center justify-between text-[10px] text-gray-500 dark:text-gray-400 pt-1 border-t border-gray-100 dark:border-gray-700">
+                               <div className="flex items-center gap-3">
+                                 <span className="flex items-center gap-1">
+                                   <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600 inline-block" /> Selecionada
+                                 </span>
+                                 <span className="flex items-center gap-1">
+                                   <span className="w-2.5 h-2.5 rounded-sm bg-sky-500/30 border border-sky-500 inline-block" /> Na timeline
+                                 </span>
+                               </div>
+                               <span className="hidden sm:inline opacity-80">Shift+Clique: intervalo</span>
+                             </div>
+
+                             {/* Ações Rápidas */}
+                             <div className="flex items-center justify-between gap-2 pt-1 border-t border-gray-100 dark:border-gray-700">
+                               <div className="flex items-center gap-1.5">
+                                 <button
+                                   type="button"
+                                   onClick={handleSelectMonthWeekdays}
+                                   className="px-2 py-1 text-[11px] font-semibold rounded-md border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                                 >
+                                   Seg–Sex do mês
+                                 </button>
+                                 {selectedScheduleDates.length > 0 && (
+                                   <button
+                                     type="button"
+                                     onClick={() => {
+                                       setSelectedScheduleDates([]);
+                                       setLastClickedScheduleDate(null);
+                                     }}
+                                     className="px-2 py-1 text-[11px] font-semibold rounded-md border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+                                   >
+                                     Limpar
+                                   </button>
+                                 )}
+                               </div>
+                               <button
+                                 type="button"
+                                 onClick={() => setIsScheduleCalendarOpen(false)}
+                                 className="px-3 py-1 text-xs font-bold rounded-md bg-[#0F5132] hover:bg-[#0B3C21] text-white"
+                               >
+                                 Concluir ({selectedScheduleDates.length})
+                               </button>
+                             </div>
+                           </div>
+                         )}
                        </div>
                        <div>
                          <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">Tipo de Demanda</label>
@@ -1631,12 +1925,35 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                        </div>
                     </div>
 
+                    {selectedScheduleDates.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {selectedScheduleDates.map(dateStr => (
+                          <span
+                            key={dateStr}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-700"
+                          >
+                            {new Date(dateStr + 'T00:00:00').toLocaleDateString('pt-BR')}
+                            <button
+                              type="button"
+                              onClick={() => handleToggleScheduleDate(dateStr)}
+                              className="hover:text-red-600 dark:hover:text-red-400"
+                              title="Remover data"
+                            >
+                              <XIcon className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     <button 
                       type="button" 
                       onClick={handleAddSchedule} 
                       className="w-full py-2.5 bg-[#0F5132] hover:bg-[#0B3C21] text-white font-bold rounded-lg shadow-sm transition-all text-sm tracking-wide"
                     >
-                      Adicionar à Timeline
+                      {selectedScheduleDates.length > 0
+                        ? `Adicionar ${selectedScheduleDates.length} ${selectedScheduleDates.length === 1 ? 'data' : 'datas'} à Timeline`
+                        : 'Adicionar à Timeline'}
                     </button>
                  </div>
 
@@ -1702,7 +2019,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                             </span>
                         )}
                     </div>
-                    <div className="space-y-1.5 max-h-72 overflow-y-auto pr-2">
+                    <div className="space-y-1.5 max-h-[460px] overflow-y-auto pr-2">
                         {(load.dailySchedule || []).length > 0 ? (
                             (load.dailySchedule || []).map(entry => (
                                 <div key={entry.date} className="flex justify-between items-center p-2.5 border border-gray-200 rounded-lg dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xs">
@@ -1772,7 +2089,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                     </div>
 
                     {/* Tabela / Lista em Linhas */}
-                    <div className="max-h-72 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-xl divide-y divide-gray-100 dark:divide-gray-800 bg-gray-50/50 dark:bg-gray-900/30">
+                    <div className="max-h-[380px] overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-xl divide-y divide-gray-100 dark:divide-gray-800 bg-gray-50/50 dark:bg-gray-900/30">
                         {filteredInternalUsers.length > 0 ? (
                             filteredInternalUsers.map((u) => {
                                 const isAllowed = (load.allowedUserIds || []).includes(u.id);

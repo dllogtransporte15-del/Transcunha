@@ -51,18 +51,22 @@ const ATTACHMENT_LABELS: Record<WhatsAppAttachmentType, string> = {
 };
 
 const SAMPLE_TAG_VALUES: Record<string, string> = {
+  'nome_motorista': 'Carlos Eduardo',
   'motorista_nome': 'Carlos Eduardo Silva',
   'origem': 'Santos - SP',
   'destino': 'Curitiba - PR',
+  'nome_embarcador': 'Bunge Alimentos',
+  'endereco_carregamento': 'Terminal Graneleiro Armazém 4',
+  'contato_embarcador': '(11) 98888-7777 - Sr. Marcos',
+  'data_horario_carregamento': '20/09/2026 às 14:00',
+  'local_descarga': 'Armazém Geral - Curitiba PR',
+  'destinatario': 'Destinatário Final',
+  'status_atual': 'Aguardando Agendamento',
   'mercadoria': 'Soja em Grãos',
   'peso': '32.500 kg',
   'valor_frete': '6.850,00',
   'numero_carga': 'TC-8492',
-  'local_coleta': 'Terminal Graneleiro Armazém 4',
-  'data_coleta': '20/09/2026',
-  'contato_coleta': '(11) 98888-7777 - Sr. Marcos',
   'valor_adiantamento': '3.500,00',
-  'dados_bancarios': 'PIX (CPF 123.456.789-00)',
   'numero_cte': '10492',
   'placa_veiculo': 'BRA2E19',
   'valor_saldo': '1.850,00'

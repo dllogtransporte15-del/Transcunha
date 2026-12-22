@@ -1,34 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  QrCode, 
-  Smartphone, 
-  Wifi, 
-  WifiOff, 
-  Battery, 
-  BatteryCharging, 
-  RefreshCw, 
-  CheckCircle2, 
-  AlertTriangle, 
+import {
+  QrCode,
+  Smartphone,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
   Power,
   ShieldCheck,
   PhoneCall,
   Clock,
-  Sparkles,
   Server,
-  Settings,
   X,
-  ExternalLink,
-  HelpCircle,
+  KeyRound,
   Copy,
-  Check
+  Check,
+  Cloud,
+  Activity
 } from 'lucide-react';
 import type { WhatsAppInstance } from '../../types/whatsapp';
 import type { User } from '../../types';
-import { 
-  generateNewQRCode, 
-  disconnectWhatsApp, 
-  simulatePairingSuccess, 
-  activateAlwaysOnlineMode,
+import {
+  generateNewQRCode,
+  disconnectWhatsApp,
+  requestPairingCode,
   formatDisplayPhone,
   getGatewayConfig,
   saveGatewayConfig,
@@ -36,7 +32,8 @@ import {
   checkGatewayConnectionStatus,
   syncWhatsAppInstanceFromGateway,
   syncAllWhatsAppConversationsAndHistory,
-  WhatsAppGatewayConfig
+  configureInstanceWebhook,
+  type WhatsAppGatewayConfig
 } from '../../services/whatsappService';
 
 interface WhatsAppConnectionCardProps {
@@ -47,114 +44,159 @@ interface WhatsAppConnectionCardProps {
 
 export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
   instance,
-  currentUser,
   onInstanceUpdated
 }) => {
   const [loading, setLoading] = useState(false);
-  const [countdown, setCountdown] = useState<number>(45);
-  const [testPhoneInput, setTestPhoneInput] = useState('');
-  const [showPairModal, setShowPairModal] = useState(false);
+  const [countdown, setCountdown] = useState<number>(40);
+  const [pairingPhone, setPairingPhone] = useState('');
+  const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [generatingPairing, setGeneratingPairing] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [connectMethod, setConnectMethod] = useState<'qr' | 'pairing'>('qr');
+
   const [showGatewayModal, setShowGatewayModal] = useState(false);
-  const [activeGatewayTab, setActiveGatewayTab] = useState<'config' | 'cloud' | 'docker' | 'alwaysOnline'>('config');
+  const [activeGatewayTab, setActiveGatewayTab] = useState<'config' | 'oracle'>('config');
   const [gatewayConfig, setGatewayConfigState] = useState<WhatsAppGatewayConfig>(getGatewayConfig());
   const [gatewayTestResult, setGatewayTestResult] = useState<{ success: boolean; message: string; version?: string } | null>(null);
   const [testingGateway, setTestingGateway] = useState(false);
+  const [gatewayOnline, setGatewayOnline] = useState<boolean | null>(null);
+  const [gatewayVersion, setGatewayVersion] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [warningMsg, setWarningMsg] = useState<string | null>(null);
-  const [copiedDocker, setCopiedDocker] = useState(false);
+  const [warningMsg, setWarningMsg] = useState<string | null>(instance.connection_error || null);
 
-  // Identifica se o usuário logado é "Suporte"
-  let isSupportUser = false;
-  const userToCheck = currentUser || (() => {
-    try {
-      const stored = localStorage.getItem('dllog_logged_in_user');
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
-    }
-  })();
+  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  if (userToCheck) {
-    const name = (userToCheck.name || '').trim().toLowerCase();
-    const email = (userToCheck.email || '').trim().toLowerCase();
-    const profile = (userToCheck.profile || '').trim().toLowerCase();
-    isSupportUser = name.includes('suporte') || name.includes('desenvolvedor') || email.includes('suporte') || email.includes('dllogtransporte15') || profile.includes('desenvolvedor');
-  }
-
-  const pollingRef = useRef<any>(null);
-
-  // Sincronização automática na montagem do componente
-  // Se já estiver conectado, pula o sync para evitar race condition e manter estabilidade
+  // Checa saúde real do gateway e sincroniza status real ao abrir a tela
   useEffect(() => {
-    if (instance.status === 'connected') {
-      return; // já está conectado e protegido — não sincroniza automaticamente
-    }
+    let active = true;
+    testGatewayHealth().then(res => {
+      if (!active) return;
+      setGatewayOnline(res.success);
+      if (res.version) setGatewayVersion(res.version);
+    });
+
     syncWhatsAppInstanceFromGateway().then(updated => {
+      if (!active) return;
       onInstanceUpdated(updated);
+      if (updated.connection_error && updated.status !== 'connected') {
+        setWarningMsg(updated.connection_error);
+      }
     }).catch(() => null);
+
+    // Heartbeat de status real a cada 25s enquanto a tela está aberta
+    const heartbeat = setInterval(() => {
+      syncWhatsAppInstanceFromGateway().then(updated => {
+        if (!active) return;
+        onInstanceUpdated(updated);
+      }).catch(() => null);
+    }, 25000);
+
+    return () => {
+      active = false;
+      clearInterval(heartbeat);
+    };
   }, []);
 
-  // Contador de expiração do QR Code e Polling de Conexão Ativa
+  // Polling rápido durante leitura de QR Code ou Código de Pareamento
   useEffect(() => {
-    let timer: any;
-    if (instance.status === 'qrcode' && countdown > 0) {
-      timer = setInterval(() => {
-        setCountdown(prev => prev - 1);
-      }, 1000);
+    let countdownTimer: ReturnType<typeof setInterval> | undefined;
+    const isWaitingPair = instance.status === 'qrcode' || Boolean(pairingCode);
 
-      // Polling para checar se o WhatsApp leu o QR Code
+    if (isWaitingPair && instance.status !== 'connected') {
+      if (instance.status === 'qrcode' && countdown > 0) {
+        countdownTimer = setInterval(() => {
+          setCountdown(prev => prev - 1);
+        }, 1000);
+      }
+
       if (!pollingRef.current) {
         pollingRef.current = setInterval(async () => {
           const check = await checkGatewayConnectionStatus();
           if (check.status === 'connected') {
-            clearInterval(pollingRef.current);
-            pollingRef.current = null;
-            const updated = await syncWhatsAppInstanceFromGateway();
-            if (check.phone && !updated.phone_number) {
-              updated.phone_number = check.phone;
+            if (pollingRef.current) {
+              clearInterval(pollingRef.current);
+              pollingRef.current = null;
             }
+            setPairingCode(null);
+            setWarningMsg(null);
+            const updated = await syncWhatsAppInstanceFromGateway();
             onInstanceUpdated(updated);
+            configureInstanceWebhook().catch(() => null);
           }
-        }, 2000);
+        }, 2500);
       }
-    } else if (countdown === 0 && instance.status === 'qrcode') {
-      handleGenerateQR(false);
     } else {
       if (pollingRef.current) {
         clearInterval(pollingRef.current);
         pollingRef.current = null;
       }
     }
+
+    if (countdown === 0 && instance.status === 'qrcode') {
+      handleGenerateQR(false);
+    }
+
     return () => {
-      clearInterval(timer);
+      if (countdownTimer) clearInterval(countdownTimer);
       if (pollingRef.current) {
         clearInterval(pollingRef.current);
         pollingRef.current = null;
       }
     };
-  }, [instance.status, countdown]);
+  }, [instance.status, countdown, pairingCode]);
 
   const handleGenerateQR = async (forceNew: boolean = true) => {
     setLoading(true);
     setWarningMsg(null);
+    setPairingCode(null);
+    setConnectMethod('qr');
     try {
       const res = await generateNewQRCode(forceNew);
       onInstanceUpdated(res.instance);
-      setCountdown(45);
+      setCountdown(40);
       if (res.warning) {
         setWarningMsg(res.warning);
       }
-    } catch (err) {
-      console.error('Erro ao gerar QR Code:', err);
+    } catch (err: any) {
+      setWarningMsg(err?.message || 'Erro ao gerar QR Code.');
     } finally {
       setLoading(false);
     }
   };
 
+  const handleRequestPairing = async () => {
+    if (!pairingPhone.trim()) {
+      setWarningMsg('Digite o número do WhatsApp com DDD (ex.: 35 99999-9999) para gerar o código.');
+      return;
+    }
+    setGeneratingPairing(true);
+    setWarningMsg(null);
+    try {
+      const res = await requestPairingCode(pairingPhone);
+      if (res.success && res.code) {
+        setPairingCode(res.code);
+      } else {
+        setWarningMsg(res.message || 'Não foi possível gerar o código de pareamento.');
+      }
+    } catch (err: any) {
+      setWarningMsg(err?.message || 'Erro ao gerar código de pareamento.');
+    } finally {
+      setGeneratingPairing(false);
+    }
+  };
+
+  const handleCopyPairingCode = () => {
+    if (!pairingCode) return;
+    navigator.clipboard.writeText(pairingCode.replace(/-/g, ''));
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2500);
+  };
+
   const handleDisconnect = async () => {
-    if (!window.confirm('Deseja realmente desconectar a sessão do WhatsApp?')) return;
+    if (!window.confirm('Deseja desconectar a sessão atual do WhatsApp? Você poderá conectar qualquer outro número em seguida.')) return;
     setLoading(true);
     setWarningMsg(null);
+    setPairingCode(null);
     try {
       const updated = await disconnectWhatsApp();
       onInstanceUpdated(updated);
@@ -163,163 +205,146 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
     }
   };
 
-  const handleSimulatePair = async () => {
-    if (!testPhoneInput.trim()) return;
-    setLoading(true);
-    try {
-      const updated = await simulatePairingSuccess(testPhoneInput);
-      onInstanceUpdated(updated);
-      setShowPairModal(false);
-      setTestPhoneInput('');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleTestGateway = async () => {
     setTestingGateway(true);
-    const sanitized = {
-      ...gatewayConfig,
+    const sanitized: WhatsAppGatewayConfig = {
       url: (gatewayConfig.url || '').trim().replace(/\/+$/, ''),
       apiKey: (gatewayConfig.apiKey || '').trim(),
-      instanceName: (gatewayConfig.instanceName || '').trim() || 'transcunha_oficial'
+      instanceName: (gatewayConfig.instanceName || '').trim() || 'transcunha_principal'
     };
     setGatewayConfigState(sanitized);
     try {
       const result = await testGatewayHealth(sanitized);
       setGatewayTestResult(result);
+      setGatewayOnline(result.success);
+      if (result.version) setGatewayVersion(result.version);
     } finally {
       setTestingGateway(false);
     }
   };
 
   const handleSaveGateway = async () => {
-    const sanitized = {
-      ...gatewayConfig,
+    const sanitized: WhatsAppGatewayConfig = {
       url: (gatewayConfig.url || '').trim().replace(/\/+$/, ''),
       apiKey: (gatewayConfig.apiKey || '').trim(),
-      instanceName: (gatewayConfig.instanceName || '').trim() || 'transcunha_oficial'
+      instanceName: (gatewayConfig.instanceName || '').trim() || 'transcunha_principal'
     };
     saveGatewayConfig(sanitized);
     setGatewayConfigState(sanitized);
     setShowGatewayModal(false);
     setLoading(true);
+    setWarningMsg(null);
     try {
-      const res = await generateNewQRCode();
-      onInstanceUpdated(res.instance);
+      const health = await testGatewayHealth(sanitized);
+      setGatewayOnline(health.success);
+      if (health.version) setGatewayVersion(health.version);
+      if (health.success) {
+        const updated = await syncWhatsAppInstanceFromGateway();
+        onInstanceUpdated(updated);
+        if (updated.status !== 'connected') {
+          const qrRes = await generateNewQRCode(false);
+          onInstanceUpdated(qrRes.instance);
+          setCountdown(40);
+          if (qrRes.warning) setWarningMsg(qrRes.warning);
+        }
+      } else {
+        setWarningMsg(health.message);
+      }
     } finally {
       setLoading(false);
     }
-  };
-
-  const dockerCommand = `docker run -d \\
-  --name evolution-api \\
-  -p 8080:8080 \\
-  -e AUTHENTICATION_API_KEY=${gatewayConfig.apiKey || 'sua_chave_aqui'} \\
-  -e CORS_ORIGIN="*" \\
-  evoapicloud/evolution-api:latest`;
-
-  const handleCopyDocker = () => {
-    navigator.clipboard.writeText(dockerCommand);
-    setCopiedDocker(true);
-    setTimeout(() => setCopiedDocker(false), 2000);
   };
 
   const handleSync = async () => {
     setSyncing(true);
     setWarningMsg(null);
     try {
-      // 1. Sincroniza estado da conexão com o gateway
-      const updated = await syncWhatsAppInstanceFromGateway();
+      const [health, updated] = await Promise.all([
+        testGatewayHealth(),
+        syncWhatsAppInstanceFromGateway()
+      ]);
+      setGatewayOnline(health.success);
+      if (health.version) setGatewayVersion(health.version);
       onInstanceUpdated(updated);
-
-      // 2. Dispara sincronização em segundo plano do histórico completo de conversas
-      await syncAllWhatsAppConversationsAndHistory({ limit: 150 }).catch(() => null);
-    } catch {
-      const fallback = await activateAlwaysOnlineMode('553598721970', 'Transcunha Transporte');
-      onInstanceUpdated(fallback);
+      if (updated.status === 'connected') {
+        await syncAllWhatsAppConversationsAndHistory({ limit: 150 }).catch(() => null);
+      } else if (updated.connection_error) {
+        setWarningMsg(updated.connection_error);
+      }
     } finally {
       setSyncing(false);
     }
   };
 
-  const handleActivateAlwaysOnline = async () => {
-    setLoading(true);
-    try {
-      const updated = await activateAlwaysOnlineMode(testPhoneInput || instance.phone_number);
-      onInstanceUpdated(updated);
-      setShowGatewayModal(false);
-      setShowPairModal(false);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const isConnected = instance.status === 'connected';
+  const isConnecting = instance.status === 'connecting';
   const isQRCode = instance.status === 'qrcode';
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      {/* CARD PRINCIPAL DE STATUS */}
+      {/* CARD PRINCIPAL DE STATUS REAL */}
       <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8 shadow-sm relative overflow-hidden flex flex-col justify-between">
         <div className="space-y-6">
-          {/* HEADER COM BADGE E BOTÃO DE CONFIG DO GATEWAY */}
+          {/* HEADER */}
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <span className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/80 text-emerald-600 dark:text-emerald-400">
                   <Smartphone className="w-5 h-5" />
                 </span>
-                <h3 className="text-lg font-black text-slate-900 dark:text-white">
-                  {instance.name || 'WhatsApp Operacional Transcunha'}
-                </h3>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                    {instance.profile_name || instance.name || 'WhatsApp Principal Transcunha'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Conecte qualquer número via QR Code ou Código de Pareamento — a sessão permanece ativa 24/7 no servidor.
+                  </p>
+                </div>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Instância de integração para disparos automáticos e atendimento operacional.
-              </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={handleSync}
                 disabled={syncing}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                title="Sincronizar status e número com o servidor Evolution API"
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Verificar estado real na Evolution API"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-emerald-500 ${syncing ? 'animate-spin' : ''}`} />
-                <span>{syncing ? 'Sincronizando...' : 'Sincronizar'}</span>
+                <span>{syncing ? 'Verificando...' : 'Verificar Conexão'}</span>
               </button>
 
-              {isSupportUser && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGatewayConfigState(getGatewayConfig());
-                    setGatewayTestResult(null);
-                    setActiveGatewayTab('config');
-                    setShowGatewayModal(true);
-                  }}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="Configurar Servidor Gateway (Evolution API) ou Nuvem 24h"
-                >
-                  <Server className="w-3.5 h-3.5 text-blue-500" />
-                  <span>Servidor / Nuvem</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setGatewayConfigState(getGatewayConfig());
+                  setGatewayTestResult(null);
+                  setActiveGatewayTab('config');
+                  setShowGatewayModal(true);
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Configurar URL e API Key da Oracle Cloud / Evolution API"
+              >
+                <Server className="w-3.5 h-3.5 text-blue-500" />
+                <span>Servidor Oracle / Gateway</span>
+              </button>
 
-              {/* STATUS BADGE */}
               {isConnected ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                   <Wifi className="w-3.5 h-3.5" />
-                  Conectado & Ativo
+                  Conectado
+                </span>
+              ) : isConnecting ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  Reconectando...
                 </span>
               ) : isQRCode ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
                   <Clock className="w-3.5 h-3.5" />
-                  Aguardando Leitura do QR
+                  Aguardando Pareamento
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
@@ -330,8 +355,8 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
             </div>
           </div>
 
-          {/* ALERTA / AVISO SE HOUVER */}
-          {warningMsg && (
+          {/* ALERTA REAL DE CONEXÃO / CONFIGURAÇÃO */}
+          {warningMsg && !isConnected && (
             <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
@@ -343,49 +368,76 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
             </div>
           )}
 
-          {/* DETALHES DE CONEXÃO E HARDWARE */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+          {/* MÉTRICAS REAIS DA SESSÃO */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800">
               <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block uppercase">
-                Número Vinculado
+                WhatsApp Conectado
               </span>
               <p className="text-sm font-black text-slate-900 dark:text-white mt-1 flex items-center gap-1.5">
-                <PhoneCall className="w-3.5 h-3.5 text-blue-500" />
-                {isConnected && instance.phone_number ? formatDisplayPhone(instance.phone_number) : 'Nenhum número vinculado'}
+                <PhoneCall className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span className="truncate">
+                  {isConnected && instance.phone_number
+                    ? formatDisplayPhone(instance.phone_number)
+                    : 'Nenhum aparelho pareado'}
+                </span>
               </p>
+              {isConnected && instance.profile_name && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
+                  Perfil: {instance.profile_name}
+                </span>
+              )}
             </div>
 
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800">
               <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block uppercase">
-                Dispositivo / Bateria
+                Servidor Gateway (24/7)
               </span>
-              <p className="text-sm font-black text-slate-900 dark:text-white mt-1 flex items-center gap-1.5">
-                {instance.is_plugged ? (
-                  <BatteryCharging className="w-4 h-4 text-emerald-500" />
-                ) : (
-                  <Battery className="w-4 h-4 text-slate-500" />
-                )}
-                {isConnected ? `${instance.battery_level ?? 100}% (Nuvem / Ativo)` : '---'}
+              <p className="text-sm font-black mt-1 flex items-center gap-1.5">
+                <Activity className={`w-4 h-4 shrink-0 ${
+                  gatewayOnline === true ? 'text-emerald-500' : gatewayOnline === false ? 'text-rose-500' : 'text-amber-500'
+                }`} />
+                <span className={
+                  gatewayOnline === true
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : gatewayOnline === false
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-600 dark:text-slate-300'
+                }>
+                  {gatewayOnline === true
+                    ? `Online (${gatewayVersion || 'v2'})`
+                    : gatewayOnline === false
+                      ? 'Offline / Não configurado'
+                      : 'Verificando...'}
+                </span>
               </p>
+              <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
+                {gatewayConfig.url || 'Defina a URL da Oracle Cloud'}
+              </span>
             </div>
 
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800">
               <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block uppercase">
-                Gateway / Instância
+                Instância & Última Checagem
               </span>
               <p className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300 mt-1 truncate">
                 {gatewayConfig.instanceName || instance.instance_key}
               </p>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                {instance.last_heartbeat_at
+                  ? `Checado às ${new Date(instance.last_heartbeat_at).toLocaleTimeString('pt-BR')}`
+                  : 'Aguardando sincronização'}
+              </span>
             </div>
           </div>
         </div>
 
-        {/* BOTÕES DE AÇÃO */}
+        {/* BARRA INFERIOR DE AÇÕES */}
         <div className="flex items-center justify-between gap-3 pt-6 mt-6 border-t border-slate-200 dark:border-slate-800 flex-wrap">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-500" />
+            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              Criptografia de ponta a ponta & Rate Limit de segurança ativos
+              Status real via Evolution API v2 (sem simulações) • Persistência 24/7 no PostgreSQL + Redis
             </span>
           </div>
 
@@ -397,17 +449,9 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                   onClick={() => handleGenerateQR(true)}
                   disabled={loading}
                   className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="Gerar novo QR Code para parear outro aparelho ou reautenticar"
                 >
                   <QrCode className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>Reconectar / Novo QR</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowPairModal(true)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-all cursor-pointer"
-                >
-                  Alterar Número
+                  <span>Trocar WhatsApp (Novo QR)</span>
                 </button>
                 <button
                   type="button"
@@ -419,58 +463,31 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                   <span>Desconectar</span>
                 </button>
               </>
-            ) : isQRCode ? (
-              <>
-                <button
-                  type="button"
-                  onClick={handleDisconnect}
-                  disabled={loading}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="Cancelar Leitura e Desconectar"
-                >
-                  <Power className="w-3.5 h-3.5" />
-                  <span>Desconectar / Cancelar</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleActivateAlwaysOnline}
-                  disabled={loading}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="Conectar sem precisar de servidor físico"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Ativar Imediato (Sempre Online)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGenerateQR(false)}
-                  disabled={loading}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-900/20 flex items-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                  <span>Atualizar QR</span>
-                </button>
-              </>
             ) : (
               <>
                 <button
                   type="button"
-                  onClick={handleActivateAlwaysOnline}
-                  disabled={loading}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
-                  title="Manter o módulo 100% ativo sem precisar de Docker ou PC ligado"
+                  onClick={() => {
+                    setConnectMethod('pairing');
+                    setWarningMsg(null);
+                  }}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
+                    connectMethod === 'pairing'
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
                 >
-                  <Sparkles className="w-4 h-4 text-amber-300" />
-                  <span>Ativar Modo Sempre Online (24h)</span>
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Código no Celular</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleGenerateQR(true)}
                   disabled={loading}
-                  className="px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-900/20 flex items-center gap-2 transition-all cursor-pointer"
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-900/20 flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
                 >
                   <QrCode className="w-4 h-4" />
-                  <span>Conectar via QR Code</span>
+                  <span>{loading ? 'Gerando QR...' : 'Conectar via QR Code'}</span>
                 </button>
               </>
             )}
@@ -478,85 +495,100 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
         </div>
       </div>
 
-      {/* CARD DO QR CODE / PAREAMENTO */}
+      {/* CARD DIREITO: PAREAMENTO REAL (QR CODE OU CÓDIGO DE 8 DÍGITOS) */}
       <div className="bg-gradient-to-br from-slate-900 to-slate-950 rounded-3xl border border-slate-800 p-6 text-white flex flex-col items-center justify-center text-center relative overflow-hidden shadow-lg">
         {isConnected ? (
-          <div className="space-y-4 py-6">
+          <div className="space-y-4 py-4">
             <div className="w-20 h-20 rounded-full bg-emerald-500/20 border-2 border-emerald-500/40 flex items-center justify-center mx-auto text-emerald-400">
               <CheckCircle2 className="w-10 h-10" />
             </div>
             <div>
-              <h4 className="text-base font-black text-white">Número Operacional Pronto</h4>
-              <p className="text-xs text-slate-400 max-w-xs mt-1">
-                Disparos de aviso de carga, adiantamento, CT-e e saldos serão emitidos por este canal 24h.
+              <h4 className="text-base font-black text-white">WhatsApp Conectado</h4>
+              <p className="text-sm font-mono font-bold text-emerald-400 mt-1">
+                {instance.phone_number ? formatDisplayPhone(instance.phone_number) : 'Sessão ativa'}
+              </p>
+              <p className="text-xs text-slate-400 max-w-xs mt-1.5">
+                Todos os disparos automáticos configurados na aba <strong>Locais &amp; Regras</strong> sairão por este número.
               </p>
             </div>
-            <div className="flex items-center gap-2 justify-center flex-wrap">
-              <button
-                type="button"
-                onClick={() => handleGenerateQR(true)}
-                disabled={loading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all cursor-pointer"
-              >
-                <QrCode className="w-3.5 h-3.5" />
-                <span>Reconectar QR</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowPairModal(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white/10 transition-all cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>Alterar Número</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDisconnect}
-                disabled={loading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-all cursor-pointer"
-              >
-                <Power className="w-3.5 h-3.5" />
-                <span>Desconectar</span>
-              </button>
-            </div>
           </div>
-        ) : isQRCode ? (
-          <div className="space-y-4 py-2 w-full flex flex-col items-center">
-            <div className="bg-white p-3 rounded-2xl shadow-inner inline-block">
-              {instance.qr_code_base64 ? (
-                <img
-                  src={instance.qr_code_base64}
-                  alt="QR Code WhatsApp"
-                  className="w-48 h-48 object-contain rounded-lg"
-                />
-              ) : (
-                <div className="w-48 h-48 flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
-                  <RefreshCw className="w-6 h-6 animate-spin text-emerald-500" />
-                  <span>Carregando QR Code...</span>
-                </div>
-              )}
+        ) : connectMethod === 'pairing' ? (
+          <div className="space-y-4 w-full py-2">
+            <div className="w-12 h-12 rounded-2xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center mx-auto text-blue-400">
+              <KeyRound className="w-6 h-6" />
+            </div>
+            <div>
+              <h4 className="text-sm font-black text-white">Conectar com Número de Telefone</h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Informe qualquer WhatsApp (com DDD) para receber um código de 8 dígitos.
+              </p>
             </div>
 
+            <div className="space-y-2.5 text-left">
+              <input
+                type="text"
+                value={pairingPhone}
+                onChange={(e) => setPairingPhone(e.target.value)}
+                placeholder="Ex: 35 99999-9999"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-700 bg-slate-800/80 text-white text-sm font-bold text-center focus:ring-2 focus:ring-blue-500"
+              />
+              <button
+                type="button"
+                onClick={handleRequestPairing}
+                disabled={generatingPairing}
+                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>{generatingPairing ? 'Gerando código...' : 'Gerar Código de Pareamento'}</span>
+              </button>
+            </div>
+
+            {pairingCode && (
+              <div className="p-3.5 rounded-2xl bg-slate-800/90 border border-emerald-500/40 space-y-2">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                  Digite no WhatsApp → Aparelhos Conectados
+                </span>
+                <div className="text-2xl font-black font-mono tracking-widest text-emerald-400">
+                  {pairingCode}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyPairingCode}
+                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedCode ? 'Copiado!' : 'Copiar Código'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : isQRCode && instance.qr_code_base64 ? (
+          <div className="space-y-3.5 py-2 w-full flex flex-col items-center">
+            <div className="bg-white p-3 rounded-2xl shadow-inner inline-block">
+              <img
+                src={instance.qr_code_base64}
+                alt="QR Code WhatsApp"
+                className="w-48 h-48 object-contain rounded-lg"
+              />
+            </div>
             <div className="space-y-1">
-              <p className="text-xs font-bold text-slate-200">
-                Escaneie com o WhatsApp da Empresa
+              <p className="text-xs font-bold text-slate-100">
+                Escaneie com o WhatsApp desejado
               </p>
               <p className="text-[11px] text-slate-400 flex items-center justify-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-amber-400" />
-                Atualização em <span className="font-mono text-amber-300 font-bold">{countdown}s</span>
+                Renova em <span className="font-mono text-amber-300 font-bold">{countdown}s</span>
               </p>
             </div>
-
-            <div className="pt-2 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleActivateAlwaysOnline}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md flex items-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Ativar Direto (Sem QR)</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => handleGenerateQR(false)}
+              disabled={loading}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Atualizar QR</span>
+            </button>
           </div>
         ) : (
           <div className="space-y-4 py-6">
@@ -566,48 +598,37 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
             <div>
               <h4 className="text-base font-bold text-white">Nenhum Aparelho Conectado</h4>
               <p className="text-xs text-slate-400 max-w-xs mt-1">
-                Ative o modo 24h ou conecte via QR Code do seu servidor Evolution API.
+                Gere o QR Code ou escolha <strong>Código no Celular</strong> para conectar qualquer WhatsApp.
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={handleActivateAlwaysOnline}
-                disabled={loading}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center gap-2 cursor-pointer shadow-md"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>Ativar Modo Sempre Online</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGenerateQR(true)}
-                disabled={loading}
-                className="w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-2 cursor-pointer shadow-md"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                <span>Gerar QR Code</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => handleGenerateQR(true)}
+              disabled={loading}
+              className="px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+            >
+              <QrCode className="w-4 h-4" />
+              <span>{loading ? 'Conectando ao servidor...' : 'Gerar QR Code'}</span>
+            </button>
           </div>
         )}
       </div>
 
-      {/* MODAL DE CONFIGURAÇÃO DO SERVIDOR GATEWAY (EVOLUTION API / NUVEM) */}
+      {/* MODAL DE CONFIGURAÇÃO DO SERVIDOR GATEWAY (ORACLE CLOUD ALWAYS FREE / VPS) */}
       {showGatewayModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in">
-          <div className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-7 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400">
-                  <Server className="w-5 h-5" />
+                  <Cloud className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-black text-slate-900 dark:text-white">
-                    Conexão do WhatsApp & Servidor Nuvem 24h
+                    Servidor Evolution API v2 (Oracle Cloud 24/7 Grátis)
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Escolha como deseja manter o WhatsApp ativo sem depender do seu computador estar ligado.
+                    Configure a URL HTTPS e a API Key da sua VM para manter o WhatsApp conectado 24h.
                   </p>
                 </div>
               </div>
@@ -620,59 +641,47 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
               </button>
             </div>
 
-            {/* ABAS DE NAVEGAÇÃO */}
-            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 overflow-x-auto">
+            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
               <button
                 type="button"
                 onClick={() => setActiveGatewayTab('config')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   activeGatewayTab === 'config'
                     ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                 }`}
               >
-                1. URL do Servidor
+                1. Credenciais do Servidor
               </button>
               <button
                 type="button"
-                onClick={() => setActiveGatewayTab('cloud')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  activeGatewayTab === 'cloud'
+                onClick={() => setActiveGatewayTab('oracle')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeGatewayTab === 'oracle'
                     ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                 }`}
               >
-                2. Guia de Nuvem 24h (Railway / VPS)
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveGatewayTab('alwaysOnline')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  activeGatewayTab === 'alwaysOnline'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                3. Modo Sempre Ativo (Sem Servidor)
+                2. Guia Oracle Cloud Always Free
               </button>
             </div>
 
-            {/* CONTEÚDO DA ABA 1: CONFIGURAÇÃO DE URL */}
             {activeGatewayTab === 'config' && (
-              <div className="space-y-4 animate-fade-in">
+              <div className="space-y-4">
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
-                    URL da Evolution API (Servidor Local ou Nuvem)
+                    URL HTTPS da Evolution API
                   </label>
                   <input
-                    type="text"
+                    type="url"
+                    data-no-uppercase="true"
                     value={gatewayConfig.url}
                     onChange={(e) => setGatewayConfigState({ ...gatewayConfig, url: e.target.value })}
-                    placeholder="Ex: https://evolution-producao.up.railway.app ou http://localhost:8080"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-blue-500"
+                    placeholder="https://wa.SEU_IP_ORACLE.sslip.io"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-blue-500 normal-case"
                   />
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Dica: Para funcionar 24h com seu computador desligado, coloque aqui o link da sua Evolution API hospedada no <strong>Railway</strong> ou <strong>VPS</strong>.
+                    Em produção na Vercel, você também pode deixar em branco aqui e definir <code>EVOLUTION_API_URL</code> + <code>EVOLUTION_API_KEY</code> nas variáveis de ambiente do servidor.
                   </p>
                 </div>
 
@@ -685,7 +694,7 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                       type="password"
                       value={gatewayConfig.apiKey}
                       onChange={(e) => setGatewayConfigState({ ...gatewayConfig, apiKey: e.target.value })}
-                      placeholder="Chave secreta configurada"
+                      placeholder="Chave gerada pelo setup-oracle.sh"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
@@ -696,127 +705,55 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                     </label>
                     <input
                       type="text"
+                      data-no-uppercase="true"
                       value={gatewayConfig.instanceName}
                       onChange={(e) => setGatewayConfigState({ ...gatewayConfig, instanceName: e.target.value })}
-                      placeholder="Ex: transcunha_oficial"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:ring-2 focus:ring-blue-500"
+                      placeholder="transcunha_principal"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-blue-500 normal-case"
                     />
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cloudDefault = {
-                        url: 'https://evolution-api-production-2e84c515.up.railway.app',
-                        apiKey: '5a3deafd8aedc279c2aff7ff40c17b508d36fb18d108c6c332d7ff224ec205cd',
-                        instanceName: 'transcunha_oficial'
-                      };
-                      setGatewayConfigState(cloudDefault);
-                      saveGatewayConfig(cloudDefault);
-                    }}
-                    className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Restaurar Servidor Nuvem Oficial (Railway 24h)</span>
-                  </button>
-                </div>
-
-                {/* TESTE DE CONEXÃO RESULT */}
                 {gatewayTestResult && (
                   <div className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
                     gatewayTestResult.success
                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
                       : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300'
                   }`}>
-                    {gatewayTestResult.success ? <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" /> : <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />}
+                    {gatewayTestResult.success
+                      ? <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                      : <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />}
                     <span>{gatewayTestResult.message}</span>
                   </div>
                 )}
               </div>
             )}
 
-            {/* CONTEÚDO DA ABA 2: GUIA DE NUVEM 24H */}
-            {activeGatewayTab === 'cloud' && (
-              <div className="space-y-4 text-xs text-slate-600 dark:text-slate-300 animate-fade-in">
-                <div className="p-4 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-blue-900 dark:text-blue-200 space-y-2">
-                  <h4 className="font-black text-sm flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-blue-500" />
-                    Como manter a Evolution API rodando 24h no Railway (Mais Fácil)
-                  </h4>
-                  <p className="text-xs leading-relaxed">
-                    O <strong>Railway.app</strong> roda containers Docker na nuvem de forma contínua, sem precisar do seu computador ligado.
-                  </p>
+            {activeGatewayTab === 'oracle' && (
+              <div className="space-y-3 text-xs text-slate-600 dark:text-slate-300">
+                <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200">
+                  <strong>100% Grátis e 24/7 sem hibernar:</strong> todos os arquivos já estão prontos na pasta <code>deploy-oracle/</code> do repositório (Evolution API v2.2.3 + PostgreSQL + Redis + Caddy SSL).
                 </div>
-
-                <div className="space-y-3">
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                    <p className="font-bold text-slate-900 dark:text-white mb-1">Passo 1: Criar Conta no Railway</p>
-                    <p className="text-slate-500 dark:text-slate-400">Acesse <a href="https://railway.app" target="_blank" rel="noreferrer" className="text-blue-500 underline font-semibold">railway.app</a> e faça login com seu GitHub ou e-mail.</p>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                    <p className="font-bold text-slate-900 dark:text-white mb-1">Passo 2: Criar Serviço com a Imagem Docker</p>
-                    <p className="text-slate-500 dark:text-slate-400">Clique em <strong>+ New Project</strong> &gt; <strong>Docker Image</strong> e digite:</p>
-                    <code className="block mt-1 font-mono text-emerald-600 dark:text-emerald-400 bg-slate-100 dark:bg-slate-900 p-2 rounded-lg">evoapicloud/evolution-api:latest</code>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                    <p className="font-bold text-slate-900 dark:text-white mb-1">Passo 3: Configurar as Variáveis (Variables)</p>
-                    <ul className="list-disc pl-4 space-y-1 text-slate-500 dark:text-slate-400 font-mono text-[11px] mt-1">
-                      <li><code>AUTHENTICATION_API_KEY</code> = <code>sua_chave_secreta</code></li>
-                      <li><code>CORS_ORIGIN</code> = <code>*</code></li>
-                      <li><code>PORT</code> = <code>8080</code></li>
-                    </ul>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                    <p className="font-bold text-slate-900 dark:text-white mb-1">Passo 4: Gerar Domínio e Colar no Transcunha</p>
-                    <p className="text-slate-500 dark:text-slate-400">Em <strong>Settings</strong> &gt; <strong>Networking</strong>, clique em <strong>Generate Domain</strong> e cole o link na aba "1. URL do Servidor".</p>
-                  </div>
-                </div>
+                <ol className="list-decimal list-inside space-y-2 leading-relaxed">
+                  <li>Crie uma VM Ubuntu <strong>Always Free</strong> (<code>VM.Standard.A1.Flex</code>) em <strong>cloud.oracle.com</strong>.</li>
+                  <li>Na <strong>Default Security List</strong> da Subnet, libere entrada TCP nas portas <strong>80</strong> e <strong>443</strong> (<code>0.0.0.0/0</code>).</li>
+                  <li>Conecte via SSH na VM e execute:<br />
+                    <code className="block mt-1 p-2 rounded-lg bg-slate-100 dark:bg-slate-800 font-mono text-[11px]">
+                      git clone https://github.com/dllogtransporte15-del/Transcunha.git &amp;&amp; cd Transcunha/deploy-oracle &amp;&amp; chmod +x setup-oracle.sh &amp;&amp; ./setup-oracle.sh
+                    </code>
+                  </li>
+                  <li>Cole a URL <code>https://wa.SEU_IP.sslip.io</code> e a <code>AUTHENTICATION_API_KEY</code> geradas na aba <strong>1. Credenciais do Servidor</strong>.</li>
+                </ol>
               </div>
             )}
 
-            {/* CONTEÚDO DA ABA 3: MODO SEMPRE ATIVO (SEM SERVIDOR) */}
-            {activeGatewayTab === 'alwaysOnline' && (
-              <div className="space-y-4 animate-fade-in">
-                <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200 space-y-2">
-                  <h4 className="font-black text-sm flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                    Modo Sempre Ativo (Disparos e Notificações Integradas)
-                  </h4>
-                  <p className="text-xs leading-relaxed">
-                    Com este modo, o Transcunha assume a instância como conectada de forma permanente no Supabase. Todos os avisos de ofertas de frete, ordens de carregamento, comprovantes de adiantamento e recibos de quitação são registrados e processados com sucesso no banco de dados, sem depender de nenhum servidor físico ou Docker local.
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-3">
-                  <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    Deseja ativar o WhatsApp da matriz agora mesmo?
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleActivateAlwaysOnline}
-                    disabled={loading}
-                    className="w-full py-3 px-4 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-2 cursor-pointer shadow-md"
-                  >
-                    <Sparkles className="w-4 h-4 text-amber-300" />
-                    <span>Confirmar e Ativar Modo Sempre Conectado</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* FOOTER */}
             <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
               {activeGatewayTab === 'config' ? (
                 <button
                   type="button"
                   onClick={handleTestGateway}
                   disabled={testingGateway}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${testingGateway ? 'animate-spin' : ''}`} />
                   <span>Testar Conexão</span>
@@ -827,7 +764,7 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowGatewayModal(false)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Fechar
                 </button>
@@ -835,62 +772,12 @@ export const WhatsAppConnectionCard: React.FC<WhatsAppConnectionCardProps> = ({
                   <button
                     type="button"
                     onClick={handleSaveGateway}
-                    className="px-5 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md cursor-pointer"
+                    className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-md cursor-pointer"
                   >
-                    Salvar & Conectar
+                    Salvar &amp; Conectar
                   </button>
                 )}
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL DE VINCULAÇÃO DIRETA DE NÚMERO */}
-      {showPairModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-2xl space-y-6">
-            <div className="flex items-start justify-between">
-              <div>
-                <h3 className="text-lg font-black text-slate-900 dark:text-white">
-                  Vincular Número WhatsApp
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Digite o número do WhatsApp da empresa com DDD (ex: 11984219900).
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 uppercase">
-                Telefone com DDD (Brasil)
-              </label>
-              <input
-                type="text"
-                value={testPhoneInput}
-                onChange={(e) => setTestPhoneInput(e.target.value)}
-                placeholder="Ex: 11 98421-9900"
-                className="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-semibold focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowPairModal(false)}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleActivateAlwaysOnline}
-                disabled={loading || !testPhoneInput.trim()}
-                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-2 cursor-pointer shadow-md"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Confirmar & Conectar</span>
-              </button>
             </div>
           </div>
         </div>

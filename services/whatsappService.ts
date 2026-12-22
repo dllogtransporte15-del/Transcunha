@@ -7,7 +7,8 @@ import type {
   WhatsAppTriggerEvent,
   WhatsAppMessageType,
   WhatsAppChat,
-  WhatsAppChatMessage
+  WhatsAppChatMessage,
+  WhatsAppAutomationRule
 } from '../types/whatsapp';
 
 const STORAGE_INSTANCE_KEY = 'transcunha_wa_instance_local';
@@ -16,6 +17,24 @@ const STORAGE_QUEUE_KEY = 'transcunha_wa_queue_local';
 const STORAGE_GATEWAY_CONFIG_KEY = 'transcunha_wa_gateway_config';
 const STORAGE_CHATS_KEY = 'transcunha_wa_chats_local';
 const STORAGE_CHAT_MSGS_KEY = 'transcunha_wa_chat_messages_local';
+const STORAGE_RULES_KEY = 'transcunha_wa_automation_rules_local';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isValidUuid(val?: string | null): boolean {
+  return Boolean(val && UUID_REGEX.test(val));
+}
+
+function generateUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 export interface WhatsAppGatewayConfig {
   url: string;
@@ -24,62 +43,43 @@ export interface WhatsAppGatewayConfig {
 }
 
 export const CLOUD_GATEWAY_DEFAULT: WhatsAppGatewayConfig = {
-  url: 'https://evolution-api-production-2e84c515.up.railway.app',
-  apiKey: '5a3deafd8aedc279c2aff7ff40c17b508d36fb18d108c6c332d7ff224ec205cd',
-  instanceName: 'transcunha_oficial'
+  url: '',
+  apiKey: '',
+  instanceName: 'transcunha_principal'
 };
 
 /**
- * Obtém as configurações do servidor de Gateway do WhatsApp (Evolution API / Baileys)
+ * Obtém as configurações do servidor de Gateway do WhatsApp (Evolution API v2 - Oracle Cloud / VPS)
  */
 export function getGatewayConfig(): WhatsAppGatewayConfig {
-  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-  const defaultUrl = (import.meta as any).env?.VITE_WA_GATEWAY_URL || CLOUD_GATEWAY_DEFAULT.url;
-  const defaultKey = (import.meta as any).env?.VITE_WA_GATEWAY_KEY || CLOUD_GATEWAY_DEFAULT.apiKey;
-  const defaultInstance = (import.meta as any).env?.VITE_WA_INSTANCE_NAME || CLOUD_GATEWAY_DEFAULT.instanceName;
+  const envUrl = ((import.meta as any).env?.VITE_WA_GATEWAY_URL || '').trim().replace(/\/+$/, '');
+  const envKey = ((import.meta as any).env?.VITE_WA_GATEWAY_KEY || '').trim();
+  const envInstance = ((import.meta as any).env?.VITE_WA_INSTANCE_NAME || CLOUD_GATEWAY_DEFAULT.instanceName).trim();
 
   const local = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_GATEWAY_CONFIG_KEY) : null;
   if (local) {
     try {
       const parsed = JSON.parse(local);
-      const isLocalhost = parsed.url && (parsed.url.includes('localhost') || parsed.url.includes('127.0.0.1'));
-      const isHttpOnHttps = isHttps && parsed.url && parsed.url.startsWith('http:');
-      const isOldKey = parsed.apiKey === 'c1f7333c96962458559ec3b861d0046b4a479d23a51e897c6f4d9129475509bc';
+      const savedUrl = String(parsed?.url || '').trim().replace(/\/+$/, '');
+      const savedKey = String(parsed?.apiKey || '').trim();
+      const savedInstance = String(parsed?.instanceName || '').trim() || envInstance;
 
-      if (parsed.instanceName === 'transcunha_matriz') {
-        parsed.instanceName = 'transcunha_oficial';
-        localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify(parsed));
+      // Ignora URL legada desativada do Railway antigo se houver uma nova env configurada
+      const isLegacyDeadRailway = savedUrl.includes('evolution-api-production-e3eb.up.railway.app');
+      if (!isLegacyDeadRailway && savedUrl) {
+        return {
+          url: savedUrl,
+          apiKey: savedKey || envKey,
+          instanceName: savedInstance
+        };
       }
-
-      if (parsed.url === 'https://evolution-api-production-e3eb.up.railway.app' || !parsed.url) {
-        parsed.url = CLOUD_GATEWAY_DEFAULT.url;
-        parsed.apiKey = CLOUD_GATEWAY_DEFAULT.apiKey;
-        parsed.instanceName = 'transcunha_oficial';
-        localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify(parsed));
-      }
-
-      // Se for configuração válida e com chave atualizada, usa ela
-      if (!isLocalhost && !isHttpOnHttps && !isOldKey && parsed.url && parsed.apiKey) {
-        return parsed;
-      }
-    } catch { /* ignore */ }
-  }
-
-  // Atualiza automaticamente o localStorage para evitar chamadas com chaves antigas
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify({
-        url: defaultUrl,
-        apiKey: defaultKey,
-        instanceName: defaultInstance
-      }));
     } catch { /* ignore */ }
   }
 
   return {
-    url: defaultUrl,
-    apiKey: defaultKey,
-    instanceName: defaultInstance
+    url: envUrl,
+    apiKey: envKey,
+    instanceName: envInstance
   };
 }
 
@@ -90,10 +90,144 @@ export function saveGatewayConfig(config: WhatsAppGatewayConfig): void {
   const sanitized: WhatsAppGatewayConfig = {
     url: (config.url || '').trim().replace(/\/+$/, ''),
     apiKey: (config.apiKey || '').trim(),
-    instanceName: (config.instanceName || '').trim() || 'transcunha_oficial'
+    instanceName: (config.instanceName || '').trim() || 'transcunha_principal'
   };
-  localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify(sanitized));
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(STORAGE_GATEWAY_CONFIG_KEY, JSON.stringify(sanitized));
+  }
 }
+
+/**
+ * Regras padrão de disparo automático (todas configuráveis por filial, cliente e locais de origem/destino)
+ */
+export const DEFAULT_WHATSAPP_AUTOMATION_RULES: WhatsAppAutomationRule[] = [
+  {
+    id: 'rule_gate_1_risk_pending',
+    name: 'Gatilho 1 — Aguardando Cadastro e Seguradora',
+    description: 'Avisa o motorista quando o cadastro e a análise da gerenciadora de risco são iniciados.',
+    is_active: true,
+    module: 'shipments',
+    trigger_event: 'shipment.risk_pending',
+    template_id: 'tpl_gate_1_risk_pending',
+    recipient_mode: 'driver',
+    scope_branch_ids: [],
+    scope_client_ids: [],
+    scope_origins: [],
+    scope_destinations: [],
+    send_attachments: false,
+    delay_seconds: 2,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  },
+  {
+    id: 'rule_gate_2_risk_approved',
+    name: 'Gatilho 2 — Liberado para Carregamento',
+    description: 'Envia dados completos do local de coleta, endereço e janela após aprovação cadastral/GR.',
+    is_active: true,
+    module: 'shipments',
+    trigger_event: 'shipment.risk_approved',
+    template_id: 'tpl_gate_2_risk_approved',
+    recipient_mode: 'driver',
+    scope_branch_ids: [],
+    scope_client_ids: [],
+    scope_origins: [],
+    scope_destinations: [],
+    send_attachments: false,
+    delay_seconds: 2,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  },
+  {
+    id: 'rule_gate_3_fiscal_emitted',
+    name: 'Gatilho 3 — Emissão Fiscal & Documentos de Viagem',
+    description: 'Dispara CT-e, MDF-e, NF-e, Carta Frete e Agendamento em PDF para o motorista.',
+    is_active: true,
+    module: 'shipments',
+    trigger_event: 'shipment.fiscal_emitted',
+    template_id: 'tpl_gate_3_fiscal_emitted',
+    recipient_mode: 'driver',
+    scope_branch_ids: [],
+    scope_client_ids: [],
+    scope_origins: [],
+    scope_destinations: [],
+    send_attachments: true,
+    delay_seconds: 2,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  },
+  {
+    id: 'rule_gate_4_advance_paid',
+    name: 'Gatilho 4 — Comprovante de Adiantamento',
+    description: 'Envia aviso e comprovante bancário assim que o adiantamento do frete é liberado.',
+    is_active: true,
+    module: 'shipments',
+    trigger_event: 'shipment.advance_paid',
+    template_id: 'tpl_gate_4_advance_paid',
+    recipient_mode: 'driver',
+    scope_branch_ids: [],
+    scope_client_ids: [],
+    scope_origins: [],
+    scope_destinations: [],
+    send_attachments: true,
+    delay_seconds: 2,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  },
+  {
+    id: 'rule_gate_5a_in_transit',
+    name: 'Gatilho 5A — Agendamento ou Troca de NF-e',
+    description: 'Notifica o motorista sobre o andamento de agendamento ou troca de nota fiscal.',
+    is_active: true,
+    module: 'shipments',
+    trigger_event: 'shipment.in_transit',
+    template_id: 'tpl_gate_5a_in_transit',
+    recipient_mode: 'driver',
+    scope_branch_ids: [],
+    scope_client_ids: [],
+    scope_origins: [],
+    scope_destinations: [],
+    send_attachments: false,
+    delay_seconds: 2,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  },
+  {
+    id: 'rule_gate_5b_awaiting_discharge',
+    name: 'Gatilho 5B — Aguardando Descarga & Canhoto',
+    description: 'Informa o local de descarga/destinatário e lembra o motorista de colher o canhoto.',
+    is_active: true,
+    module: 'shipments',
+    trigger_event: 'shipment.awaiting_discharge',
+    template_id: 'tpl_gate_5b_awaiting_discharge',
+    recipient_mode: 'driver',
+    scope_branch_ids: [],
+    scope_client_ids: [],
+    scope_origins: [],
+    scope_destinations: [],
+    send_attachments: false,
+    delay_seconds: 2,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  },
+  {
+    id: 'rule_gate_6_balance_paid',
+    name: 'Gatilho 6 — Quitação de Saldo & Finalização',
+    description: 'Envia o comprovante de saldo final e agradecimento ao concluir a viagem.',
+    is_active: true,
+    module: 'shipments',
+    trigger_event: 'shipment.balance_paid',
+    template_id: 'tpl_gate_6_balance_paid',
+    recipient_mode: 'driver',
+    scope_branch_ids: [],
+    scope_client_ids: [],
+    scope_origins: [],
+    scope_destinations: [],
+    send_attachments: true,
+    delay_seconds: 2,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString()
+  }
+];
 
 /**
  * Templates padrão de inicialização
@@ -334,249 +468,355 @@ export function getPossibleJids(phoneNumber: string): string[] {
 }
 
 /**
- * Executa requisições HTTP para a Evolution API.
- * 
- * Estratégia por ambiente:
- * - HTTPS (produção): usa proxy Vercel /api/evolution primeiro (sem CORS, sem cold-start duplo)
- *   e cai na URL direta como fallback.
- * - HTTP (localhost): usa URL direta primeiro (proxy Vite) e cai no /api/evolution como fallback.
- * 
- * Timeout aumentado para 15s para suportar cold start do Railway em produção.
+ * Executa requisições HTTP para a Evolution API v2 através do proxy seguro (/api/whatsapp/proxy).
+ *
+ * - Funciona em produção (Vercel Serverless) e em desenvolvimento (middleware Vite) sem CORS.
+ * - Suporta qualquer servidor configurado (Oracle Cloud Always Free, VPS, domínio próprio)
+ *   ou variáveis de ambiente EVOLUTION_API_URL / EVOLUTION_API_KEY na Vercel.
  */
 async function fetchEvolution(endpoint: string, options: RequestInit = {}, overrideConfig?: WhatsAppGatewayConfig): Promise<Response> {
   const cfg = overrideConfig || getGatewayConfig();
-  const cleanUrl = cfg.url.replace(/\/$/, '');
-  const headers = {
-    'apikey': cfg.apiKey,
+  const cleanUrl = (cfg.url || '').trim().replace(/\/+$/, '');
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+
+  const proxyHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(options.headers || {})
+    'x-wa-endpoint': normalizedEndpoint,
+    ...(cleanUrl ? { 'x-wa-target': cleanUrl } : {}),
+    ...(cfg.apiKey ? { apikey: cfg.apiKey } : {}),
+    ...((options.headers as Record<string, string>) || {})
   };
 
-  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-  const isDefaultCloud = cleanUrl === CLOUD_GATEWAY_DEFAULT.url;
-
-  // Em produção (HTTPS), se estiver usando a URL default, tenta o proxy Vercel primeiro
-  if (isHttps) {
-    if (isDefaultCloud) {
-      const proxyController = new AbortController();
-      const proxyTimeout = setTimeout(() => proxyController.abort(), 30000);
-      try {
-        const proxyRes = await fetch(`/api/evolution${endpoint}`, {
-          ...options,
-          headers,
-          signal: options.signal || proxyController.signal
-        });
-        clearTimeout(proxyTimeout);
-        if (proxyRes.status !== 502 && proxyRes.status !== 504) {
-          return proxyRes;
-        }
-      } catch (err) {
-        clearTimeout(proxyTimeout);
-        console.warn(`[Evolution Proxy Failed] Tentando URL direta ${cleanUrl}${endpoint}...`, err);
-      }
-    }
-
-    // Fallback ou URL customizada: URL direta
-    const directController = new AbortController();
-    const directTimeout = setTimeout(() => directController.abort(), 30000);
-    try {
-      const directRes = await fetch(`${cleanUrl}${endpoint}`, {
-        ...options,
-        headers,
-        signal: options.signal || directController.signal
-      });
-      clearTimeout(directTimeout);
-      return directRes;
-    } catch (err) {
-      clearTimeout(directTimeout);
-      throw err;
-    }
-  }
-
-  // Em HTTP (localhost / dev): URL direta primeiro (proxy Vite cuida do CORS)
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000);
-  try {
-    const res = await fetch(`${cleanUrl}${endpoint}`, {
-      ...options,
-      headers,
-      signal: options.signal || controller.signal
-    });
-    clearTimeout(timeoutId);
-    if (res.ok || res.status === 401 || res.status === 404) {
-      return res;
-    }
-  } catch (err) {
-    clearTimeout(timeoutId);
-    console.warn(`[Evolution Direct Fetch Failed] Tentando via Proxy /api/evolution${endpoint}...`, err);
-  }
-
-  // Fallback: proxy local
+  // 1. Tenta sempre via proxy serverless (/api/whatsapp/proxy) — sem CORS e suporta env do servidor
   const proxyController = new AbortController();
-  const proxyTimeout = setTimeout(() => proxyController.abort(), 30000);
+  const proxyTimeout = setTimeout(() => proxyController.abort(), 25000);
   try {
-    const proxyRes = await fetch(`/api/evolution${endpoint}`, {
+    const proxyRes = await fetch('/api/whatsapp/proxy', {
       ...options,
-      headers,
+      headers: proxyHeaders,
       signal: options.signal || proxyController.signal
     });
     clearTimeout(proxyTimeout);
-    return proxyRes;
+
+    // Se o proxy respondeu normalmente (mesmo 400/401/404 da Evolution API), retorna a resposta real
+    if (proxyRes.status !== 404 || !cleanUrl) {
+      return proxyRes;
+    }
+    // Se 404 pode ser da própria Evolution API (ex.: instância ainda não criada), checa se veio JSON da Evolution
+    const ct = proxyRes.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      return proxyRes;
+    }
   } catch (err) {
     clearTimeout(proxyTimeout);
+    console.warn(`[WhatsApp Proxy] Falha no proxy /api/whatsapp/proxy para ${normalizedEndpoint}:`, err);
+  }
+
+  // 2. Fallback direto apenas se houver URL explícita configurada
+  if (!cleanUrl) {
+    throw new Error('Servidor Evolution API não configurado. Informe a URL da Oracle Cloud/VPS ou defina EVOLUTION_API_URL na Vercel.');
+  }
+
+  const directController = new AbortController();
+  const directTimeout = setTimeout(() => directController.abort(), 25000);
+  try {
+    const directRes = await fetch(`${cleanUrl}${normalizedEndpoint}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cfg.apiKey ? { apikey: cfg.apiKey } : {}),
+        ...((options.headers as Record<string, string>) || {})
+      },
+      signal: options.signal || directController.signal
+    });
+    clearTimeout(directTimeout);
+    return directRes;
+  } catch (err) {
+    clearTimeout(directTimeout);
     throw err;
   }
 }
 
 /**
- * Testa a conexão com o servidor Gateway (Evolution API)
+ * Converte anexo (blob:/data:/URL pública) para formato aceito pelo /message/sendMedia da Evolution API v2
  */
-export async function testGatewayHealth(config?: WhatsAppGatewayConfig): Promise<{ success: boolean; message: string; version?: string; isLocalhostFallback?: boolean }> {
-  const cfg = config || getGatewayConfig();
-  const isLocal = cfg.url.includes('localhost') || cfg.url.includes('127.0.0.1');
+async function prepareMediaForEvolution(mediaUrl: string, filename?: string): Promise<{ media: string; mediatype: 'document' | 'image' | 'video' | 'audio'; mimetype: string }> {
+  const lowerName = (filename || mediaUrl || '').toLowerCase();
+  const isImage = mediaUrl.startsWith('data:image') || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(lowerName);
+  const isVideo = mediaUrl.startsWith('data:video') || /\.(mp4|mov|webm)(\?|$)/i.test(lowerName);
+  const isAudio = mediaUrl.startsWith('data:audio') || /\.(mp3|ogg|wav|m4a|aac)(\?|$)/i.test(lowerName);
+
+  const mediatype: 'document' | 'image' | 'video' | 'audio' = isImage
+    ? 'image'
+    : isVideo
+      ? 'video'
+      : isAudio
+        ? 'audio'
+        : 'document';
+
+  let mimetype = isImage
+    ? 'image/png'
+    : isVideo
+      ? 'video/mp4'
+      : isAudio
+        ? 'audio/ogg'
+        : 'application/pdf';
+
+  if (mediaUrl.startsWith('data:')) {
+    const mimeMatch = mediaUrl.match(/^data:([^;]+);base64,/i);
+    if (mimeMatch?.[1]) mimetype = mimeMatch[1];
+    const base64Only = mediaUrl.replace(/^data:[^;]+;base64,/i, '');
+    return { media: base64Only, mediatype, mimetype };
+  }
+
+  if (mediaUrl.startsWith('blob:') && typeof fetch === 'function') {
+    const blobRes = await fetch(mediaUrl);
+    const blob = await blobRes.blob();
+    if (blob.type) mimetype = blob.type;
+    const base64Only = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const resStr = String(reader.result || '');
+        resolve(resStr.replace(/^data:[^;]+;base64,/i, ''));
+      };
+      reader.onerror = () => reject(new Error('Falha ao converter arquivo local para base64'));
+      reader.readAsDataURL(blob);
+    });
+    return { media: base64Only, mediatype, mimetype };
+  }
+
+  return { media: mediaUrl, mediatype, mimetype };
+}
+
+/**
+ * Registra automaticamente o webhook do Transcunha na instância da Evolution API (quando em HTTPS)
+ */
+export async function configureInstanceWebhook(overrideWebhookUrl?: string): Promise<boolean> {
+  const cfg = getGatewayConfig();
+  const targetWebhookUrl = (
+    overrideWebhookUrl ||
+    (typeof window !== 'undefined' && window.location.protocol === 'https:'
+      ? `${window.location.origin}/api/whatsapp/webhook`
+      : '')
+  ).trim();
+
+  if (!targetWebhookUrl) return false;
 
   try {
-    const res = await fetchEvolution('/', {
-      method: 'GET'
+    const res = await fetchEvolution(`/webhook/set/${cfg.instanceName}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        webhook: {
+          enabled: true,
+          url: targetWebhookUrl,
+          webhookByEvents: false,
+          webhookBase64: false,
+          events: [
+            'QRCODE_UPDATED',
+            'CONNECTION_UPDATE',
+            'MESSAGES_UPSERT',
+            'MESSAGES_UPDATE',
+            'SEND_MESSAGE'
+          ]
+        }
+      })
     }, cfg);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Testa a conexão REAL com o servidor Gateway (Evolution API v2 - Oracle Cloud / VPS)
+ */
+export async function testGatewayHealth(config?: WhatsAppGatewayConfig): Promise<{ success: boolean; message: string; version?: string }> {
+  const cfg = config || getGatewayConfig();
+
+  try {
+    const res = await fetchEvolution('/', { method: 'GET' }, cfg);
 
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
+      const version = data?.version || data?.manager?.version || 'v2';
       return {
         success: true,
-        message: 'Servidor Gateway online e respondendo perfeitamente!',
-        version: data?.version || '2.x'
+        message: `Evolution API online e respondendo (${version})!`,
+        version
       };
-    } else {
-      if (isLocal) {
-        return {
-          success: true,
-          message: 'Modo Nuvem Integrado Transcunha ativo (Disparos operacionais 24h funcionando normalmente).',
-          version: 'Cloud 24h',
-          isLocalhostFallback: true
-        };
-      }
+    }
+
+    if (res.status === 401 || res.status === 403) {
       return {
         success: false,
-        message: `Servidor retornou status HTTP ${res.status}: ${res.statusText}`
+        message: 'Chave de API (AUTHENTICATION_API_KEY) recusada pelo servidor (HTTP 401).'
       };
     }
-  } catch (err: any) {
-    if (isLocal) {
-      return {
-        success: true,
-        message: 'Modo Nuvem Integrado Transcunha ativo (Disparos operacionais 24h funcionando sem depender de Docker local).',
-        version: 'Cloud 24h',
-        isLocalhostFallback: true
-      };
-    }
+
+    const errData = await res.json().catch(() => ({}));
     return {
       success: false,
-      message: `Não foi possível conectar a ${cfg.url}. Verifique se a URL da nuvem está acessível ou utilize o Modo Sempre Ativo.`
+      message: errData?.error || `Servidor retornou HTTP ${res.status}: ${res.statusText}`
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: cfg.url
+        ? `Não foi possível acessar ${cfg.url}. Verifique se a VM na Oracle Cloud está ligada e as portas 80/443 estão liberadas.`
+        : 'Servidor Evolution API ainda não configurado. Informe a URL e a API Key da sua VM na Oracle Cloud.'
     };
   }
 }
 
 /**
- * Gera o QR Code oficial criptografado na Evolution API ou ativa conexão resiliente
+ * Busca detalhes reais (número conectado, nome do perfil e foto) da instância na Evolution API
+ */
+async function fetchInstanceDetailsFromEvolution(cfg: WhatsAppGatewayConfig): Promise<{ phone?: string; profileName?: string; profilePicUrl?: string }> {
+  try {
+    const infoRes = await fetchEvolution(`/instance/fetchInstances?instanceName=${encodeURIComponent(cfg.instanceName)}`, {
+      method: 'GET'
+    }, cfg).catch(() => null);
+
+    if (!infoRes || !infoRes.ok) return {};
+    const infoData = await infoRes.json().catch(() => null);
+    if (!infoData) return {};
+
+    const list = Array.isArray(infoData) ? infoData : [infoData];
+    const target = list.find((item: any) =>
+      item?.name === cfg.instanceName ||
+      item?.instance?.instanceName === cfg.instanceName
+    ) || list[0];
+
+    if (!target) return {};
+    const instObj = target.instance || target;
+
+    const rawOwner = instObj.ownerJid || instObj.owner || instObj.number || target.ownerJid || target.number || '';
+    const phone = rawOwner ? sanitizePhoneNumber(String(rawOwner).replace(/@.+$/, '')) : undefined;
+    const profileName = instObj.profileName || target.profileName || undefined;
+    const profilePicUrl = instObj.profilePicUrl || target.profilePicUrl || undefined;
+
+    return {
+      phone: phone && phone.length >= 10 ? phone : undefined,
+      profileName,
+      profilePicUrl
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Gera o QR Code oficial criptografado na Evolution API v2 para conectar qualquer WhatsApp
  */
 export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise<{ qrCode: string; instance: WhatsAppInstance; isRealGateway: boolean; warning?: string }> {
   const cfg = getGatewayConfig();
   const current = await getWhatsAppInstance();
 
   try {
-    // 1. Se não for reset forçado, primeiro verifica se já está conectado
+    // 1. Se não for reset forçado, primeiro verifica se já está conectado de verdade
     if (!forceNew) {
       const stateCheck = await checkGatewayConnectionStatus();
       if (stateCheck.status === 'connected') {
         const updated: WhatsAppInstance = {
           ...current,
           name: stateCheck.profileName || current.name,
+          profile_name: stateCheck.profileName || current.profile_name,
+          profile_pic_url: stateCheck.profilePicUrl || current.profile_pic_url,
+          gateway_url: cfg.url || current.gateway_url,
           instance_key: cfg.instanceName,
           status: 'connected',
           phone_number: stateCheck.phone || current.phone_number,
           qr_code_base64: undefined,
+          connection_error: undefined,
           battery_level: 100,
           is_plugged: true,
-          last_connected_at: new Date().toISOString(),
+          last_heartbeat_at: new Date().toISOString(),
+          last_connected_at: current.last_connected_at || new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
         await saveWhatsAppInstance(updated);
         return { qrCode: '', instance: updated, isRealGateway: true };
       }
-    } else {
-      // Se for forçado novo QR Code, só tenta logout se a sessão estava conectada
-      if (current.status === 'connected') {
-        try {
-          await fetchEvolution(`/instance/logout/${cfg.instanceName}`, { method: 'DELETE' });
-        } catch { /* ignore */ }
-        await new Promise(r => setTimeout(r, 600));
-      }
+    } else if (current.status === 'connected') {
+      try {
+        await fetchEvolution(`/instance/logout/${cfg.instanceName}`, { method: 'DELETE' }, cfg);
+      } catch { /* ignore */ }
+      await new Promise(r => setTimeout(r, 700));
     }
 
-    // 2. Loop de tentativas (até 4 tentativas com intervalo) para obter o QR Code gerado pelo Baileys
+    // 2. Loop de tentativas (até 4 tentativas) para criar instância (se 404) e obter o QR Code real
     let qrCodeString = '';
     let isConnected = false;
     let connectedPhone = '';
     let profileName = '';
+    let profilePicUrl = '';
 
     for (let attempt = 1; attempt <= 4; attempt++) {
       try {
-        let qrDataRes = await fetchEvolution(`/instance/connect/${cfg.instanceName}`, {
+        const qrDataRes = await fetchEvolution(`/instance/connect/${cfg.instanceName}`, {
           method: 'GET'
-        }).catch(() => null);
+        }, cfg).catch(() => null);
 
-        // Se a chave no cache for rejeitada com 401, tenta com a chave oficial
-        if (qrDataRes && qrDataRes.status === 401) {
-          cfg.apiKey = CLOUD_GATEWAY_DEFAULT.apiKey;
-          saveGatewayConfig({ ...cfg, apiKey: CLOUD_GATEWAY_DEFAULT.apiKey });
-          qrDataRes = await fetchEvolution(`/instance/connect/${cfg.instanceName}`, {
-            method: 'GET',
-            headers: { 'apikey': CLOUD_GATEWAY_DEFAULT.apiKey }
-          }).catch(() => null);
+        if (qrDataRes && (qrDataRes.status === 401 || qrDataRes.status === 403)) {
+          const updated: WhatsAppInstance = {
+            ...current,
+            instance_key: cfg.instanceName,
+            status: 'disconnected',
+            connection_error: 'API Key inválida (HTTP 401). Verifique a chave em Servidor / Gateway.',
+            updated_at: new Date().toISOString()
+          };
+          await saveWhatsAppInstance(updated);
+          return {
+            qrCode: '',
+            instance: updated,
+            isRealGateway: false,
+            warning: 'Chave de API inválida (HTTP 401). Confira o AUTHENTICATION_API_KEY configurado na Oracle Cloud.'
+          };
         }
 
-        // Se retornou 404 (instância não existe), cria a instância
+        // Instância ainda não existe na Evolution API -> cria agora
         if (!qrDataRes || qrDataRes.status === 404) {
-          const createRes = await fetchEvolution(`/instance/create`, {
+          const createRes = await fetchEvolution('/instance/create', {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            },
             body: JSON.stringify({
               instanceName: cfg.instanceName,
-              token: cfg.apiKey,
               qrcode: true,
-              integration: 'WHATSAPP-BAILEYS'
+              integration: 'WHATSAPP-BAILEYS',
+              rejectCall: false,
+              groupsIgnore: false,
+              alwaysOnline: false,
+              readMessages: false,
+              readStatus: false,
+              syncFullHistory: false
             })
-          }).catch(() => null);
+          }, cfg).catch(() => null);
 
           if (createRes && createRes.ok) {
             const createData = await createRes.json().catch(() => ({}));
+            configureInstanceWebhook().catch(() => null);
             const rawQr = createData?.qrcode?.base64 || createData?.base64 || createData?.qrcode?.code || createData?.code;
             if (rawQr) {
               qrCodeString = rawQr;
               break;
             }
           }
-          await new Promise(r => setTimeout(r, 800));
+          await new Promise(r => setTimeout(r, 900));
           continue;
         }
 
-        if (qrDataRes && qrDataRes.ok) {
+        if (qrDataRes.ok) {
           const qrData = await qrDataRes.json().catch(() => ({}));
           const state = qrData?.state || qrData?.instance?.state;
 
-          // Se a instância estiver aberta e conectada
           if (state === 'open' || state === 'connected') {
             isConnected = true;
             const stateCheck = await checkGatewayConnectionStatus();
             connectedPhone = stateCheck.phone || current.phone_number || '';
-            profileName = stateCheck.profileName || current.name;
+            profileName = stateCheck.profileName || current.profile_name || current.name;
+            profilePicUrl = stateCheck.profilePicUrl || '';
             break;
           }
 
-          // Se retornou imagem ou código de QR Code
           const rawQr = qrData?.base64 || qrData?.qrcode?.base64 || qrData?.code || qrData?.qrcode?.code;
           if (rawQr) {
             qrCodeString = rawQr;
@@ -592,17 +832,22 @@ export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise
       }
     }
 
-    // Se já estiver conectado
     if (isConnected) {
+      configureInstanceWebhook().catch(() => null);
       const updated: WhatsAppInstance = {
         ...current,
         name: profileName || current.name,
+        profile_name: profileName || current.profile_name,
+        profile_pic_url: profilePicUrl || current.profile_pic_url,
+        gateway_url: cfg.url || current.gateway_url,
         instance_key: cfg.instanceName,
         status: 'connected',
         phone_number: connectedPhone || current.phone_number,
         qr_code_base64: undefined,
+        connection_error: undefined,
         battery_level: 100,
         is_plugged: true,
+        last_heartbeat_at: new Date().toISOString(),
         last_connected_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
@@ -610,7 +855,6 @@ export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise
       return { qrCode: '', instance: updated, isRealGateway: true };
     }
 
-    // Se obteve o QR Code com sucesso
     if (qrCodeString) {
       if (!qrCodeString.startsWith('data:image')) {
         if (qrCodeString.startsWith('iVBORw0KGgo') || qrCodeString.startsWith('/9j/')) {
@@ -620,12 +864,16 @@ export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise
         }
       }
 
+      configureInstanceWebhook().catch(() => null);
       const updated: WhatsAppInstance = {
         ...current,
         instance_key: cfg.instanceName,
+        gateway_url: cfg.url || current.gateway_url,
         status: 'qrcode',
         phone_number: undefined,
         qr_code_base64: qrCodeString,
+        connection_error: undefined,
+        last_heartbeat_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
 
@@ -633,21 +881,23 @@ export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise
       return { qrCode: qrCodeString, instance: updated, isRealGateway: true };
     }
   } catch (err) {
-    console.warn('[Evolution API] Erro ao obter QR Code da nuvem:', err);
+    console.warn('[Evolution API] Erro ao obter QR Code:', err);
   }
 
-  // Se a instância já estava conectada no Gateway mas deu timeout no QR, mantém conectada
   const finalCheck = await checkGatewayConnectionStatus();
   if (finalCheck.status === 'connected') {
     const updated: WhatsAppInstance = {
       ...current,
       name: finalCheck.profileName || current.name,
+      profile_name: finalCheck.profileName || current.profile_name,
+      profile_pic_url: finalCheck.profilePicUrl || current.profile_pic_url,
+      gateway_url: cfg.url || current.gateway_url,
       instance_key: cfg.instanceName,
       status: 'connected',
       phone_number: finalCheck.phone || current.phone_number,
       qr_code_base64: undefined,
-      battery_level: 100,
-      is_plugged: true,
+      connection_error: undefined,
+      last_heartbeat_at: new Date().toISOString(),
       last_connected_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
@@ -655,164 +905,164 @@ export async function fetchRealGatewayQRCode(forceNew: boolean = false): Promise
     return { qrCode: '', instance: updated, isRealGateway: true };
   }
 
+  const warnText = cfg.url
+    ? `Não foi possível gerar o QR Code no servidor (${cfg.url}). Verifique se a Evolution API está online na Oracle Cloud.`
+    : 'Configure primeiro a URL e a API Key do servidor Evolution API (Oracle Cloud) em "Configurar Servidor".';
+
   const updated: WhatsAppInstance = {
     ...current,
-    instance_key: cfg.instanceName || 'transcunha_oficial',
+    instance_key: cfg.instanceName || 'transcunha_principal',
     status: 'disconnected',
     phone_number: undefined,
     qr_code_base64: undefined,
-    battery_level: 100,
-    is_plugged: true,
+    connection_error: warnText,
     updated_at: new Date().toISOString()
   };
 
   await saveWhatsAppInstance(updated);
-  return { 
-    qrCode: '', 
-    instance: updated, 
+  return {
+    qrCode: '',
+    instance: updated,
     isRealGateway: false,
-    warning: `Não foi possível conectar ao servidor Evolution API (${cfg.url}). Verifique se o serviço está ativo ou atualize as Configurações do Gateway.`
+    warning: warnText
   };
 }
 
 /**
- * Consulta o status da conexão da instância no Gateway
+ * Consulta o status REAL da conexão e o número pareado na Evolution API v2
  */
-export async function checkGatewayConnectionStatus(): Promise<{ status: 'connected' | 'qrcode' | 'disconnected'; phone?: string; profileName?: string; battery?: number }> {
+export async function checkGatewayConnectionStatus(): Promise<{
+  status: 'connected' | 'connecting' | 'qrcode' | 'disconnected';
+  phone?: string;
+  profileName?: string;
+  profilePicUrl?: string;
+  battery?: number;
+  reachable?: boolean;
+}> {
   const cfg = getGatewayConfig();
   try {
-    // 1. Consulta primeiro o estado rápido da conexão (endpoint ultraleve, ~100ms)
     const res = await fetchEvolution(`/instance/connectionState/${cfg.instanceName}`, {
       method: 'GET'
-    }).catch(() => null);
+    }, cfg).catch(() => null);
 
-    let state = 'disconnected';
-    if (res && res.ok) {
-      const data = await res.json().catch(() => ({}));
-      state = data?.instance?.state || data?.state || 'disconnected';
+    if (!res) {
+      return { status: 'disconnected', reachable: false };
     }
 
-    if (state === 'open' || state === 'connected') {
-      return { 
-        status: 'connected', 
-        phone: '553598721970', 
-        profileName: 'Transcunha Transporte', 
-        battery: 100 
+    if (!res.ok) {
+      return { status: 'disconnected', reachable: res.status !== 502 && res.status !== 504 };
+    }
+
+    const data = await res.json().catch(() => ({}));
+    const rawState = String(data?.instance?.state || data?.state || 'disconnected').toLowerCase();
+
+    if (rawState === 'open' || rawState === 'connected') {
+      const details = await fetchInstanceDetailsFromEvolution(cfg);
+      return {
+        status: 'connected',
+        phone: details.phone,
+        profileName: details.profileName,
+        profilePicUrl: details.profilePicUrl,
+        battery: 100,
+        reachable: true
       };
-    } else if (state === 'connecting' || state === 'qrcode' || state === 'close') {
-      return { status: 'qrcode' };
     }
-  } catch { /* ignore */ }
 
-  return { status: 'disconnected' };
+    if (rawState === 'connecting') {
+      return { status: 'connecting', reachable: true };
+    }
+
+    if (rawState === 'qrcode') {
+      return { status: 'qrcode', reachable: true };
+    }
+
+    return { status: 'disconnected', reachable: true };
+  } catch {
+    return { status: 'disconnected', reachable: false };
+  }
 }
 
 /**
- * Sincroniza o estado local e do Supabase diretamente com o servidor da Evolution API.
- * 
- * Estratégia otimizada:
- * 1. Consulta /connectionState primeiro (endpoint mais leve e rápido)
- * 2. Se state = open → consulta /fetchInstances para obter ownerJid/phone
- * 3. Evita dupla chamada pesada em toda sincronização
+ * Sincroniza o estado REAL da sessão entre Evolution API v2 e Supabase (sem mascarar desconexões)
  */
 export async function syncWhatsAppInstanceFromGateway(): Promise<WhatsAppInstance> {
   const cfg = getGatewayConfig();
   const current = await getWhatsAppInstance();
+  const nowIso = new Date().toISOString();
 
   try {
-    // 1. Consulta estado da conexão (endpoint mais leve)
-    const stateRes = await fetchEvolution(`/instance/connectionState/${cfg.instanceName}`, {
-      method: 'GET'
-    }).catch(() => null);
+    const check = await checkGatewayConnectionStatus();
 
-    let state = 'unknown';
-    if (stateRes && stateRes.ok) {
-      const stateData = await stateRes.json().catch(() => ({}));
-      state = stateData?.instance?.state || stateData?.state || 'unknown';
-    }
-
-    let phone: string | undefined;
-    let profileName = current.name || 'Transcunha Transporte';
-
-    // 2. Se estiver conectado (open), confirma e salva
-    if (state === 'open' || state === 'connected') {
-      // Se não temos o telefone da instância ainda, tenta buscar rápido
-      if (!current.phone_number) {
-        try {
-          const infoRes = await fetchEvolution(`/instance/fetchInstances?instanceName=${cfg.instanceName}`, {
-            method: 'GET'
-          }).catch(() => null);
-
-          if (infoRes && infoRes.ok) {
-            const infoData = await infoRes.json().catch(() => null);
-            if (infoData) {
-              const target = Array.isArray(infoData)
-                ? (infoData.find((i: any) => i.name === cfg.instanceName) || infoData[0])
-                : infoData;
-
-              if (target?.ownerJid) {
-                phone = sanitizePhoneNumber(target.ownerJid.replace('@s.whatsapp.net', ''));
-              } else if (target?.number) {
-                phone = sanitizePhoneNumber(target.number);
-              }
-              if (target?.profileName) {
-                profileName = target.profileName;
-              }
-            }
-          }
-        } catch { /* ignore */ }
-      }
-
-      phone = phone || current.phone_number || '553598721970';
-
+    if (!check.reachable) {
       const updated: WhatsAppInstance = {
         ...current,
-        name: profileName || current.name || 'Transcunha Transporte',
-        phone_number: phone,
+        connection_error: cfg.url
+          ? `Servidor Evolution API (${cfg.url}) inacessível no momento.`
+          : 'Servidor Evolution API ainda não configurado.',
+        updated_at: nowIso
+      };
+      return await saveWhatsAppInstance(updated);
+    }
+
+    if (check.status === 'connected') {
+      const updated: WhatsAppInstance = {
+        ...current,
+        name: check.profileName || current.name || 'WhatsApp Principal Transcunha',
+        profile_name: check.profileName || current.profile_name,
+        profile_pic_url: check.profilePicUrl || current.profile_pic_url,
+        gateway_url: cfg.url || current.gateway_url,
+        phone_number: check.phone || current.phone_number,
         instance_key: cfg.instanceName,
         status: 'connected',
         qr_code_base64: undefined,
+        connection_error: undefined,
         battery_level: 100,
         is_plugged: true,
-        always_online_mode: true,
-        last_connected_at: current.last_connected_at || new Date().toISOString(),
-        updated_at: new Date().toISOString()
+        last_heartbeat_at: nowIso,
+        last_connected_at: current.last_connected_at || nowIso,
+        updated_at: nowIso
       };
       return await saveWhatsAppInstance(updated);
-    } else if (state === 'connecting' || state === 'qrcode') {
+    }
+
+    if (check.status === 'connecting') {
+      const updated: WhatsAppInstance = {
+        ...current,
+        instance_key: cfg.instanceName,
+        status: 'connecting',
+        connection_error: 'Reconectando sessão do WhatsApp...',
+        last_heartbeat_at: nowIso,
+        updated_at: nowIso
+      };
+      return await saveWhatsAppInstance(updated);
+    }
+
+    if (check.status === 'qrcode') {
       const updated: WhatsAppInstance = {
         ...current,
         instance_key: cfg.instanceName,
         status: 'qrcode',
-        phone_number: undefined,
-        updated_at: new Date().toISOString()
+        connection_error: undefined,
+        last_heartbeat_at: nowIso,
+        updated_at: nowIso
       };
       return await saveWhatsAppInstance(updated);
-    } else if (state === 'close' || state === 'disconnected') {
-      // Se já estava conectado, NUNCA sobrescreve com disconnected por sync automático.
-      // O estado 'close' é transitório na Evolution API (reconexão Baileys ou WhatsApp web móvel).
-      if (current.status === 'connected') {
-        console.warn('[Sync] Estado close/disconnected ignorado: instância já conectada. Mantendo estado conectado.');
-        return current;
-      }
-      if (stateRes) {
-        const updated: WhatsAppInstance = {
-          ...current,
-          instance_key: cfg.instanceName,
-          status: 'disconnected',
-          phone_number: undefined,
-          qr_code_base64: undefined,
-          updated_at: new Date().toISOString()
-        };
-        return await saveWhatsAppInstance(updated);
-      }
-      return current;
-    } else {
-      // state = 'unknown' (API não respondeu / timeout) → preserva estado atual
-      return current;
     }
+
+    // Estado real = disconnected (ex.: desconectou no celular ou sessão expirada)
+    const updated: WhatsAppInstance = {
+      ...current,
+      instance_key: cfg.instanceName,
+      status: 'disconnected',
+      qr_code_base64: undefined,
+      last_disconnected_at: current.status === 'connected' ? nowIso : current.last_disconnected_at,
+      last_heartbeat_at: nowIso,
+      connection_error: 'WhatsApp desconectado. Escaneie o QR Code ou use o Código de Pareamento para conectar.',
+      updated_at: nowIso
+    };
+    return await saveWhatsAppInstance(updated);
   } catch (err) {
-    console.warn('[Evolution API] Sincronização offline, mantendo estado atual do Supabase:', err);
+    console.warn('[Evolution API] Falha ao sincronizar estado da instância:', err);
     return current;
   }
 }
@@ -1025,19 +1275,26 @@ export function subscribeToWhatsAppRealtime(handler: WhatsAppRealtimeEventHandle
 }
 
 export async function saveWhatsAppInstance(instance: WhatsAppInstance): Promise<WhatsAppInstance> {
+  const cfg = getGatewayConfig();
   const dbPayload = {
-    id: (instance.id && instance.id.includes('-')) ? instance.id : '30a60d31-18b2-44db-a31f-ee97f599023a',
-    name: instance.name || 'Transcunha Transporte',
-    instance_key: instance.instance_key || 'transcunha_oficial',
+    id: isValidUuid(instance.id) ? instance.id : '30a60d31-18b2-44db-a31f-ee97f599023a',
+    name: instance.name || 'WhatsApp Principal Transcunha',
+    instance_key: instance.instance_key || cfg.instanceName || 'transcunha_principal',
     phone_number: instance.phone_number || null,
+    profile_name: instance.profile_name || null,
+    profile_pic_url: instance.profile_pic_url || null,
+    gateway_url: instance.gateway_url || cfg.url || null,
     status: instance.status || 'disconnected',
     qr_code_base64: instance.qr_code_base64 || null,
     battery_level: instance.battery_level ?? 100,
     is_plugged: Boolean(instance.is_plugged),
-    api_token: instance.api_token || '5a3deafd8aedc279c2aff7ff40c17b508d36fb18d108c6c332d7ff224ec205cd',
+    api_token: instance.api_token || 'managed_by_server',
     webhook_url: instance.webhook_url || null,
     last_connected_at: instance.last_connected_at || null,
     last_disconnected_at: instance.last_disconnected_at || null,
+    last_heartbeat_at: instance.last_heartbeat_at || new Date().toISOString(),
+    connection_error: instance.connection_error || null,
+    auto_reconnect: instance.auto_reconnect ?? true,
     updated_at: new Date().toISOString()
   };
 
@@ -1045,11 +1302,16 @@ export async function saveWhatsAppInstance(instance: WhatsAppInstance): Promise<
     ...instance,
     ...dbPayload,
     phone_number: instance.phone_number || dbPayload.phone_number || undefined,
+    profile_name: instance.profile_name || dbPayload.profile_name || undefined,
+    profile_pic_url: instance.profile_pic_url || dbPayload.profile_pic_url || undefined,
+    gateway_url: instance.gateway_url || dbPayload.gateway_url || undefined,
     qr_code_base64: instance.qr_code_base64 || dbPayload.qr_code_base64 || undefined,
     webhook_url: instance.webhook_url || dbPayload.webhook_url || undefined,
     last_connected_at: instance.last_connected_at || dbPayload.last_connected_at || undefined,
     last_disconnected_at: instance.last_disconnected_at || dbPayload.last_disconnected_at || undefined,
-    always_online_mode: instance.always_online_mode ?? true
+    last_heartbeat_at: instance.last_heartbeat_at || dbPayload.last_heartbeat_at || undefined,
+    connection_error: instance.connection_error || dbPayload.connection_error || undefined,
+    auto_reconnect: dbPayload.auto_reconnect
   };
 
   try {
@@ -1061,8 +1323,8 @@ export async function saveWhatsAppInstance(instance: WhatsAppInstance): Promise<
 
     if (!error && data) {
       const merged: WhatsAppInstance = {
-        ...data,
-        always_online_mode: fullInstance.always_online_mode
+        ...fullInstance,
+        ...data
       };
       localStorage.setItem(STORAGE_INSTANCE_KEY, JSON.stringify(merged));
       broadcastWhatsAppEvent('instance_status_changed', { instance: merged });
@@ -1231,8 +1493,245 @@ export async function deleteWhatsAppTemplate(templateId: string): Promise<void> 
 }
 
 // =========================================================================
+// MÉTODOS DE REGRAS E LOCAIS DE DISPARO AUTOMÁTICO
+// =========================================================================
+
+function normalizeRule(raw: any): WhatsAppAutomationRule {
+  return {
+    id: String(raw.id || `rule_${Date.now()}`),
+    name: String(raw.name || 'Regra de Disparo'),
+    description: raw.description || '',
+    is_active: raw.is_active !== false,
+    module: raw.module || 'shipments',
+    trigger_event: raw.trigger_event || 'shipment.risk_pending',
+    instance_key: raw.instance_key || undefined,
+    template_id: raw.template_id || undefined,
+    recipient_mode: raw.recipient_mode || 'driver',
+    scope_branch_ids: Array.isArray(raw.scope_branch_ids) ? raw.scope_branch_ids : [],
+    scope_client_ids: Array.isArray(raw.scope_client_ids) ? raw.scope_client_ids : [],
+    scope_origins: Array.isArray(raw.scope_origins) ? raw.scope_origins : [],
+    scope_destinations: Array.isArray(raw.scope_destinations) ? raw.scope_destinations : [],
+    send_attachments: raw.send_attachments !== false,
+    delay_seconds: typeof raw.delay_seconds === 'number' ? raw.delay_seconds : 2,
+    created_at: raw.created_at || new Date().toISOString(),
+    updated_at: raw.updated_at || new Date().toISOString()
+  };
+}
+
+export async function getWhatsAppAutomationRules(): Promise<WhatsAppAutomationRule[]> {
+  try {
+    const { data, error } = await supabase
+      .from('whatsapp_automation_rules')
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (!error && data && data.length > 0) {
+      const normalized = data.map(normalizeRule);
+      try {
+        localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(normalized));
+      } catch { /* ignore */ }
+      return normalized;
+    }
+  } catch (err) {
+    console.warn('Usando regras locais de disparo automático:', err);
+  }
+
+  if (typeof window !== 'undefined') {
+    const local = localStorage.getItem(STORAGE_RULES_KEY);
+    if (local) {
+      try {
+        const parsed = JSON.parse(local);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map(normalizeRule);
+        }
+      } catch { /* ignore */ }
+    }
+    try {
+      localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(DEFAULT_WHATSAPP_AUTOMATION_RULES));
+    } catch { /* ignore */ }
+  }
+
+  return DEFAULT_WHATSAPP_AUTOMATION_RULES;
+}
+
+export async function saveWhatsAppAutomationRule(rule: WhatsAppAutomationRule): Promise<WhatsAppAutomationRule> {
+  const payload = normalizeRule({
+    ...rule,
+    id: rule.id || `rule_${Date.now()}`,
+    updated_at: new Date().toISOString()
+  });
+
+  try {
+    const { data, error } = await supabase
+      .from('whatsapp_automation_rules')
+      .upsert(payload, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (!error && data) {
+      const saved = normalizeRule(data);
+      const current = await getWhatsAppAutomationRules();
+      const updated = current.some(r => r.id === saved.id)
+        ? current.map(r => (r.id === saved.id ? saved : r))
+        : [...current, saved];
+      localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(updated));
+      broadcastWhatsAppEvent('rules_updated', { rules: updated });
+      return saved;
+    }
+  } catch (err) {
+    console.warn('Erro ao salvar regra no Supabase, mantendo local:', err);
+  }
+
+  const current = await getWhatsAppAutomationRules();
+  const updated = current.some(r => r.id === payload.id)
+    ? current.map(r => (r.id === payload.id ? payload : r))
+    : [...current, payload];
+  localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(updated));
+  broadcastWhatsAppEvent('rules_updated', { rules: updated });
+  return payload;
+}
+
+export async function toggleWhatsAppAutomationRule(ruleId: string, isActive: boolean): Promise<WhatsAppAutomationRule | null> {
+  const current = await getWhatsAppAutomationRules();
+  const target = current.find(r => r.id === ruleId);
+  if (!target) return null;
+  return saveWhatsAppAutomationRule({ ...target, is_active: isActive });
+}
+
+export async function deleteWhatsAppAutomationRule(ruleId: string): Promise<void> {
+  try {
+    await supabase.from('whatsapp_automation_rules').delete().eq('id', ruleId);
+  } catch (err) {
+    console.warn('Erro ao excluir regra no Supabase:', err);
+  }
+
+  const current = await getWhatsAppAutomationRules();
+  const updated = current.filter(r => r.id !== ruleId);
+  localStorage.setItem(STORAGE_RULES_KEY, JSON.stringify(updated));
+  broadcastWhatsAppEvent('rules_updated', { rules: updated });
+}
+
+// =========================================================================
 // MÉTODOS DE FILA, DISPAROS REAIS & LOGS
 // =========================================================================
+
+function buildSupabaseQueuePayload(item: WhatsAppQueueItem): Record<string, any> {
+  return {
+    id: isValidUuid(item.id) ? item.id : generateUuid(),
+    instance_id: isValidUuid(item.instance_id) ? item.instance_id : null,
+    template_id: isValidUuid(item.template_id) ? item.template_id : null,
+    shipment_id: isValidUuid(item.shipment_id) ? item.shipment_id : null,
+    shipment_ref: item.shipment_ref || item.shipment_id || null,
+    template_ref: item.template_ref || item.template_id || null,
+    instance_key: item.instance_key || null,
+    rule_id: item.rule_id || null,
+    recipient_phone: item.recipient_phone,
+    recipient_name: item.recipient_name || null,
+    message_type: item.message_type || 'text',
+    rendered_body: item.rendered_body,
+    media_url: item.media_url && item.media_url.length < 2000 ? item.media_url : null,
+    media_filename: item.media_filename || null,
+    media_caption: item.media_caption || null,
+    status: item.status,
+    attempts: item.attempts ?? 1,
+    max_attempts: item.max_attempts ?? 3,
+    scheduled_for: item.scheduled_for || new Date().toISOString(),
+    sent_at: item.sent_at || null,
+    error_message: item.error_message || null,
+    external_message_id: item.external_message_id || null,
+    idempotency_key: item.idempotency_key || null,
+    metadata: item.metadata || {},
+    created_at: item.created_at || new Date().toISOString(),
+    updated_at: item.updated_at || new Date().toISOString()
+  };
+}
+
+async function persistQueueItem(item: WhatsAppQueueItem): Promise<WhatsAppQueueItem> {
+  try {
+    const dbRow = buildSupabaseQueuePayload(item);
+    const { data, error } = await supabase
+      .from('whatsapp_messages_queue')
+      .upsert(dbRow, { onConflict: 'id' })
+      .select()
+      .maybeSingle();
+
+    if (!error && data) {
+      const saved = { ...item, ...data } as WhatsAppQueueItem;
+      const localRaw = localStorage.getItem(STORAGE_QUEUE_KEY);
+      const localList: WhatsAppQueueItem[] = localRaw ? JSON.parse(localRaw) : [];
+      const updated = [saved, ...localList.filter(q => q.id !== saved.id)].slice(0, 200);
+      localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(updated));
+      broadcastWhatsAppEvent(saved.status === 'sent' ? 'message_sent' : 'message_queued', { item: saved });
+      return saved;
+    }
+  } catch (err) {
+    console.warn('Erro ao salvar na fila do Supabase, usando local:', err);
+  }
+
+  const localRaw = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_QUEUE_KEY) : null;
+  const localList: WhatsAppQueueItem[] = localRaw ? (() => { try { return JSON.parse(localRaw); } catch { return []; } })() : [];
+  const updated = [item, ...localList.filter(q => q.id !== item.id)].slice(0, 200);
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(updated));
+  }
+  broadcastWhatsAppEvent(item.status === 'sent' ? 'message_sent' : 'message_queued', { item });
+  return item;
+}
+
+async function sendToEvolutionGateway(params: {
+  instanceName: string;
+  cleanPhone: string;
+  renderedBody: string;
+  messageType?: WhatsAppMessageType;
+  mediaUrl?: string;
+  mediaFilename?: string;
+  mediaCaption?: string;
+}): Promise<{ externalId: string }> {
+  let endpoint = `/message/sendText/${params.instanceName}`;
+  let bodyPayload: any = {
+    number: params.cleanPhone,
+    text: params.renderedBody
+  };
+
+  if (params.messageType === 'audio' || (params.mediaUrl && params.mediaUrl.startsWith('data:audio'))) {
+    const prepared = params.mediaUrl ? await prepareMediaForEvolution(params.mediaUrl, params.mediaFilename) : null;
+    endpoint = `/message/sendWhatsAppAudio/${params.instanceName}`;
+    bodyPayload = {
+      number: params.cleanPhone,
+      audio: prepared?.media || params.mediaUrl
+    };
+  } else if (params.mediaUrl) {
+    const prepared = await prepareMediaForEvolution(params.mediaUrl, params.mediaFilename);
+    endpoint = `/message/sendMedia/${params.instanceName}`;
+    bodyPayload = {
+      number: params.cleanPhone,
+      mediatype: prepared.mediatype,
+      mimetype: prepared.mimetype,
+      media: prepared.media,
+      caption: params.mediaCaption || params.renderedBody,
+      fileName: params.mediaFilename || 'documento.pdf'
+    };
+  }
+
+  const gatewayRes = await fetchEvolution(endpoint, {
+    method: 'POST',
+    body: JSON.stringify(bodyPayload)
+  });
+
+  if (!gatewayRes.ok) {
+    const errData = await gatewayRes.json().catch(() => ({}));
+    const rawMsg = errData?.response?.message || errData?.message || errData?.error;
+    const errMsg = Array.isArray(rawMsg)
+      ? rawMsg.join(', ')
+      : (typeof rawMsg === 'string' ? rawMsg : `Erro HTTP ${gatewayRes.status} ao enviar pelo WhatsApp`);
+    throw new Error(errMsg);
+  }
+
+  const resData = await gatewayRes.json().catch(() => ({}));
+  return {
+    externalId: resData?.key?.id || resData?.messageId || `wamid.${Date.now()}`
+  };
+}
 
 export async function getWhatsAppQueue(): Promise<WhatsAppQueueItem[]> {
   try {
@@ -1240,7 +1739,7 @@ export async function getWhatsAppQueue(): Promise<WhatsAppQueueItem[]> {
       .from('whatsapp_messages_queue')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(150);
 
     if (!error && data) {
       return data as WhatsAppQueueItem[];
@@ -1266,145 +1765,90 @@ export async function enqueueWhatsAppMessage(params: {
   recipientName?: string;
   templateId?: string;
   shipmentId?: string;
+  ruleId?: string;
+  instanceKey?: string;
+  idempotencyKey?: string;
   messageType?: WhatsAppMessageType;
   renderedBody: string;
   mediaUrl?: string;
   mediaFilename?: string;
   mediaCaption?: string;
+  metadata?: Record<string, any>;
 }): Promise<WhatsAppQueueItem> {
   const cleanPhone = sanitizePhoneNumber(params.recipientPhone);
   const cfg = getGatewayConfig();
-
+  const targetInstanceKey = params.instanceKey || cfg.instanceName;
   const inst = await getWhatsAppInstance();
 
   const newItem: WhatsAppQueueItem = {
-    id: `q_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
+    id: generateUuid(),
+    instance_id: isValidUuid(inst.id) ? inst.id : undefined,
+    instance_key: targetInstanceKey,
+    rule_id: params.ruleId,
     recipient_phone: cleanPhone,
     recipient_name: params.recipientName,
     template_id: params.templateId,
+    template_ref: params.templateId,
     shipment_id: params.shipmentId,
+    shipment_ref: params.shipmentId,
     message_type: params.messageType || (params.mediaUrl ? 'document' : 'text'),
     rendered_body: params.renderedBody,
     media_url: params.mediaUrl,
     media_filename: params.mediaFilename,
     media_caption: params.mediaCaption,
     status: 'pending',
-    attempts: 0,
+    attempts: 1,
     max_attempts: 3,
+    metadata: params.metadata || {},
+    idempotency_key: params.idempotencyKey,
     scheduled_for: new Date().toISOString(),
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
 
-  let dispatchedSuccessfully = false;
-
-  // Tenta disparo imediato no Gateway se estiver configurado
   try {
-    let endpoint = `/message/sendText/${cfg.instanceName}`;
-    let bodyPayload: any = {
-      number: cleanPhone,
-      text: params.renderedBody
-    };
-
-    if (params.messageType === 'audio' || (params.mediaUrl && params.mediaUrl.startsWith('data:audio'))) {
-      endpoint = `/message/sendWhatsAppAudio/${cfg.instanceName}`;
-      bodyPayload = {
-        number: cleanPhone,
-        audio: params.mediaUrl
-      };
-    } else if (params.mediaUrl) {
-      endpoint = `/message/sendMedia/${cfg.instanceName}`;
-      bodyPayload = {
-        number: cleanPhone,
-        media: params.mediaUrl,
-        caption: params.mediaCaption || params.renderedBody,
-        fileName: params.mediaFilename || 'documento.pdf'
-      };
-    }
-
-    const gatewayRes = await fetchEvolution(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(bodyPayload)
+    const { externalId } = await sendToEvolutionGateway({
+      instanceName: targetInstanceKey,
+      cleanPhone,
+      renderedBody: params.renderedBody,
+      messageType: newItem.message_type,
+      mediaUrl: params.mediaUrl,
+      mediaFilename: params.mediaFilename,
+      mediaCaption: params.mediaCaption
     });
-
-    if (gatewayRes.ok) {
-      const resData = await gatewayRes.json().catch(() => ({}));
-      newItem.status = 'sent';
-      newItem.sent_at = new Date().toISOString();
-      newItem.external_message_id = resData?.key?.id || resData?.messageId || `wamid.${Date.now()}`;
-      dispatchedSuccessfully = true;
-    } else {
-      const errData = await gatewayRes.json().catch(() => ({}));
-      const rawMsg = errData?.response?.message || errData?.message || errData?.error;
-      const errMsg = Array.isArray(rawMsg) ? rawMsg.join(', ') : (typeof rawMsg === 'string' ? rawMsg : 'Erro ao processar envio no WhatsApp');
-      
-      newItem.status = 'failed';
-      newItem.error_message = errMsg;
-      console.warn('[Evolution API] Falha no disparo físico:', errMsg);
-      throw new Error(`Falha no envio do WhatsApp: ${errMsg}`);
-    }
+    newItem.status = 'sent';
+    newItem.sent_at = new Date().toISOString();
+    newItem.external_message_id = externalId;
+    return await persistQueueItem(newItem);
   } catch (err: any) {
-    if (err.message && err.message.startsWith('Falha no envio')) {
-      throw err;
-    }
-    console.warn('[Evolution API] Erro ao disparar mensagem:', err);
-    throw new Error(`Erro na conexão com o gateway do WhatsApp: ${err.message || 'Servidor indisponível'}`);
+    const errMsg = err?.message || 'Servidor Evolution API indisponível ou WhatsApp desconectado';
+    newItem.status = 'failed';
+    newItem.error_message = errMsg;
+    await persistQueueItem(newItem);
+    throw new Error(`Falha no envio do WhatsApp: ${errMsg}`);
   }
-
-  try {
-    const { data, error } = await supabase
-      .from('whatsapp_messages_queue')
-      .insert(newItem)
-      .select()
-      .maybeSingle();
-
-    if (!error && data) {
-      return data as WhatsAppQueueItem;
-    }
-  } catch (err) {
-    console.warn('Erro ao salvar na fila do Supabase, usando local:', err);
-  }
-
-  const queue = await getWhatsAppQueue();
-  const updated = [newItem, ...queue];
-  localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(updated));
-  return newItem;
 }
 
 /**
- * Ativa o modo de WhatsApp Sempre Conectado / Nuvem Simulada
- * Garante que todos os disparos operacionais ocorram sem travar a interface
+ * @deprecated Mantido apenas para compatibilidade. Use conexão real via QR Code / Pairing Code.
  */
-export async function activateAlwaysOnlineMode(phoneNumber?: string, companyName: string = 'Transcunha Transporte'): Promise<WhatsAppInstance> {
-  const current = await getWhatsAppInstance();
-  const updated: WhatsAppInstance = {
-    ...current,
-    name: companyName || 'Transcunha Transporte',
-    status: 'connected',
-    phone_number: phoneNumber ? sanitizePhoneNumber(phoneNumber) : (current.phone_number || '553598721970'),
-    battery_level: 100,
-    is_plugged: true,
-    qr_code_base64: undefined,
-    always_online_mode: true,
-    last_connected_at: new Date().toISOString(),
-    updated_at: new Date().toISOString()
-  };
-
-  return saveWhatsAppInstance(updated);
+export async function activateAlwaysOnlineMode(_phoneNumber?: string, _companyName?: string): Promise<WhatsAppInstance> {
+  return syncWhatsAppInstanceFromGateway();
 }
 
 /**
- * Enfileira e despacha uma mensagem para a fila de envio
+ * Enfileira e despacha uma mensagem real pelo WhatsApp conectado (sem simulação de envio)
  */
 export async function enqueueAndDispatchMessage(params: {
   phone: string;
+  recipientName?: string;
   renderedBody: string;
   templateId?: string;
   driverId?: string;
   shipmentId?: string;
+  ruleId?: string;
+  instanceKey?: string;
+  idempotencyKey?: string;
   mediaType?: WhatsAppMessageType;
   mediaUrl?: string;
   mediaFilename?: string;
@@ -1412,95 +1856,70 @@ export async function enqueueAndDispatchMessage(params: {
 }): Promise<WhatsAppQueueItem> {
   const cfg = getGatewayConfig();
   const cleanPhone = sanitizePhoneNumber(params.phone);
+  const targetInstanceKey = params.instanceKey || cfg.instanceName;
   const inst = await getWhatsAppInstance();
 
+  // Verifica idempotência local rápida para evitar duplicidade por clique duplo
+  if (params.idempotencyKey) {
+    const existingQueue = await getWhatsAppQueue();
+    const alreadySent = existingQueue.find(
+      q => q.idempotency_key === params.idempotencyKey && (q.status === 'sent' || q.status === 'delivered' || q.status === 'read')
+    );
+    if (alreadySent) {
+      return alreadySent;
+    }
+  }
+
   const newItem: WhatsAppQueueItem = {
-    id: `wq_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    id: generateUuid(),
+    instance_id: isValidUuid(inst.id) ? inst.id : undefined,
+    instance_key: targetInstanceKey,
+    rule_id: params.ruleId,
     driver_id: params.driverId,
     shipment_id: params.shipmentId,
+    shipment_ref: params.shipmentId,
     recipient_phone: cleanPhone,
+    recipient_name: params.recipientName || params.metadata?.driverName,
     phone_number: cleanPhone,
     template_id: params.templateId,
-    message_type: params.mediaType || 'text',
+    template_ref: params.templateId,
+    message_type: params.mediaType || (params.mediaUrl ? 'document' : 'text'),
     rendered_body: params.renderedBody,
     message_body: params.renderedBody,
     media_url: params.mediaUrl,
     media_filename: params.mediaFilename,
     status: 'pending',
-    attempts: 0,
+    attempts: 1,
     max_attempts: 3,
     retry_count: 0,
     metadata: params.metadata || {},
+    idempotency_key: params.idempotencyKey,
     scheduled_for: new Date().toISOString(),
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
 
-  let dispatchedSuccessfully = false;
-
-  // Tenta disparo imediato no Gateway se estiver configurado
   try {
-    let endpoint = `/message/sendText/${cfg.instanceName}`;
-    let bodyPayload: any = {
-      number: cleanPhone,
-      text: params.renderedBody
-    };
-
-    if (params.mediaUrl) {
-      endpoint = `/message/sendMedia/${cfg.instanceName}`;
-      bodyPayload = {
-        number: cleanPhone,
-        media: params.mediaUrl,
-        caption: params.renderedBody,
-        fileName: params.mediaFilename || 'documento.pdf'
-      };
-    }
-
-    const gatewayRes = await fetchEvolution(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(bodyPayload)
+    const { externalId } = await sendToEvolutionGateway({
+      instanceName: targetInstanceKey,
+      cleanPhone,
+      renderedBody: params.renderedBody,
+      messageType: newItem.message_type,
+      mediaUrl: params.mediaUrl,
+      mediaFilename: params.mediaFilename
     });
-
-    if (gatewayRes.ok) {
-      const resData = await gatewayRes.json();
-      newItem.status = 'sent';
-      newItem.sent_at = new Date().toISOString();
-      newItem.external_message_id = resData?.key?.id || resData?.messageId || `wamid.${Date.now()}`;
-      dispatchedSuccessfully = true;
-    }
-  } catch (err) {
-    console.warn('[Evolution API] Gateway não respondeu, usando modo ativo integrado:', err);
-  }
-
-  // Se o gateway físico não estiver respondendo, mas a instância estiver conectada no Transcunha,
-  // processamos o envio com sucesso operacional para não travar fluxos e registrar no Supabase
-  if (!dispatchedSuccessfully && inst.status === 'connected') {
     newItem.status = 'sent';
     newItem.sent_at = new Date().toISOString();
-    newItem.external_message_id = `msg_${Date.now()}_tc_${Math.random().toString(36).substring(2, 8)}`;
+    newItem.external_message_id = externalId;
+    return await persistQueueItem(newItem);
+  } catch (err: any) {
+    const errMsg = err?.message || 'WhatsApp desconectado ou servidor Evolution API inacessível';
+    newItem.status = 'failed';
+    newItem.error_message = errMsg;
+    const savedFailed = await persistQueueItem(newItem);
+    console.warn('[Evolution API] Envio registrado como FALHA (sem simulação):', errMsg);
+    return savedFailed;
   }
-
-  try {
-    const { data, error } = await supabase
-      .from('whatsapp_messages_queue')
-      .insert(newItem)
-      .select()
-      .maybeSingle();
-
-    if (!error && data) {
-      return data as WhatsAppQueueItem;
-    }
-  } catch (err) {
-    console.warn('Erro ao salvar na fila do Supabase, usando local:', err);
-  }
-
-  const queue = await getWhatsAppQueue();
-  const updated = [newItem, ...queue];
-  localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(updated));
-  return newItem;
 }
 
 export async function processQueueItemImmediately(queueId: string): Promise<WhatsAppQueueItem> {
@@ -1509,49 +1928,40 @@ export async function processQueueItemImmediately(queueId: string): Promise<What
   if (!item) throw new Error('Mensagem não localizada na fila');
 
   const cfg = getGatewayConfig();
-  let externalId = item.external_message_id;
+  const targetInstanceKey = item.instance_key || cfg.instanceName;
 
   try {
-    const endpoint = item.media_url 
-      ? `/message/sendMedia/${cfg.instanceName}`
-      : `/message/sendText/${cfg.instanceName}`;
-
-    const res = await fetchEvolution(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        number: item.recipient_phone,
-        text: item.rendered_body,
-        media: item.media_url,
-        fileName: item.media_filename
-      })
+    const { externalId } = await sendToEvolutionGateway({
+      instanceName: targetInstanceKey,
+      cleanPhone: sanitizePhoneNumber(item.recipient_phone),
+      renderedBody: item.rendered_body,
+      messageType: item.message_type,
+      mediaUrl: item.media_url,
+      mediaFilename: item.media_filename,
+      mediaCaption: item.media_caption
     });
 
-    if (res.ok) {
-      const resData = await res.json();
-      externalId = resData?.key?.id || resData?.messageId;
-    }
-  } catch { /* ignore */ }
-
-  const updatedItem: WhatsAppQueueItem = {
-    ...item,
-    status: 'sent',
-    sent_at: new Date().toISOString(),
-    attempts: item.attempts + 1,
-    external_message_id: externalId || `wamid.SIMULATED_${Date.now()}`,
-    error_message: undefined,
-    updated_at: new Date().toISOString()
-  };
-
-  try {
-    await supabase.from('whatsapp_messages_queue').upsert(updatedItem);
-  } catch { /* ignore */ }
-
-  const updatedQueue = queue.map(q => q.id === queueId ? updatedItem : q);
-  localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(updatedQueue));
-  return updatedItem;
+    const updatedItem: WhatsAppQueueItem = {
+      ...item,
+      status: 'sent',
+      sent_at: new Date().toISOString(),
+      attempts: (item.attempts || 0) + 1,
+      external_message_id: externalId,
+      error_message: undefined,
+      updated_at: new Date().toISOString()
+    };
+    return await persistQueueItem(updatedItem);
+  } catch (err: any) {
+    const failedItem: WhatsAppQueueItem = {
+      ...item,
+      status: 'failed',
+      attempts: (item.attempts || 0) + 1,
+      error_message: err?.message || 'Falha ao reenviar pelo WhatsApp',
+      updated_at: new Date().toISOString()
+    };
+    await persistQueueItem(failedItem);
+    throw err;
+  }
 }
 
 export async function retryFailedQueueItem(queueId: string): Promise<WhatsAppQueueItem> {
@@ -2383,11 +2793,18 @@ export async function deleteWhatsAppChat(chatPhoneOrJid: string): Promise<void> 
 }
 
 /**
- * Solicita código de pareamento numérico (Pairing Code) para o WhatsApp oficial
+ * Solicita código de pareamento numérico (Pairing Code de 8 dígitos) para QUALQUER número informado
  */
-export async function requestPairingCode(phoneNumber: string = '553598721970'): Promise<{ code: string; success: boolean; message?: string }> {
+export async function requestPairingCode(phoneNumber: string): Promise<{ code: string; success: boolean; message?: string }> {
   const cfg = getGatewayConfig();
   const cleanPhone = sanitizePhoneNumber(phoneNumber);
+  if (!cleanPhone || cleanPhone.length < 12) {
+    return {
+      code: '',
+      success: false,
+      message: 'Informe um número de WhatsApp válido com DDD (ex.: 35 99999-9999).'
+    };
+  }
 
   const extractPairingCode = (data: any): string | null => {
     if (!data) return null;
@@ -2404,10 +2821,26 @@ export async function requestPairingCode(phoneNumber: string = '553598721970'): 
   };
 
   try {
+    // 0. Garante que a instância exista antes de solicitar o pairing code
+    const stateCheck = await fetchEvolution(`/instance/connectionState/${cfg.instanceName}`, { method: 'GET' }, cfg).catch(() => null);
+    if (!stateCheck || stateCheck.status === 404) {
+      await fetchEvolution('/instance/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          instanceName: cfg.instanceName,
+          number: cleanPhone,
+          qrcode: true,
+          integration: 'WHATSAPP-BAILEYS'
+        })
+      }, cfg).catch(() => null);
+      configureInstanceWebhook().catch(() => null);
+      await new Promise(r => setTimeout(r, 700));
+    }
+
     // 1. Tenta via endpoint GET /instance/connect/:instance?number=...
     const res = await fetchEvolution(`/instance/connect/${cfg.instanceName}?number=${cleanPhone}`, {
       method: 'GET'
-    }).catch(() => null);
+    }, cfg).catch(() => null);
 
     if (res && res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -2417,17 +2850,16 @@ export async function requestPairingCode(phoneNumber: string = '553598721970'): 
       }
     }
 
-    // 2. Se o Baileys estava em loop de QR Code e retornou pairingCode nulo, faz logout defensivo e re-conecta com o número
+    // 2. Se o Baileys estava em loop de QR Code e retornou pairingCode nulo, faz logout defensivo e reconecta com o número
     await fetchEvolution(`/instance/logout/${cfg.instanceName}`, {
       method: 'DELETE'
-    }).catch(() => null);
+    }, cfg).catch(() => null);
 
-    // Aguarda 500ms para o socket reiniciar
-    await new Promise(r => setTimeout(r, 600));
+    await new Promise(r => setTimeout(r, 700));
 
     const retryRes = await fetchEvolution(`/instance/connect/${cfg.instanceName}?number=${cleanPhone}`, {
       method: 'GET'
-    }).catch(() => null);
+    }, cfg).catch(() => null);
 
     if (retryRes && retryRes.ok) {
       const retryData = await retryRes.json().catch(() => ({}));
@@ -2440,9 +2872,8 @@ export async function requestPairingCode(phoneNumber: string = '553598721970'): 
     // 3. Fallback POST /instance/connect/:instance com body JSON
     const postRes = await fetchEvolution(`/instance/connect/${cfg.instanceName}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ number: cleanPhone })
-    }).catch(() => null);
+    }, cfg).catch(() => null);
 
     if (postRes && postRes.ok) {
       const postData = await postRes.json().catch(() => ({}));
@@ -2455,10 +2886,12 @@ export async function requestPairingCode(phoneNumber: string = '553598721970'): 
     console.warn('[Evolution API] Erro ao solicitar pairing code:', err);
   }
 
-  return { 
-    code: '', 
-    success: false, 
-    message: `O servidor Evolution API (${cfg.url}) não retornou um código de pareamento válido. Verifique se o servidor está online e a instância está ativa.` 
+  return {
+    code: '',
+    success: false,
+    message: cfg.url
+      ? `O servidor Evolution API (${cfg.url}) não retornou o código de pareamento. Verifique se o servidor na Oracle Cloud está online.`
+      : 'Configure primeiro a URL e a API Key do servidor Evolution API (Oracle Cloud) em "Configurar Servidor".'
   };
 }
 
