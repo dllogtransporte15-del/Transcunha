@@ -27,6 +27,40 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_22_v2_123_0',
+    version: 'v2.123.0',
+    date: '22/12/2026',
+    title: 'Sincronização Automática de Faturamento (Contas a Receber ↔ Planilha ↔ Tesouraria), Mensageiro WhatsApp 24/7 e Calendário Multi-Datas',
+    summary: 'Integração completa em tempo real das colunas de faturamento, boletos, faturas e vencimentos entre Contas a Receber, Planilha de Embarques e Gestão Financeira, além do novo Mensageiro WhatsApp compartilhado em nuvem e melhorias na tela de Programação de Cargas.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Contas a Receber: PDFs Separados (Fatura x Boleto) e Leitura Automática',
+        description: 'A coluna FATURA / BOLETO agora separa claramente os botões de abrir o PDF da Fatura e o PDF do Boleto Bancário. Ao anexar qualquer um dos arquivos, o sistema lê automaticamente a Data de Vencimento, o Valor (com validação automática frente ao valor do CT-e), a Linha Digitável e define a modalidade (BOLETO, FATURA ou BOLETO / FATURA).'
+      },
+      {
+        category: 'improvement',
+        title: 'Planilha de Embarques: Padrões Corrigidos, Status VENCIDO Automático e PDFs na Linha',
+        description: 'A coluna JÁ FATURADO agora tem padrão NÃO e muda automaticamente para SIM somente quando há Fatura e/ou Boleto vinculado em Contas a Receber, exibindo ícones diretos na própria linha para abrir os PDFs. DATA VENCIM puxa o vencimento real do documento (separada de DATA DO PAGAMENTO), FORMA DE PAGAMENTO sincroniza automaticamente e A RECEBER OU RECEBIDO inicia em A RECEBER, mudando para RECEBIDO somente na baixa ou automaticamente para VENCIDO após o vencimento.'
+      },
+      {
+        category: 'improvement',
+        title: 'Gestão Financeira / Tesouraria Sincronizada em Tempo Real',
+        description: 'Os cards de Contas a Receber — Previsto vs. Recebido passam a consumir a mesma base sincronizada em tempo real, separando com precisão Total a Receber (Boletos e Faturas) e Total Recebido (Boletos e Faturas baixados no caixa).'
+      },
+      {
+        category: 'feature',
+        title: 'Mensageiro WhatsApp 24/7 Compartilhado e Regras de Locais Automáticos',
+        description: 'Integração real de WhatsApp por QR Code ou Código de Pareamento com qualquer número, configuração sincronizada na nuvem para todos os operadores autorizados em qualquer dispositivo, monitoramento automático 24/7 e painel de Locais & Regras Automáticas por filial, cliente, origem e destino.'
+      },
+      {
+        category: 'improvement',
+        title: 'Tela de Cargas Ampliada com Calendário Único Multi-Datas',
+        description: 'A janela de Cadastro/Edição de Cargas ganhou maior aproveitamento vertical de visualização e a etapa de Programação Diária agora permite selecionar diretamente no calendário os dias desejados (com suporte a Shift+Clique e atalho Seg–Sex).'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_17_v2_122_9',
     version: 'v2.122.9',
     date: '17/12/2026',
