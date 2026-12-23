@@ -27,7 +27,8 @@ import {
   sanitizePhoneNumber,
   formatDisplayPhone,
   subscribeToWhatsAppRealtime,
-  testGatewayHealth
+  testGatewayHealth,
+  appendTranscunhaAppFooter
 } from '../services/whatsappService';
 import type {
   WhatsAppInstance,
@@ -633,7 +634,7 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
                 <div className="space-y-2">
                   {messageBody ? (
                     <div className="bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-white p-3.5 rounded-2xl rounded-tr-none shadow-sm text-xs leading-relaxed whitespace-pre-wrap max-w-[92%] ml-auto">
-                      {messageBody}
+                      {appendTranscunhaAppFooter(messageBody)}
                       <span className="text-[9px] text-slate-500 dark:text-emerald-200/70 block text-right mt-1">
                         {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ✓✓
                       </span>

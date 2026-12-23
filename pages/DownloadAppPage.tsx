@@ -64,7 +64,7 @@ const DownloadAppPage: React.FC<DownloadAppPageProps> = ({ companyLogo }) => {
         </h1>
         
         <p className="text-gray-600 mb-8">
-          Instale nosso aplicativo para ter acesso rápido às suas cargas, histórico e muito mais, diretamente da tela inicial do seu celular.
+          Instale o aplicativo da Transcunha para conferir todo o seu histórico de documentações, comprovantes e fretes diretamente na tela inicial do seu celular.
         </p>
         
         {isInstalled ? (

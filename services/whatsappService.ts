@@ -49,6 +49,30 @@ export const CLOUD_GATEWAY_DEFAULT: WhatsAppGatewayConfig = {
 };
 
 /**
+ * Link oficial de download/instalação do Aplicativo Transcunha e rodapé padrão
+ * anexado automaticamente em todas as mensagens de disparo.
+ */
+export const TRANSCUNHA_APP_DOWNLOAD_URL = 'https://www.transcunha.digital/baixar-app';
+
+export const TRANSCUNHA_APP_FOOTER =
+  `\n\n📲 *Baixe o Aplicativo da Transcunha!*\n` +
+  `Confira todo o seu histórico de documentações, comprovantes e fretes direto no seu celular:\n` +
+  `👉 ${TRANSCUNHA_APP_DOWNLOAD_URL}`;
+
+/**
+ * Garante que toda mensagem de disparo contenha o convite e o link para baixar o aplicativo da Transcunha
+ * ao final do texto, sem duplicar caso o link já esteja presente.
+ */
+export function appendTranscunhaAppFooter(message: string): string {
+  const trimmed = String(message || '').trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.includes('/baixar-app') || trimmed.includes(TRANSCUNHA_APP_DOWNLOAD_URL)) {
+    return trimmed;
+  }
+  return `${trimmed}${TRANSCUNHA_APP_FOOTER}`;
+}
+
+/**
  * Obtém as configurações do servidor de Gateway do WhatsApp (Evolution API v2 - Oracle Cloud / VPS)
  */
 export function getGatewayConfig(): WhatsAppGatewayConfig {
@@ -2133,9 +2157,13 @@ export async function enqueueWhatsAppMessage(params: {
   metadata?: Record<string, any>;
 }): Promise<WhatsAppQueueItem> {
   const cleanPhone = sanitizePhoneNumber(params.recipientPhone);
-  const cfg = getGatewayConfig();
+  const cfg = await ensureGatewayConfig();
   const targetInstanceKey = params.instanceKey || cfg.instanceName;
   const inst = await getWhatsAppInstance();
+  const resolvedMessageType: WhatsAppMessageType = params.messageType || (params.mediaUrl ? 'document' : 'text');
+  const finalBody = resolvedMessageType === 'text'
+    ? appendTranscunhaAppFooter(params.renderedBody)
+    : params.renderedBody;
 
   const newItem: WhatsAppQueueItem = {
     id: generateUuid(),
@@ -2148,8 +2176,8 @@ export async function enqueueWhatsAppMessage(params: {
     template_ref: params.templateId,
     shipment_id: params.shipmentId,
     shipment_ref: params.shipmentId,
-    message_type: params.messageType || (params.mediaUrl ? 'document' : 'text'),
-    rendered_body: params.renderedBody,
+    message_type: resolvedMessageType,
+    rendered_body: finalBody,
     media_url: params.mediaUrl,
     media_filename: params.mediaFilename,
     media_caption: params.mediaCaption,
@@ -2167,7 +2195,7 @@ export async function enqueueWhatsAppMessage(params: {
     const { externalId } = await sendToEvolutionGateway({
       instanceName: targetInstanceKey,
       cleanPhone,
-      renderedBody: params.renderedBody,
+      renderedBody: finalBody,
       messageType: newItem.message_type,
       mediaUrl: params.mediaUrl,
       mediaFilename: params.mediaFilename,
@@ -2211,10 +2239,14 @@ export async function enqueueAndDispatchMessage(params: {
   mediaFilename?: string;
   metadata?: Record<string, any>;
 }): Promise<WhatsAppQueueItem> {
-  const cfg = getGatewayConfig();
+  const cfg = await ensureGatewayConfig();
   const cleanPhone = sanitizePhoneNumber(params.phone);
   const targetInstanceKey = params.instanceKey || cfg.instanceName;
   const inst = await getWhatsAppInstance();
+  const resolvedMessageType: WhatsAppMessageType = params.mediaType || (params.mediaUrl ? 'document' : 'text');
+  const finalBody = resolvedMessageType === 'text'
+    ? appendTranscunhaAppFooter(params.renderedBody)
+    : params.renderedBody;
 
   // Verifica idempotência local rápida para evitar duplicidade por clique duplo
   if (params.idempotencyKey) {
@@ -2240,9 +2272,9 @@ export async function enqueueAndDispatchMessage(params: {
     phone_number: cleanPhone,
     template_id: params.templateId,
     template_ref: params.templateId,
-    message_type: params.mediaType || (params.mediaUrl ? 'document' : 'text'),
-    rendered_body: params.renderedBody,
-    message_body: params.renderedBody,
+    message_type: resolvedMessageType,
+    rendered_body: finalBody,
+    message_body: finalBody,
     media_url: params.mediaUrl,
     media_filename: params.mediaFilename,
     status: 'pending',
@@ -2260,7 +2292,7 @@ export async function enqueueAndDispatchMessage(params: {
     const { externalId } = await sendToEvolutionGateway({
       instanceName: targetInstanceKey,
       cleanPhone,
-      renderedBody: params.renderedBody,
+      renderedBody: finalBody,
       messageType: newItem.message_type,
       mediaUrl: params.mediaUrl,
       mediaFilename: params.mediaFilename

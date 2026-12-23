@@ -6,7 +6,9 @@ import {
   getWhatsAppInstance,
   hydrateGatewayConfigFromCloud,
   enqueueAndDispatchMessage, 
-  sanitizePhoneNumber 
+  sanitizePhoneNumber,
+  appendTranscunhaAppFooter,
+  TRANSCUNHA_APP_DOWNLOAD_URL
 } from './whatsappService';
 
 export type ShipmentWhatsAppTriggerType = 
@@ -504,12 +506,15 @@ export function buildInterpolatedMessage(
     placa_veiculo: shipment.horsePlate || '',
     valor_frete: shipment.driverFreightValue ? shipment.driverFreightValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00',
     valor_adiantamento: shipment.advanceValue ? shipment.advanceValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00',
-    valor_saldo: shipment.netBalanceValue ? shipment.netBalanceValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00'
+    valor_saldo: shipment.netBalanceValue ? shipment.netBalanceValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00',
+    link_app: TRANSCUNHA_APP_DOWNLOAD_URL
   };
 
-  return rendered.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
+  const interpolated = rendered.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
     return tags[key] !== undefined ? tags[key] : match;
   });
+
+  return appendTranscunhaAppFooter(interpolated);
 }
 
 /**
