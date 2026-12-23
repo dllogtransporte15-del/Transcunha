@@ -14,6 +14,7 @@ import { geocodeCity, getCoordsSync } from '../utils/geocoding';
 import { upsertManyCargos } from '../lib/db';
 import { isDemoUser } from '../auth';
 import { useToast } from '../hooks/useToast';
+import { appendTranscunhaAppFooter } from '../services/whatsappService';
 
 // Declare Leaflet globally since it's loaded via script tag in index.html
 declare const L: any;
@@ -469,7 +470,7 @@ const OperationalMapPage: React.FC<OperationalMapPageProps> = ({
       return text;
     }).join('\n\n────────────────\n\n');
 
-    navigator.clipboard.writeText(header + '\n' + loadsText).then(() => {
+    navigator.clipboard.writeText(appendTranscunhaAppFooter(header + '\n' + loadsText)).then(() => {
       setCopyButtonText('Copiado!');
       showToast('Texto de divulgação copiado para a área de transferência!', 'success');
       setTimeout(() => setCopyButtonText('Divulgar'), 3000);
@@ -748,7 +749,7 @@ const OperationalMapPage: React.FC<OperationalMapPageProps> = ({
                     type="button"
                     onClick={() => {
                       const text = `📍 ${selectedCargo.origin} x ${selectedCargo.destination}\n🌾 ${products.find(p => p.id === selectedCargo.productId)?.name || ''}\n💰 Frete: R$ ${selectedCargo.driverFreightValuePerTon?.toFixed(2) || '0.00'}/ton\n⚖️ Volume: ${(selectedCargo.totalVolume - selectedCargo.loadedVolume).toFixed(1)} ton`;
-                      navigator.clipboard.writeText(text);
+                      navigator.clipboard.writeText(appendTranscunhaAppFooter(text));
                       showToast('Dados da carga copiados para o WhatsApp!', 'success');
                     }}
                     className="p-2 rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-colors"

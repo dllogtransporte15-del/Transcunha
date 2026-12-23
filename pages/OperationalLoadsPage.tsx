@@ -20,6 +20,7 @@ import ShipmentTable from '../components/ShipmentTable';
 import { StayRecord } from '../utils/toolStorage';
 import { formatFretebrasVehicleTypes } from '../utils/formatters';
 import { findCargoById, findProductForCargo, checkRequiresRiskManagement } from '../utils';
+import { appendTranscunhaAppFooter } from '../services/whatsappService';
 import type { Ticket } from '../types';
 
 interface OperationalLoadsPageProps {
@@ -323,7 +324,7 @@ const OperationalLoadsPage: React.FC<OperationalLoadsPageProps> = ({
       return text;
     }).join('\n\n');
 
-    const textToCopy = header + '\n' + loadsText;
+    const textToCopy = appendTranscunhaAppFooter(header + '\n' + loadsText);
 
     navigator.clipboard.writeText(textToCopy).then(() => {
       setCopyButtonText('Copiado!');
