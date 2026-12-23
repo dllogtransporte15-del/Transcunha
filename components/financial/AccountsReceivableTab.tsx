@@ -40,10 +40,13 @@ import {
   Sparkles,
   Loader2,
   Barcode,
-  ArrowLeftRight
+  ArrowLeftRight,
+  Layers,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { getShipmentCteFileUrl, openDocumentInNewTab } from '../../utils/documentViewer';
-import { getShipmentEffectiveDate, getShipmentCteEmissionDate } from '../../utils';
+import { getShipmentCte, getShipmentEffectiveDate, getShipmentCteEmissionDate } from '../../utils';
 import { parseBrazilianCurrency, formatBrl } from '../../utils/financialCalculations';
 import {
   extractDataFromBoletoFile,
@@ -56,6 +59,14 @@ import {
   safeSaveLocalStorageJson,
   resolveReceivableDocs,
   resolveReceivableDisplayStatus,
+  findReceivableEntry,
+  findReceivableRecord,
+  getReceivableRecordCtes,
+  isGroupedAtuaReceivable,
+  resolveReceivableStatusOverride,
+  resolveReceivablePaymentDate,
+  upsertAtuaReceivablesBatch,
+  extractNormalizedCtes,
   getLocalTodayYmd,
   normalizeDateToYmd,
   notifyReceivablesUpdated,
@@ -65,6 +76,8 @@ import {
   STORAGE_CTE_PAYMENT_DATES_KEY,
   type ReceivableInvoiceRecord,
 } from '../../services/receivablesCloudService';
+import { AtuaReceivablesImportModal } from './AtuaReceivablesImportModal';
+import type { AtuaReceivableTitle } from '../../utils/atuaReceivablesReportParser';
 
 export type CteInvoice = ReceivableInvoiceRecord;
 
@@ -102,7 +115,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   onSharedCustomEndDateChange,
 }) => {
   // Sub-abas de Contas a Receber
-  const [activeSection, setActiveSection] = useState<'all' | 'cte' | 'manual'>('all');
+  const [activeSection, setActiveSection] = useState<'all' | 'atua_group' | 'cte' | 'manual'>('all');
+  // Modal de Importação do Relatório Analítico do Atua (A Vencer / Vencidos)
+  const [isAtuaImportModalOpen, setIsAtuaImportModalOpen] = useState(false);
+  const [isImportingAtua, setIsImportingAtua] = useState(false);
+  const [importSuccessBanner, setImportSuccessBanner] = useState<string | null>(null);
+  const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
 
   // Paginação leve (15 em 15 quando sem filtro ativo; exibe todos os resultados quando filtrado)
   const [visibleRowsCount, setVisibleRowsCount] = useState<number>(15);
@@ -337,6 +355,108 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return { currentMonthPrefix: curPrefix, lastMonthPrefix: lastPrefix };
   }, []);
 
+  // Índice rápido de CT-e -> Embarques (para exibição e links rápidos em títulos 1:N)
+  const shipmentsByNormCte = useMemo(() => {
+    const map = new Map<string, Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string }>>();
+    const cargosMap = new Map((cargos || []).map(c => [c.id, c]));
+    const clientsMap = new Map((clients || []).map(cl => [cl.id, cl]));
+    for (const s of shipments || []) {
+      const cteRaw = getShipmentCte(s) || s.cteNumber || '';
+      const norms = extractNormalizedCtes(cteRaw);
+      if (norms.length === 0) continue;
+      const cargo = s.cargoId ? cargosMap.get(s.cargoId) : undefined;
+      const client = cargo?.clientId ? clientsMap.get(cargo.clientId) : undefined;
+      const cName = client?.nomeFantasia || client?.razaoSocial || 'Cliente';
+      const url = getShipmentCteFileUrl(s);
+      for (const n of norms) {
+        const list = map.get(n) || [];
+        if (!list.some(item => item.shipmentId === s.id)) {
+          list.push({ shipmentId: s.id, cteNumber: cteRaw, cteUrl: url, clientName: cName });
+        }
+        map.set(n, list);
+      }
+    }
+    return map;
+  }, [shipments, cargos, clients]);
+
+  // 0. Processar Títulos Agrupados / Importados do Atua (1 Fatura/Boleto ↔ N CT-es)
+  const atuaGroupReceivables = useMemo(() => {
+    const seenIds = new Set<string>();
+    const results: Array<{
+      id: string;
+      mapKey: string;
+      invoice: CteInvoice;
+      invoiceNumber: string;
+      clientName: string;
+      dueDate: string;
+      issueDate: string;
+      paymentDate?: string;
+      receivableAmount: number;
+      status: 'Pendente' | 'Recebido' | 'Atrasado';
+      ctes: string[];
+      linkedShipments: Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string }>;
+      bankNumber?: string;
+      installment?: string;
+      portador?: string;
+    }> = [];
+
+    for (const [mapKey, inv] of Object.entries(invoicesMap || {})) {
+      if (!inv || !isGroupedAtuaReceivable(inv)) continue;
+      const dedupId = inv.id || mapKey;
+      if (seenIds.has(dedupId)) continue;
+      seenIds.add(dedupId);
+
+      const ctes = getReceivableRecordCtes(inv);
+      const linkedShipmentsMap = new Map<string, { shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string }>();
+      for (const cte of ctes) {
+        const matches = shipmentsByNormCte.get(cte) || [];
+        matches.forEach(m => linkedShipmentsMap.set(m.shipmentId, m));
+      }
+
+      const effectiveDue = normalizeDateToYmd(inv.dueDate) || todayStr;
+      const effectiveIssue = normalizeDateToYmd(inv.issueDate) || effectiveDue;
+      const override = resolveReceivableStatusOverride(cteStatusOverrides, inv, inv.shipmentId);
+      const status = resolveReceivableDisplayStatus({
+        invoice: inv,
+        statusOverride: override,
+        todayYmd: todayStr,
+      });
+      const payDate = resolveReceivablePaymentDate(paymentDates, inv, inv.shipmentId);
+
+      results.push({
+        id: `atua_${dedupId}`,
+        mapKey,
+        invoice: inv,
+        invoiceNumber: inv.invoiceNumber,
+        clientName: inv.clientName || 'Cliente não identificado',
+        dueDate: effectiveDue,
+        issueDate: effectiveIssue,
+        paymentDate: payDate,
+        receivableAmount: Number(inv.balanceAmount && inv.balanceAmount > 0 ? inv.balanceAmount : inv.amount) || 0,
+        status,
+        ctes,
+        linkedShipments: Array.from(linkedShipmentsMap.values()),
+        bankNumber: inv.bankNumber,
+        installment: inv.installment,
+        portador: inv.portador,
+      });
+    }
+
+    return results.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+  }, [invoicesMap, cteStatusOverrides, paymentDates, shipmentsByNormCte, todayStr]);
+
+  // Conjunto de embarques/CT-es já cobertos por títulos 1:N (evita dupla contagem na visão consolidada "Todos")
+  const coveredByAtuaGroup = useMemo(() => {
+    const shipmentIds = new Set<string>();
+    const ctes = new Set<string>();
+    for (const grp of atuaGroupReceivables) {
+      grp.ctes.forEach(c => ctes.add(c));
+      grp.linkedShipments.forEach(ls => shipmentIds.add(ls.shipmentId));
+      (grp.invoice.shipmentIds || []).forEach(sid => shipmentIds.add(sid));
+    }
+    return { shipmentIds, ctes };
+  }, [atuaGroupReceivables]);
+
   // 1. Processar CT-es como Contas a Receber por Cliente
   const cteReceivables = useMemo(() => {
     if (!shipments || shipments.length === 0) return [];
@@ -366,13 +486,14 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         const dateVal = normalizeDateToYmd(getShipmentEffectiveDate(s)) || normalizeDateToYmd(s.scheduledDate) || normalizeDateToYmd(s.createdAt) || todayStr;
         const rawEmission = getShipmentCteEmissionDate(s);
         const emissionDate = normalizeDateToYmd(rawEmission) || dateVal;
-        const linkedInv = invoicesMap[s.id] || invoicesMap[`cte_${s.id}`];
+        const linkedEntry = findReceivableEntry(invoicesMap, s.id, cteNum);
+        const linkedInv = linkedEntry?.record;
         const normalizedInvDue = normalizeDateToYmd(linkedInv?.dueDate);
         const effectiveDueDate = normalizedInvDue || dateVal;
 
         // Status unificado com Planilha de Embarques: padrão Pendente; Recebido só com baixa explícita;
         // Atrasado (VENCIDO) automaticamente quando hoje > DATA VENCIM.
-        const override = cteStatusOverrides[s.id];
+        const override = resolveReceivableStatusOverride(cteStatusOverrides, linkedInv, s.id);
         const status = resolveReceivableDisplayStatus({
           invoice: linkedInv,
           statusOverride: override,
@@ -388,7 +509,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           cteUrl: cteFile,
           emissionDate,
           dueDate: effectiveDueDate,
-          paymentDate: paymentDates[s.id] || linkedInv?.paymentDate,
+          paymentDate: resolveReceivablePaymentDate(paymentDates, linkedInv, s.id),
           clientId,
           clientName: clientDisplayName,
           clientCnpj: client?.cnpj,
@@ -399,6 +520,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           status,
           origin: cargo?.origin || 'Origem',
           destination: cargo?.destination || 'Destino',
+          linkedInvoice: linkedInv,
+          linkedInvoiceKey: linkedEntry?.key,
         };
       })
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
@@ -429,19 +552,37 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
   }, [transactions, invoicesMap, todayStr]);
 
-  // Alternar status de CT-e (Dar Baixa / Receber) registrando data efetiva do pagamento separada do vencimento
-  const handleToggleCteReceivedStatus = async (shipmentId: string, currentStatus: string) => {
+  // Alternar status de CT-e ou Título 1:N (Dar Baixa / Receber) propagando para todos os embarques vinculados
+  const handleToggleCteReceivedStatus = async (
+    targetKey: string,
+    currentStatus: string,
+    linkedRecord?: CteInvoice | null
+  ) => {
     const markingReceived = currentStatus !== 'Recebido';
     const newStatus: 'Pendente' | 'Recebido' = markingReceived ? 'Recebido' : 'Pendente';
-    const updatedStatuses = { ...cteStatusOverrides, [shipmentId]: newStatus };
+    const updatedStatuses = { ...cteStatusOverrides };
     const updatedPaymentDates = { ...paymentDates };
     const deletedPayKeys: string[] = [];
 
-    if (markingReceived) {
-      updatedPaymentDates[shipmentId] = todayStr;
-    } else {
-      delete updatedPaymentDates[shipmentId];
-      deletedPayKeys.push(shipmentId);
+    // Reúne todas as chaves afetadas (título pai 1:N + todos os embarques vinculados)
+    const affectedKeys = new Set<string>([targetKey]);
+    if (linkedRecord) {
+      if (linkedRecord.id) affectedKeys.add(linkedRecord.id);
+      if (linkedRecord.shipmentId) affectedKeys.add(linkedRecord.shipmentId);
+      (linkedRecord.shipmentIds || []).forEach(sid => affectedKeys.add(sid));
+      for (const cte of getReceivableRecordCtes(linkedRecord)) {
+        (shipmentsByNormCte.get(cte) || []).forEach(m => affectedKeys.add(m.shipmentId));
+      }
+    }
+
+    for (const k of affectedKeys) {
+      updatedStatuses[k] = newStatus;
+      if (markingReceived) {
+        updatedPaymentDates[k] = todayStr;
+      } else {
+        delete updatedPaymentDates[k];
+        deletedPayKeys.push(k);
+      }
     }
 
     setCteStatusOverrides(updatedStatuses);
@@ -470,6 +611,57 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
   };
 
+  // Confirmar Importação do Relatório Analítico do Atua (Upsert inteligente 1:N)
+  const handleConfirmAtuaImport = async (
+    selectedTitles: AtuaReceivableTitle[],
+    cteToShipmentIds: Map<string, string[]>
+  ) => {
+    setIsImportingAtua(true);
+    setCloudSyncError(null);
+    try {
+      const batchRes = upsertAtuaReceivablesBatch({
+        currentInvoicesMap: invoicesMap,
+        titles: selectedTitles,
+        cteToShipmentIds,
+      });
+
+      if (!isDemoUser(currentUser)) {
+        const saveRes = await saveRemoteReceivablesState(
+          batchRes.nextInvoicesMap,
+          cteStatusOverrides,
+          batchRes.deletedKeys,
+          paymentDates
+        );
+        if (!saveRes.ok) {
+          setCloudSyncError(`Erro ao sincronizar títulos do Atua na nuvem: ${saveRes.error || 'tente novamente'}`);
+          return;
+        }
+        if (saveRes.state) {
+          setInvoicesMap(saveRes.state.invoicesMap);
+          safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, saveRes.state.invoicesMap);
+        } else {
+          setInvoicesMap(batchRes.nextInvoicesMap);
+          safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, batchRes.nextInvoicesMap);
+        }
+      } else {
+        setInvoicesMap(batchRes.nextInvoicesMap);
+        safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, batchRes.nextInvoicesMap);
+        notifyReceivablesUpdated({
+          invoicesMap: batchRes.nextInvoicesMap,
+          statusOverrides: cteStatusOverrides,
+          paymentDates,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      setImportSuccessBanner(
+        `Sincronização Atua concluída: ${batchRes.createdCount} novo(s), ${batchRes.updatedCount} atualizado(s) (PDFs existentes preservados) e ${batchRes.linkedShipmentsCount} embarque(s)/CT-e(s) vinculados automaticamente na Planilha.`
+      );
+    } finally {
+      setIsImportingAtua(false);
+    }
+  };
+
   // Filtro de Período Padronizado
   const matchesPeriod = (dateStr: string) => {
     const { startDate, endDate } = getStandardPeriodRange(periodPreset, customStartDate, customEndDate);
@@ -478,10 +670,53 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return true;
   };
 
+  // Filtragem: Títulos Agrupados / Importados do Atua (1:N)
+  const filteredAtuaGroups = useMemo(() => {
+    const selectedClientObj = selectedClientId !== 'all' ? (clients || []).find(c => c.id === selectedClientId) : undefined;
+    const selectedClientHints = selectedClientObj
+      ? [selectedClientObj.nomeFantasia, selectedClientObj.razaoSocial]
+          .filter(Boolean)
+          .map(n => n!.toLowerCase().trim())
+      : [];
+
+    return atuaGroupReceivables.filter(grp => {
+      if (searchTerm) {
+        const s = searchTerm.toLowerCase();
+        const match =
+          grp.invoiceNumber.toLowerCase().includes(s) ||
+          grp.clientName.toLowerCase().includes(s) ||
+          (grp.bankNumber && grp.bankNumber.toLowerCase().includes(s)) ||
+          (grp.portador && grp.portador.toLowerCase().includes(s)) ||
+          grp.ctes.some(c => c.toLowerCase().includes(s));
+        if (!match) return false;
+      }
+
+      if (selectedClientId !== 'all') {
+        const grpClientLower = grp.clientName.toLowerCase();
+        const nameMatch = selectedClientHints.some(h => grpClientLower.includes(h) || h.includes(grpClientLower));
+        if (!nameMatch) return false;
+      }
+
+      if (cteSearchNumber && !grp.ctes.some(c => c.includes(cteSearchNumber.trim()))) {
+        return false;
+      }
+
+      if (statusFilter !== 'all' && grp.status !== statusFilter) {
+        return false;
+      }
+
+      if (!matchesPeriod(grp.dueDate) && !matchesPeriod(grp.issueDate)) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [atuaGroupReceivables, searchTerm, selectedClientId, clients, cteSearchNumber, statusFilter, periodPreset, customStartDate, customEndDate]);
+
   // Filtragem: CT-e
   const filteredCtes = useMemo(() => {
     return cteReceivables.filter(item => {
-      const inv = invoicesMap[item.shipmentId] || invoicesMap[item.id];
+      const inv = item.linkedInvoice || findReceivableRecord(invoicesMap, item.shipmentId, item.cteNumber);
       if (searchTerm) {
         const s = searchTerm.toLowerCase();
         const match = 
@@ -490,7 +725,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           item.driverName.toLowerCase().includes(s) ||
           item.horsePlate.toLowerCase().includes(s) ||
           item.shipmentId.toLowerCase().includes(s) ||
-          (inv?.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(s));
+          (inv?.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(s)) ||
+          (inv?.bankNumber && inv.bankNumber.toLowerCase().includes(s));
         if (!match) return false;
       }
 
@@ -506,7 +742,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         return false;
       }
 
-      const effectiveDueDate = inv?.dueDate || item.dueDate;
+      const effectiveDueDate = normalizeDateToYmd(inv?.dueDate) || item.dueDate;
       if (!matchesPeriod(effectiveDueDate) && !matchesPeriod(item.emissionDate)) {
         return false;
       }
@@ -543,11 +779,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     });
   }, [manualReceivables, searchTerm, statusFilter, periodPreset, customStartDate, customEndDate, currentMonthPrefix, lastMonthPrefix, invoicesMap]);
 
-  // Lista Consolidada a Receber
+  // Lista Consolidada a Receber (com proteção anti-duplicidade 1:N na visão "Todos")
   const consolidatedList = useMemo(() => {
     const list: Array<{
       id: string;
-      kind: 'cte' | 'manual';
+      kind: 'atua_group' | 'cte' | 'manual';
       docNumber: string;
       title: string;
       clientName: string;
@@ -561,9 +797,47 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       originalItem: any;
     }> = [];
 
+    if (activeSection === 'all' || activeSection === 'atua_group') {
+      filteredAtuaGroups.forEach(grp => {
+        const ctesLabel =
+          grp.ctes.length === 0
+            ? 'Título importado do Atua (sem CT-e listado)'
+            : grp.ctes.length === 1
+            ? `CT-e ${grp.ctes[0]}`
+            : `${grp.ctes.length} CT-es vinculados (${grp.ctes.slice(0, 5).join(', ')}${grp.ctes.length > 5 ? '...' : ''})`;
+
+        list.push({
+          id: grp.id,
+          kind: 'atua_group',
+          docNumber: grp.invoiceNumber,
+          title: `${grp.bankNumber ? `Banco: ${grp.bankNumber} • ` : ''}Parc. ${grp.installment || '1/1'}${grp.portador ? ` • ${grp.portador}` : ''}`,
+          clientName: grp.clientName,
+          categoryOrRoute: ctesLabel,
+          dueDate: grp.dueDate,
+          receivableAmount: grp.receivableAmount,
+          status: grp.status,
+          documentUrl: grp.linkedShipments.length === 1 ? grp.linkedShipments[0].cteUrl : null,
+          details: grp.linkedShipments.length > 0
+            ? `${grp.linkedShipments.length} de ${grp.ctes.length} CT-es na Planilha`
+            : (grp.ctes.length > 0 ? `${grp.ctes.length} CT-e(s) no relatório Atua` : undefined),
+          invoice: grp.invoice,
+          originalItem: grp,
+        });
+      });
+    }
+
     if (activeSection === 'all' || activeSection === 'cte') {
       filteredCtes.forEach(cte => {
-        const inv = invoicesMap[cte.shipmentId] || invoicesMap[cte.id];
+        // Na visão consolidada "Todos", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N do Atua
+        if (activeSection === 'all') {
+          const normCtes = extractNormalizedCtes(cte.cteNumber);
+          const isCovered =
+            coveredByAtuaGroup.shipmentIds.has(cte.shipmentId) ||
+            normCtes.some(n => coveredByAtuaGroup.ctes.has(n));
+          if (isCovered) return;
+        }
+
+        const inv = cte.linkedInvoice || findReceivableRecord(invoicesMap, cte.shipmentId, cte.cteNumber);
         list.push({
           id: cte.id,
           kind: 'cte',
@@ -613,7 +887,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
 
     return list.sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
-  }, [activeSection, filteredCtes, filteredManuals, invoicesMap]);
+  }, [activeSection, filteredAtuaGroups, filteredCtes, filteredManuals, coveredByAtuaGroup, invoicesMap]);
 
   // KPIs
   const kpiPending = useMemo(() => {
@@ -632,6 +906,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return consolidatedList.reduce((acc, i) => acc + i.receivableAmount, 0);
   }, [consolidatedList]);
 
+  const subtotalAtuaGroups = useMemo(() => filteredAtuaGroups.reduce((acc, i) => acc + i.receivableAmount, 0), [filteredAtuaGroups]);
   const subtotalCtes = useMemo(() => filteredCtes.reduce((acc, i) => acc + i.receivableAmount, 0), [filteredCtes]);
   const subtotalManuals = useMemo(() => filteredManuals.reduce((acc, i) => acc + i.receivableAmount, 0), [filteredManuals]);
 
@@ -666,12 +941,18 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     setIsModalOpen(false);
   };
 
-  // Deriva automaticamente a modalidade com base nos documentos (Boleto x Fatura)
+  // Deriva automaticamente a modalidade com base nos documentos (Boleto x Fatura x Depósito)
   const deriveBillingModality = (hasBoletoDoc: boolean, hasFaturaDoc: boolean, fallbackMethod?: string): ReceivableBillingModality => {
     if (hasBoletoDoc && hasFaturaDoc) return 'BOLETO / FATURA';
+    const upper = String(fallbackMethod || '')
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (upper.includes('DEPOSIT') || upper.includes('TRANSF')) {
+      return hasBoletoDoc ? 'BOLETO' : 'DEPÓSITO / TRANSFERÊNCIA';
+    }
     if (hasFaturaDoc && !hasBoletoDoc) return 'FATURA';
     if (hasBoletoDoc && !hasFaturaDoc) return 'BOLETO';
-    const upper = String(fallbackMethod || '').toUpperCase();
     if (upper.includes('BOLETO') && upper.includes('FATURA')) return 'BOLETO / FATURA';
     if (upper.includes('FATURA') && !upper.includes('BOLETO')) return 'FATURA';
     return 'BOLETO';
@@ -883,9 +1164,19 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
     try {
       const parsedAmt = parseBrazilianCurrency(formInvoiceAmount) || invoiceTargetItem.receivableAmount;
-      const itemKey = invoiceTargetItem.kind === 'cte' 
-        ? (invoiceTargetItem.originalItem.shipmentId || invoiceTargetItem.id)
-        : (invoiceTargetItem.originalItem.id || invoiceTargetItem.id);
+      const existingInv: CteInvoice | undefined = invoiceTargetItem.invoice;
+      const isEditingGroupedParent = Boolean(
+        invoiceTargetItem.kind === 'atua_group' ||
+        (existingInv && isGroupedAtuaReceivable(existingInv))
+      );
+      const itemKey =
+        invoiceTargetItem.kind === 'atua_group'
+          ? (invoiceTargetItem.originalItem.mapKey || existingInv?.id || invoiceTargetItem.id)
+          : isEditingGroupedParent
+          ? (invoiceTargetItem.originalItem?.linkedInvoiceKey || existingInv?.id || invoiceTargetItem.id)
+          : invoiceTargetItem.kind === 'cte'
+          ? (invoiceTargetItem.originalItem.shipmentId || invoiceTargetItem.id)
+          : (invoiceTargetItem.originalItem.id || invoiceTargetItem.id);
 
       let finalFaturaUrl = formFaturaFileUrl && !formFaturaFileUrl.startsWith('blob:') ? formFaturaFileUrl : '';
       let finalFaturaName = formFaturaFileName;
@@ -965,14 +1256,28 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       );
 
       const newInvoice: CteInvoice = {
-        id: invoiceTargetItem.invoice?.id || `inv_${Date.now()}`,
-        shipmentId: invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.shipmentId : undefined,
-        cteNumber: invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.cteNumber : undefined,
-        transactionId: invoiceTargetItem.kind === 'manual' ? invoiceTargetItem.originalItem.id : undefined,
+        ...(existingInv || {}),
+        id: existingInv?.id || (isEditingGroupedParent ? String(itemKey) : `inv_${Date.now()}`),
+        shipmentId: isEditingGroupedParent
+          ? existingInv?.shipmentId
+          : (invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.shipmentId : undefined),
+        cteNumber: isEditingGroupedParent
+          ? existingInv?.cteNumber
+          : (invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.cteNumber : undefined),
+        ctes: existingInv?.ctes,
+        shipmentIds: existingInv?.shipmentIds,
+        bankNumber: existingInv?.bankNumber,
+        installment: existingInv?.installment,
+        portador: existingInv?.portador,
+        atuaReportType: existingInv?.atuaReportType,
+        atuaImportedAt: existingInv?.atuaImportedAt,
+        rawCtesObservation: existingInv?.rawCtesObservation,
+        transactionId: invoiceTargetItem.kind === 'manual' ? invoiceTargetItem.originalItem.id : existingInv?.transactionId,
         invoiceNumber: formInvoiceNumber.trim() || `FAT-${Date.now().toString().slice(-4)}`,
         issueDate: formIssueDate || todayStr,
         dueDate: formDueDate || invoiceTargetItem.dueDate,
         amount: parsedAmt,
+        balanceAmount: parsedAmt,
         paymentMethod: formPaymentMethod || computedModality,
         billingModality: computedModality,
         barcode: formBarcode.trim() || undefined,
@@ -988,24 +1293,26 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         boletoFileUrl: finalBoletoUrl || undefined,
         boletoFileName: finalBoletoName || undefined,
         boletoFileType: finalBoletoType || undefined,
-        paymentDate: invoiceTargetItem.invoice?.paymentDate || paymentDates[String(itemKey)],
+        paymentDate: existingInv?.paymentDate || paymentDates[String(itemKey)],
         notes: formInvoiceNotes.trim() || undefined,
-        clientName: invoiceTargetItem.clientName,
-        clientCnpj: invoiceTargetItem.originalItem?.clientCnpj,
-        origin: invoiceTargetItem.originalItem?.origin,
-        destination: invoiceTargetItem.originalItem?.destination,
-        tonnage: invoiceTargetItem.originalItem?.tonnage,
-        driverName: invoiceTargetItem.originalItem?.driverName,
-        horsePlate: invoiceTargetItem.originalItem?.horsePlate,
-        createdAt: invoiceTargetItem.invoice?.createdAt || new Date().toISOString()
+        clientName: existingInv?.clientName || invoiceTargetItem.clientName,
+        clientCnpj: existingInv?.clientCnpj || invoiceTargetItem.originalItem?.clientCnpj,
+        origin: existingInv?.origin || invoiceTargetItem.originalItem?.origin,
+        destination: existingInv?.destination || invoiceTargetItem.originalItem?.destination,
+        tonnage: existingInv?.tonnage ?? invoiceTargetItem.originalItem?.tonnage,
+        driverName: existingInv?.driverName || invoiceTargetItem.originalItem?.driverName,
+        horsePlate: existingInv?.horsePlate || invoiceTargetItem.originalItem?.horsePlate,
+        createdAt: existingInv?.createdAt || new Date().toISOString()
       };
 
       const updated: Record<string, CteInvoice> = { ...invoicesMap, [String(itemKey)]: newInvoice };
-      if (invoiceTargetItem.kind === 'cte' && invoiceTargetItem.id) {
-        updated[String(invoiceTargetItem.id)] = newInvoice;
-      }
-      if (invoiceTargetItem.originalItem?.shipmentId) {
-        updated[String(invoiceTargetItem.originalItem.shipmentId)] = newInvoice;
+      if (!isEditingGroupedParent) {
+        if (invoiceTargetItem.kind === 'cte' && invoiceTargetItem.id) {
+          updated[String(invoiceTargetItem.id)] = newInvoice;
+        }
+        if (invoiceTargetItem.originalItem?.shipmentId) {
+          updated[String(invoiceTargetItem.originalItem.shipmentId)] = newInvoice;
+        }
       }
 
       if (!isDemoUser(currentUser)) {
@@ -1048,14 +1355,19 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const handleDeleteInvoice = async (item: any) => {
     if (!window.confirm(`Deseja remover o vínculo da fatura "${item.invoice?.invoiceNumber}" deste lançamento?`)) return;
 
-    const itemKey = item.kind === 'cte' 
-      ? (item.originalItem.shipmentId || item.id)
-      : (item.originalItem.id || item.id);
+    const itemKey =
+      item.kind === 'atua_group'
+        ? (item.originalItem.mapKey || item.invoice?.id || item.id)
+        : item.originalItem?.linkedInvoiceKey
+        ? item.originalItem.linkedInvoiceKey
+        : item.kind === 'cte'
+        ? (item.originalItem.shipmentId || item.id)
+        : (item.originalItem.id || item.id);
 
     const deletedKeys = Array.from(new Set([
       String(itemKey),
-      ...(item.id ? [String(item.id)] : []),
-      ...(item.originalItem?.shipmentId ? [String(item.originalItem.shipmentId)] : []),
+      ...(item.kind !== 'atua_group' && !item.originalItem?.linkedInvoiceKey && item.id ? [String(item.id)] : []),
+      ...(item.kind !== 'atua_group' && !item.originalItem?.linkedInvoiceKey && item.originalItem?.shipmentId ? [String(item.originalItem.shipmentId)] : []),
     ]));
 
     const updated: Record<string, CteInvoice> = { ...invoicesMap };
@@ -1123,8 +1435,23 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           </button>
         </div>
       )}
+      {importSuccessBanner && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{importSuccessBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setImportSuccessBanner(null)}
+            className="text-emerald-600 hover:text-emerald-800 dark:text-emerald-300 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* 1. SELETOR DE VISÃO (SUB-ABAS) */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+      <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
         <div className="flex items-center gap-1.5 overflow-x-auto p-1">
           <button
             onClick={() => setActiveSection('all')}
@@ -1137,7 +1464,22 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             <ArrowUpRight className="w-4 h-4" />
             <span>Todos os Recebíveis</span>
             <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20 text-white font-mono">
-              {cteReceivables.length + manualReceivables.length}
+              {consolidatedList.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveSection('atua_group')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeSection === 'atua_group'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <Layers className="w-4 h-4 text-indigo-400" />
+            <span>Faturas Atua (1:N)</span>
+            <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-mono">
+              {atuaGroupReceivables.length}
             </span>
           </button>
 
@@ -1172,13 +1514,25 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           </button>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-600/20 transition-all cursor-pointer active:scale-95 whitespace-nowrap self-end sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Novo Recebível Avulso</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-end xl:self-auto">
+          <button
+            type="button"
+            onClick={() => setIsAtuaImportModalOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/20 transition-all cursor-pointer active:scale-95 whitespace-nowrap"
+            title="Importar Relatório de Títulos de Crédito - Analítico do Atua (A Vencer e/ou Vencidos)"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Importar Relatório Atua (A Vencer / Vencidos)</span>
+          </button>
+
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-600/20 transition-all cursor-pointer active:scale-95 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Novo Recebível Avulso</span>
+          </button>
+        </div>
       </div>
 
       {/* 2. CARDS DE KPIS INTERATIVOS */}
@@ -1275,6 +1629,15 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             </span>
           </div>
           <div className="mt-2 space-y-1.5 text-[11px]">
+            {atuaGroupReceivables.length > 0 && (
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                <span className="flex items-center gap-1">
+                  <Layers className="w-3 h-3 text-indigo-500" />
+                  Faturas Atua (1:N):
+                </span>
+                <span className="font-bold">{formatBrl(subtotalAtuaGroups)}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
               <span className="flex items-center gap-1">
                 <Truck className="w-3 h-3 text-sky-500" />
@@ -1438,7 +1801,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                       {/* 1. Tipo / Documento */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
-                          {item.kind === 'cte' ? (
+                          {item.kind === 'atua_group' ? (
+                            <div className="p-1.5 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 rounded-lg shrink-0" title="Título Analítico Atua (Vínculo 1:N)">
+                              <Layers className="w-4 h-4" />
+                            </div>
+                          ) : item.kind === 'cte' ? (
                             <div className="p-1.5 bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 rounded-lg shrink-0" title="CT-e por Cliente">
                               <Truck className="w-4 h-4" />
                             </div>
@@ -1451,7 +1818,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                             <span className="font-bold text-slate-900 dark:text-white block">
                               {item.docNumber}
                             </span>
-                            <span className="text-[10px] text-slate-400 block line-clamp-1 max-w-[160px]">
+                            <span className="text-[10px] text-slate-400 block line-clamp-1 max-w-[180px]" title={item.title}>
                               {item.title}
                             </span>
                           </div>
@@ -1470,15 +1837,80 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                         )}
                       </td>
 
-                      {/* 3. Rota / Detalhes */}
+                      {/* 3. Rota / Detalhes (com expansão de CT-es 1:N para títulos Atua) */}
                       <td className="py-3 px-4">
-                        <span className="text-slate-700 dark:text-slate-300 font-medium line-clamp-1 max-w-[200px]" title={item.categoryOrRoute}>
-                          {item.categoryOrRoute}
-                        </span>
-                        {item.details && (
-                          <span className="text-[10px] text-slate-400 block" title={item.details}>
-                            {item.details}
-                          </span>
+                        {item.kind === 'atua_group' ? (() => {
+                          const grpCtes: string[] = item.originalItem.ctes || [];
+                          const linkedShips: Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null }> = item.originalItem.linkedShipments || [];
+                          const isExpanded = expandedGroupIds.has(item.id);
+                          return (
+                            <div className="space-y-1 max-w-[240px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExpandedGroupIds(prev => {
+                                    const next = new Set(prev);
+                                    if (next.has(item.id)) next.delete(item.id);
+                                    else next.add(item.id);
+                                    return next;
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold cursor-pointer transition-colors"
+                              >
+                                <Layers className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {grpCtes.length === 0
+                                    ? 'Sem CT-e vinculado'
+                                    : `${grpCtes.length} CT-e${grpCtes.length > 1 ? 's' : ''} vinculado${grpCtes.length > 1 ? 's' : ''}`}
+                                </span>
+                                {grpCtes.length > 0 && (isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}
+                              </button>
+                              {item.details && (
+                                <span className="text-[10px] text-slate-400 block">{item.details}</span>
+                              )}
+                              {isExpanded && grpCtes.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-1">
+                                  {grpCtes.map(c => {
+                                    const shipMatch = linkedShips.find(ls => extractNormalizedCtes(ls.cteNumber).includes(c));
+                                    return shipMatch?.cteUrl ? (
+                                      <button
+                                        key={c}
+                                        type="button"
+                                        onClick={() => openDocumentInNewTab(shipMatch.cteUrl!, `CT-e ${c}`)}
+                                        className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono text-[10px] font-bold cursor-pointer"
+                                        title={`Abrir PDF do CT-e ${c} (Embarque ${shipMatch.shipmentId})`}
+                                      >
+                                        {c}
+                                      </button>
+                                    ) : (
+                                      <span
+                                        key={c}
+                                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                                          shipMatch
+                                            ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800'
+                                            : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
+                                        }`}
+                                        title={shipMatch ? `CT-e ${c} vinculado ao embarque ${shipMatch.shipmentId}` : `CT-e ${c} (aguardando na Planilha)`}
+                                      >
+                                        {c}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })() : (
+                          <>
+                            <span className="text-slate-700 dark:text-slate-300 font-medium line-clamp-1 max-w-[200px]" title={item.categoryOrRoute}>
+                              {item.categoryOrRoute}
+                            </span>
+                            {item.details && (
+                              <span className="text-[10px] text-slate-400 block" title={item.details}>
+                                {item.details}
+                              </span>
+                            )}
+                          </>
                         )}
                       </td>
 
@@ -1599,9 +2031,22 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                                   <Trash2 className="w-3 h-3" />
                                 </button>
                               </div>
-                              <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300">
-                                {resolvedDocs.modality}
-                              </span>
+                              <div className="flex items-center justify-center gap-1 flex-wrap">
+                                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300">
+                                  {resolvedDocs.modality === 'DEPÓSITO / TRANSFERÊNCIA' ? 'DEPÓSITO' : resolvedDocs.modality}
+                                </span>
+                                {resolvedDocs.missingPdfHint && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenInvoiceModal(item)}
+                                    className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/70 cursor-pointer transition-colors"
+                                    title="Clique para anexar o PDF da Fatura e/ou PDF do Boleto"
+                                  >
+                                    <Paperclip className="w-2.5 h-2.5" />
+                                    <span>{resolvedDocs.missingPdfHint}</span>
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           );
                         })() : (
@@ -1641,10 +2086,25 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
                       {/* 9. Ação: Dar Baixa / Reabrir */}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
+                        {item.kind === 'atua_group' && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCteReceivedStatus(item.originalItem.mapKey || item.invoice?.id || item.id, item.status, item.invoice)}
+                            className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                              isReceived
+                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-200'
+                                : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                            }`}
+                            title={isReceived ? 'Reabrir título e todos os CT-es vinculados' : 'Registrar recebimento (propaga para todos os CT-es vinculados)'}
+                          >
+                            {isReceived ? 'Reabrir' : 'Receber'}
+                          </button>
+                        )}
+
                         {item.kind === 'cte' && (
                           <button
                             type="button"
-                            onClick={() => handleToggleCteReceivedStatus(item.originalItem.shipmentId, item.status)}
+                            onClick={() => handleToggleCteReceivedStatus(item.originalItem.shipmentId, item.status, item.invoice)}
                             className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                               isReceived
                                 ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 dark:text-slate-200'
@@ -1797,6 +2257,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                     <option value="BOLETO">BOLETO</option>
                     <option value="FATURA">FATURA</option>
                     <option value="BOLETO / FATURA">BOLETO / FATURA</option>
+                    <option value="DEPÓSITO / TRANSFERÊNCIA">DEPÓSITO / TRANSFERÊNCIA</option>
                   </select>
                 </div>
               </div>
@@ -2481,6 +2942,15 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           </div>
         </div>
       )}
+      {/* MODAL DE IMPORTAÇÃO E CONCILIAÇÃO DO RELATÓRIO ATUA (A VENCER / VENCIDOS) */}
+      <AtuaReceivablesImportModal
+        isOpen={isAtuaImportModalOpen}
+        onClose={() => setIsAtuaImportModalOpen(false)}
+        shipments={shipments}
+        existingInvoicesMap={invoicesMap}
+        isSyncing={isImportingAtua}
+        onConfirmImport={handleConfirmAtuaImport}
+      />
     </div>
   );
 };

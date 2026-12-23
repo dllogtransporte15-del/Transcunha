@@ -78,6 +78,9 @@ import {
   resolveReceivableDocs,
   resolveReceivableControlStatus,
   findReceivableRecord,
+  resolveReceivableStatusOverride,
+  resolveReceivablePaymentDate,
+  getReceivableRecordCtes,
   getLocalTodayYmd,
   normalizeDateToYmd,
   type ReceivablesCloudState,
@@ -1289,11 +1292,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const distKm = calculateRoadDistanceKm(cidadeOrigem, cidadeDestino, routeStr);
       const kmFormatado = distKm > 0 ? `${distKm} km` : (cidadeOrigem !== '-' && cidadeDestino !== '-' ? `${cidadeOrigem} → ${cidadeDestino}` : '-');
 
-      // Sincronização em tempo real com Contas a Receber (Fatura, Boleto, Vencimento e Baixa)
+      // Sincronização em tempo real com Contas a Receber (Fatura, Boleto, Vencimento e Baixa — suporta 1:1 e 1:N Atua)
       const recRecord = findReceivableRecord(receivablesState.invoicesMap, s.id, realCte);
       const resolvedRecDocs = resolveReceivableDocs(recRecord);
-      const recStatusOverride = receivablesState.statusOverrides?.[s.id];
-      const recPaymentDateRaw = receivablesState.paymentDates?.[s.id] || recRecord?.paymentDate;
+      const recStatusOverride = resolveReceivableStatusOverride(receivablesState.statusOverrides, recRecord, s.id);
+      const recPaymentDateRaw = resolveReceivablePaymentDate(receivablesState.paymentDates, recRecord, s.id);
       const todayYmd = getLocalTodayYmd();
 
       const isJaFaturado = resolvedRecDocs.hasAnyBillingDoc;
@@ -1311,7 +1314,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           : '-';
 
       // Forma de Pagamento do Cliente: prioridade para modalidade sincronizada dos documentos em Contas a Receber
-      let formaPagamentoCliente = isJaFaturado ? resolvedRecDocs.modality : '';
+      let formaPagamentoCliente = isJaFaturado
+        ? (resolvedRecDocs.modality === 'DEPÓSITO / TRANSFERÊNCIA' ? 'DEPÓSITO' : resolvedRecDocs.modality)
+        : '';
 
       if (!formaPagamentoCliente) {
         formaPagamentoCliente = clientPaymentMethodOverrides[s.id] || '';
@@ -1696,6 +1701,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         faturaFileUrl: resolvedRecDocs.faturaPdfUrl || null,
         faturaFileName: resolvedRecDocs.faturaFileName || null,
         invoiceNumber: recRecord?.invoiceNumber || null,
+        invoiceCtesCount: recRecord ? getReceivableRecordCtes(recRecord).length : 0,
+        invoiceBankNumber: recRecord?.bankNumber || null,
         receivableModality: isJaFaturado ? resolvedRecDocs.modality : null,
       };
     });
@@ -2846,16 +2853,19 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         );
                       }
 
-                      // Coluna Especial: FORMA DE PAGAMENTO DO CLIENTE (Boleto, Fatura, Boleto / Fatura, Pix, Transferência + PDFs separados)
+                      // Coluna Especial: FORMA DE PAGAMENTO DO CLIENTE (Boleto, Depósito, Fatura, Boleto / Fatura, Pix, Transferência + PDFs separados)
                       if (col.key === 'formaPagamento') {
                         const hasBothPdfs = Boolean(row.faturaFileUrl && row.boletoFileUrl);
                         const currentVal = (hasBothPdfs ? 'BOLETO / FATURA' : String(raw || 'BOLETO')).toUpperCase();
                         const isBoletoFatura = currentVal.includes('BOLETO') && currentVal.includes('FATURA');
+                        const isDeposit = currentVal.includes('DEPÓSITO') || currentVal.includes('DEPOSITO');
                         const isFaturaOnly = currentVal.includes('FATURA') && !currentVal.includes('BOLETO');
                         const isPix = currentVal === 'PIX';
-                        const isTransf = currentVal.includes('TRANSF');
+                        const isTransf = !isDeposit && currentVal.includes('TRANSF');
                         const selectValue = isBoletoFatura
                           ? 'BOLETO / FATURA'
+                          : isDeposit
+                          ? 'DEPÓSITO'
                           : isFaturaOnly
                           ? 'FATURA'
                           : isPix
@@ -2867,6 +2877,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         const badgeColor = isDark
                           ? (isBoletoFatura
                               ? 'border-purple-500/40 text-purple-300 bg-purple-500/15'
+                              : isDeposit
+                              ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/15'
                               : isFaturaOnly
                               ? 'border-indigo-500/40 text-indigo-300 bg-indigo-500/15'
                               : isPix
@@ -2876,6 +2888,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                               : 'border-amber-500/40 text-amber-400 bg-amber-500/10')
                           : (isBoletoFatura
                               ? 'border-purple-800 text-white bg-purple-700 shadow-xs'
+                              : isDeposit
+                              ? 'border-cyan-800 text-white bg-cyan-700 shadow-xs'
                               : isFaturaOnly
                               ? 'border-indigo-800 text-white bg-indigo-600 shadow-xs'
                               : isPix
@@ -2898,6 +2912,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                 className={`text-[10px] font-black py-0.5 px-1 rounded-lg border outline-none cursor-pointer transition-all shadow-xs ${badgeColor} ${isDark ? 'bg-slate-900 text-slate-100' : ''} max-w-[125px] truncate`}
                               >
                                 <option value="BOLETO" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-emerald-700 text-white font-bold"}>BOLETO</option>
+                                <option value="DEPÓSITO" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-cyan-700 text-white font-bold"}>DEPÓSITO</option>
                                 <option value="FATURA" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-indigo-700 text-white font-bold"}>FATURA</option>
                                 <option value="BOLETO / FATURA" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-purple-700 text-white font-bold"}>BOLETO / FATURA</option>
                                 <option value="PIX" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-teal-700 text-white font-bold"}>PIX</option>
@@ -3603,14 +3618,26 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                             </span>
                           );
                         } else if (col.key === 'jaFaturado') {
+                          const groupInfo =
+                            row.invoiceCtesCount && row.invoiceCtesCount > 1
+                              ? ` • Fatura agrupada (${row.invoiceCtesCount} CT-es)`
+                              : '';
                           cellContent = normStr === 'SIM' ? (
                             <div className="inline-flex items-center gap-1 flex-wrap justify-center">
                               <span
                                 className="bg-[#ffff00] text-black font-black px-1.5 py-0.5 rounded border border-yellow-600 shadow-xs inline-block"
-                                title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}` : 'Faturado em Contas a Receber'}
+                                title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}${groupInfo}` : 'Faturado em Contas a Receber'}
                               >
                                 SIM
                               </span>
+                              {row.invoiceNumber && (
+                                <span
+                                  className="px-1 py-0.5 rounded bg-purple-700 text-white font-mono text-[9px] font-black border border-purple-900 shadow-xs"
+                                  title={`${row.invoiceNumber}${groupInfo}${row.invoiceBankNumber ? ` • Banco: ${row.invoiceBankNumber}` : ''}${!row.faturaFileUrl && !row.boletoFileUrl ? ' • Pendente PDF' : ''}`}
+                                >
+                                  {row.invoiceNumber}
+                                </span>
+                              )}
                               {row.faturaFileUrl && (
                                 <button
                                   type="button"
@@ -3703,14 +3730,26 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         // Dark mode
                         const darkNormStr = String(display || '').toUpperCase().trim();
                         if (col.key === 'jaFaturado') {
+                          const groupInfo =
+                            row.invoiceCtesCount && row.invoiceCtesCount > 1
+                              ? ` • Fatura agrupada (${row.invoiceCtesCount} CT-es)`
+                              : '';
                           cellContent = darkNormStr === 'SIM' ? (
                             <div className="inline-flex items-center gap-1 flex-wrap justify-center">
                               <span
                                 className="bg-emerald-500/20 text-emerald-300 font-black px-1.5 py-0.5 rounded border border-emerald-500/40 inline-block"
-                                title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}` : 'Faturado em Contas a Receber'}
+                                title={row.invoiceNumber ? `Faturado • ${row.invoiceNumber}${groupInfo}` : 'Faturado em Contas a Receber'}
                               >
                                 SIM
                               </span>
+                              {row.invoiceNumber && (
+                                <span
+                                  className="px-1 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono text-[9px] font-black border border-purple-400/40"
+                                  title={`${row.invoiceNumber}${groupInfo}${row.invoiceBankNumber ? ` • Banco: ${row.invoiceBankNumber}` : ''}${!row.faturaFileUrl && !row.boletoFileUrl ? ' • Pendente PDF' : ''}`}
+                                >
+                                  {row.invoiceNumber}
+                                </span>
+                              )}
                               {row.faturaFileUrl && (
                                 <button
                                   type="button"

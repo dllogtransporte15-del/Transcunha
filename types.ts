@@ -1006,7 +1006,11 @@ export interface FiscalDocumentType {
 
 export type FinancialTransactionType = 'payable' | 'receivable';
 
-export type ReceivableBillingModality = 'BOLETO' | 'FATURA' | 'BOLETO / FATURA';
+export type ReceivableBillingModality =
+  | 'BOLETO'
+  | 'FATURA'
+  | 'BOLETO / FATURA'
+  | 'DEPÓSITO / TRANSFERÊNCIA';
 
 export type ReceivableControlStatus = 'A RECEBER' | 'RECEBIDO' | 'VENCIDO';
 

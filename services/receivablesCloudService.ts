@@ -13,11 +13,22 @@ export interface ReceivableInvoiceRecord {
   id: string;
   shipmentId?: string;
   cteNumber?: string;
+  // Vínculo 1:N (1 Fatura/Boleto ↔ N CT-es / Embarques)
+  ctes?: string[];
+  shipmentIds?: string[];
   transactionId?: string;
   invoiceNumber: string;
+  /** Nr. Banco / Nosso Número (ex: 26/200412-1) */
+  bankNumber?: string;
+  /** Parcela (ex: 1/1, 3/3) */
+  installment?: string;
+  /** Portador original do Atua (ex: 15/BOLETO, 12/DEPOSIT) */
+  portador?: string;
   issueDate: string;
   dueDate: string;
   amount: number;
+  /** Valor Saldo em aberto (quando importado do Atua) */
+  balanceAmount?: number;
   paymentMethod: string;
   billingModality?: ReceivableBillingModality;
   barcode?: string;
@@ -35,6 +46,10 @@ export interface ReceivableInvoiceRecord {
   faturaFileType?: string;
   // Data efetiva do pagamento/baixa (separada do vencimento)
   paymentDate?: string;
+  // Metadados de origem Atua (Sincronização Analítica)
+  atuaReportType?: 'a_vencer' | 'vencido' | 'misto' | 'manual';
+  atuaImportedAt?: string;
+  rawCtesObservation?: string;
   notes?: string;
   clientName?: string;
   clientCnpj?: string;
@@ -62,6 +77,28 @@ export interface ResolvedReceivableDocs {
   boletoPdfUrl?: string;
   boletoFileName?: string;
   modality: ReceivableBillingModality;
+  /** True quando o título não possui nenhum PDF anexado ainda (Fatura ou Boleto) */
+  isPendingPdf: boolean;
+  /** Rótulo discreto indicando qual(is) PDF(s) ainda faltam anexar */
+  missingPdfHint: string | null;
+}
+
+export interface AtuaReceivableUpsertItem {
+  canonicalKey: string;
+  invoiceNumberRaw: string;
+  invoiceDisplayNumber: string;
+  dueDate: string;
+  issueDate?: string;
+  clientName: string;
+  portador: string;
+  modality: ReceivableBillingModality;
+  bankNumber?: string;
+  installment?: string;
+  totalAmount: number;
+  balanceAmount: number;
+  ctes: string[];
+  rawCtesText?: string;
+  reportType: 'a_vencer' | 'vencido' | 'misto';
 }
 
 /**
@@ -111,6 +148,8 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
       hasFatura: false,
       hasBoleto: false,
       modality: 'BOLETO',
+      isPendingPdf: false,
+      missingPdfHint: null,
     };
   }
 
@@ -138,7 +177,7 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     } else if (record.barcode?.trim()) {
       boletoPdfUrl = legacyUrl;
       boletoFileName = legacyName;
-    } else if (record.billingModality === 'FATURA') {
+    } else if (record.billingModality === 'FATURA' || record.billingModality === 'DEPÓSITO / TRANSFERÊNCIA') {
       faturaPdfUrl = legacyUrl;
       faturaFileName = legacyName;
     } else if (record.billingModality === 'BOLETO') {
@@ -154,13 +193,21 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     }
   }
 
-  const methodUpper = `${record.billingModality || ''} ${record.paymentMethod || ''}`.toUpperCase();
+  const methodUpper = `${record.billingModality || ''} ${record.paymentMethod || ''} ${record.portador || ''}`
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
   const hasExplicitBoleto = Boolean(boletoPdfUrl || record.barcode?.trim());
   const hasExplicitFatura = Boolean(faturaPdfUrl);
+  const isDepositMethod =
+    record.billingModality === 'DEPÓSITO / TRANSFERÊNCIA' ||
+    /\b(?:DEPOSIT|DEPOSITO|TRANSF|TRANSFERENCIA|12\/DEPOSIT)\b/.test(methodUpper);
 
   let modality: ReceivableBillingModality;
   if (hasExplicitBoleto && hasExplicitFatura) {
     modality = 'BOLETO / FATURA';
+  } else if (isDepositMethod && !hasExplicitBoleto) {
+    modality = 'DEPÓSITO / TRANSFERÊNCIA';
   } else if (hasExplicitFatura && !hasExplicitBoleto) {
     modality = record.billingModality === 'BOLETO / FATURA' ? 'BOLETO / FATURA' : 'FATURA';
   } else if (hasExplicitBoleto && !hasExplicitFatura) {
@@ -168,7 +215,8 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
   } else if (
     record.billingModality === 'BOLETO' ||
     record.billingModality === 'FATURA' ||
-    record.billingModality === 'BOLETO / FATURA'
+    record.billingModality === 'BOLETO / FATURA' ||
+    record.billingModality === 'DEPÓSITO / TRANSFERÊNCIA'
   ) {
     modality = record.billingModality;
   } else if (methodUpper.includes('BOLETO') && methodUpper.includes('FATURA')) {
@@ -183,8 +231,18 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     modality = 'BOLETO';
   }
 
-  const hasFatura = Boolean(faturaPdfUrl || modality === 'FATURA' || modality === 'BOLETO / FATURA');
-  const hasBoleto = Boolean(boletoPdfUrl || record.barcode?.trim() || modality === 'BOLETO' || modality === 'BOLETO / FATURA');
+  const hasFatura = Boolean(
+    faturaPdfUrl ||
+    modality === 'FATURA' ||
+    modality === 'BOLETO / FATURA' ||
+    modality === 'DEPÓSITO / TRANSFERÊNCIA'
+  );
+  const hasBoleto = Boolean(
+    boletoPdfUrl ||
+    record.barcode?.trim() ||
+    modality === 'BOLETO' ||
+    modality === 'BOLETO / FATURA'
+  );
   const hasAnyBillingDoc = Boolean(
     record.invoiceNumber?.trim() ||
     boletoPdfUrl ||
@@ -192,6 +250,20 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     legacyUrl ||
     record.barcode?.trim()
   );
+
+  const isPendingPdf = hasAnyBillingDoc && !faturaPdfUrl && !boletoPdfUrl;
+  let missingPdfHint: string | null = null;
+  if (hasAnyBillingDoc) {
+    if (!faturaPdfUrl && !boletoPdfUrl) {
+      missingPdfHint = modality === 'DEPÓSITO / TRANSFERÊNCIA'
+        ? 'Pendente PDF Fatura'
+        : 'Pendente PDF Fatura / Boleto';
+    } else if (modality === 'BOLETO' && !boletoPdfUrl) {
+      missingPdfHint = 'Pendente PDF Boleto';
+    } else if ((modality === 'FATURA' || modality === 'DEPÓSITO / TRANSFERÊNCIA') && !faturaPdfUrl) {
+      missingPdfHint = 'Pendente PDF Fatura';
+    }
+  }
 
   return {
     hasAnyBillingDoc,
@@ -202,6 +274,8 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     boletoPdfUrl,
     boletoFileName,
     modality,
+    isPendingPdf,
+    missingPdfHint,
   };
 }
 
@@ -247,28 +321,328 @@ export function resolveReceivableDisplayStatus(params: {
 }
 
 /**
- * Encontra o registro de Fatura/Boleto associado a um embarque ou lançamento no mapa de recebíveis
+ * Extrai tokens numéricos limpos de um número de CT-e (suporta substituições "60 / 64",
+ * formatação "CT-e 00060", etc.).
+ */
+export function extractNormalizedCtes(raw?: string | null): string[] {
+  if (!raw) return [];
+  const str = String(raw).trim();
+  if (!str || str === '-' || str.toUpperCase() === 'S/N') return [];
+  const parts = str.split(/[,;/|\s]+/).map(p => p.replace(/\D/g, '').replace(/^0+/, '')).filter(Boolean);
+  return Array.from(new Set(parts));
+}
+
+/**
+ * Retorna todos os CT-es normalizados vinculados a um registro de Fatura/Boleto (1:1 ou 1:N).
+ */
+export function getReceivableRecordCtes(record?: ReceivableInvoiceRecord | null): string[] {
+  if (!record) return [];
+  const set = new Set<string>();
+  if (Array.isArray(record.ctes)) {
+    for (const c of record.ctes) {
+      for (const norm of extractNormalizedCtes(c)) set.add(norm);
+    }
+  }
+  if (record.cteNumber) {
+    for (const norm of extractNormalizedCtes(record.cteNumber)) set.add(norm);
+  }
+  return Array.from(set);
+}
+
+/**
+ * Normaliza a chave de busca de uma Fatura (Nr. Fatura + Parcela) para casamento seguro no Upsert.
+ * Ex: "FAT-2155" + "1/1" -> "2155"; "FAT-2155 (2/3)" -> "2155__2/3".
+ */
+export function normalizeInvoiceLookupKey(invoiceNumber?: string | null, installment?: string): string {
+  const raw = String(invoiceNumber || '').trim();
+  if (!raw) return '';
+
+  let parc = String(installment || '').trim();
+  const inlineParc = raw.match(/\((\d{1,2}\/\d{1,2})\)/);
+  if (!parc && inlineParc) parc = inlineParc[1];
+
+  const base = raw
+    .replace(/\(\d{1,2}\/\d{1,2}\)/g, '')
+    .replace(/^FAT[-_\s]*/i, '')
+    .trim();
+  const digits = base.replace(/\D/g, '').replace(/^0+/, '');
+  const cleanNum = digits || base.toUpperCase();
+
+  const parcMatch = parc.match(/^(\d{1,2})\s*\/\s*(\d{1,2})$/);
+  if (parcMatch && parseInt(parcMatch[2], 10) > 1) {
+    return `${cleanNum}__${parseInt(parcMatch[1], 10)}/${parseInt(parcMatch[2], 10)}`;
+  }
+  return cleanNum;
+}
+
+/**
+ * Indica se o registro representa um título agrupado / importado do Atua (1:N).
+ */
+export function isGroupedAtuaReceivable(record?: ReceivableInvoiceRecord | null): boolean {
+  if (!record) return false;
+  if (record.atuaReportType && record.atuaReportType !== 'manual') return true;
+  return Array.isArray(record.ctes) && record.ctes.length > 1;
+}
+
+/**
+ * Encontra a entrada `{ key, record }` de Fatura/Boleto associada a um embarque ou CT-e,
+ * suportando tanto registros 1:1 quanto títulos agrupados 1:N (`ctes[]` e `shipmentIds[]`).
+ */
+export function findReceivableEntry(
+  invoicesMap: Record<string, ReceivableInvoiceRecord>,
+  shipmentId?: string,
+  cteNumber?: string
+): { key: string; record: ReceivableInvoiceRecord } | undefined {
+  if (!invoicesMap || typeof invoicesMap !== 'object') return undefined;
+
+  if (shipmentId) {
+    if (invoicesMap[shipmentId]) {
+      return { key: shipmentId, record: invoicesMap[shipmentId] };
+    }
+    const cteKey = `cte_${shipmentId}`;
+    if (invoicesMap[cteKey]) {
+      return { key: cteKey, record: invoicesMap[cteKey] };
+    }
+  }
+
+  const targetCtes = extractNormalizedCtes(cteNumber);
+
+  // 1ª passagem: match direto por shipmentId ou shipmentIds[]
+  if (shipmentId) {
+    for (const [key, inv] of Object.entries(invoicesMap)) {
+      if (!inv) continue;
+      if (inv.shipmentId === shipmentId || (Array.isArray(inv.shipmentIds) && inv.shipmentIds.includes(shipmentId))) {
+        return { key, record: inv };
+      }
+    }
+  }
+
+  // 2ª passagem: match 1:N por número de CT-e normalizado em `ctes[]` ou `cteNumber`
+  if (targetCtes.length > 0) {
+    for (const [key, inv] of Object.entries(invoicesMap)) {
+      if (!inv) continue;
+      const invCtes = getReceivableRecordCtes(inv);
+      if (invCtes.length === 0) continue;
+      if (targetCtes.some(t => invCtes.includes(t))) {
+        return { key, record: inv };
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Encontra o registro de Fatura/Boleto associado a um embarque ou lançamento no mapa de recebíveis (1:1 ou 1:N)
  */
 export function findReceivableRecord(
   invoicesMap: Record<string, ReceivableInvoiceRecord>,
   shipmentId?: string,
   cteNumber?: string
 ): ReceivableInvoiceRecord | undefined {
-  if (!invoicesMap || typeof invoicesMap !== 'object') return undefined;
-  if (shipmentId) {
-    const direct = invoicesMap[shipmentId] || invoicesMap[`cte_${shipmentId}`];
-    if (direct) return direct;
-  }
-  const cleanCte = cteNumber && cteNumber !== '-' && cteNumber !== 'S/N' ? String(cteNumber).trim() : '';
-  if (cleanCte) {
-    return Object.values(invoicesMap).find(
-      inv => inv && (
-        (shipmentId && inv.shipmentId === shipmentId) ||
-        (inv.cteNumber && String(inv.cteNumber).trim() === cleanCte)
-      )
-    );
+  return findReceivableEntry(invoicesMap, shipmentId, cteNumber)?.record;
+}
+
+/**
+ * Resolve o status de baixa ('Pendente' | 'Recebido' | 'Atrasado') propagado do título pai 1:N para seus CT-es
+ */
+export function resolveReceivableStatusOverride(
+  statusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> | undefined,
+  record?: ReceivableInvoiceRecord | null,
+  shipmentId?: string
+): 'Pendente' | 'Recebido' | 'Atrasado' | undefined {
+  if (!statusOverrides) return undefined;
+  if (shipmentId && statusOverrides[shipmentId]) return statusOverrides[shipmentId];
+  if (record) {
+    if (record.id && statusOverrides[record.id]) return statusOverrides[record.id];
+    const lookup = normalizeInvoiceLookupKey(record.invoiceNumber, record.installment);
+    if (lookup && statusOverrides[`atua_fat_${lookup}`]) return statusOverrides[`atua_fat_${lookup}`];
+    if (record.shipmentId && statusOverrides[record.shipmentId]) return statusOverrides[record.shipmentId];
   }
   return undefined;
+}
+
+/**
+ * Resolve a data efetiva de pagamento/baixa propagada do título pai 1:N para seus CT-es
+ */
+export function resolveReceivablePaymentDate(
+  paymentDates: Record<string, string> | undefined,
+  record?: ReceivableInvoiceRecord | null,
+  shipmentId?: string
+): string | undefined {
+  if (shipmentId && paymentDates?.[shipmentId]) return paymentDates[shipmentId];
+  if (record) {
+    if (record.id && paymentDates?.[record.id]) return paymentDates[record.id];
+    const lookup = normalizeInvoiceLookupKey(record.invoiceNumber, record.installment);
+    if (lookup && paymentDates?.[`atua_fat_${lookup}`]) return paymentDates[`atua_fat_${lookup}`];
+    if (record.paymentDate) return record.paymentDate;
+    if (record.shipmentId && paymentDates?.[record.shipmentId]) return paymentDates[record.shipmentId];
+  }
+  return undefined;
+}
+
+/**
+ * Upsert inteligente em lote para títulos importados do "Relatório de Títulos de Crédito - Analítico" do Atua.
+ * - Atualiza vencimento, valor, nosso número, parcela, modalidade e lista 1:N de CT-es sem apagar PDFs anexados.
+ * - Cria novos lançamentos prontos para receber PDF da Fatura e PDF do Boleto posteriormente.
+ */
+export function upsertAtuaReceivablesBatch(params: {
+  currentInvoicesMap: Record<string, ReceivableInvoiceRecord>;
+  titles: AtuaReceivableUpsertItem[];
+  cteToShipmentIds: Map<string, string[]>;
+}): {
+  nextInvoicesMap: Record<string, ReceivableInvoiceRecord>;
+  deletedKeys: string[];
+  createdCount: number;
+  updatedCount: number;
+  linkedShipmentsCount: number;
+} {
+  const { currentInvoicesMap, titles, cteToShipmentIds } = params;
+  const nextInvoicesMap: Record<string, ReceivableInvoiceRecord> = { ...currentInvoicesMap };
+  const deletedKeys: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  // Índice rápido de registros existentes por chave de fatura normalizada
+  const existingByInvoiceKey = new Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>();
+  for (const [key, rec] of Object.entries(nextInvoicesMap)) {
+    if (!rec) continue;
+    const lookup = normalizeInvoiceLookupKey(rec.invoiceNumber, rec.installment);
+    if (!lookup) continue;
+    const list = existingByInvoiceKey.get(lookup) || [];
+    list.push({ key, record: rec });
+    existingByInvoiceKey.set(lookup, list);
+  }
+
+  let createdCount = 0;
+  let updatedCount = 0;
+  const linkedShipmentSet = new Set<string>();
+
+  for (const title of titles) {
+    const lookupKey = title.canonicalKey || normalizeInvoiceLookupKey(title.invoiceDisplayNumber, title.installment);
+    const canonicalMapKey = `atua_fat_${lookupKey}`;
+
+    // Resolve todos os shipmentIds correspondentes aos CT-es da fatura (vínculo 1:N)
+    const matchedShipmentIds = new Set<string>();
+    const normalizedCtes = Array.from(new Set((title.ctes || []).map(c => c.trim()).filter(Boolean)));
+    for (const cte of normalizedCtes) {
+      const ids = cteToShipmentIds.get(cte) || [];
+      ids.forEach(id => {
+        matchedShipmentIds.add(id);
+        linkedShipmentSet.add(id);
+      });
+    }
+
+    // Procura registros existentes com a mesma Nr. Fatura (+ parcela)
+    const existingMatches = existingByInvoiceKey.get(lookupKey) || [];
+    const primaryExisting =
+      existingMatches.find(m => m.key === canonicalMapKey) ||
+      existingMatches[0];
+
+    if (primaryExisting) {
+      const prev = primaryExisting.record;
+      // Agrega PDFs de todas as entradas duplicadas legadas para NUNCA perder anexos
+      const prevFaturaUrl = prev.faturaFileUrl || existingMatches.find(m => m.record.faturaFileUrl)?.record.faturaFileUrl;
+      const prevFaturaName = prev.faturaFileName || existingMatches.find(m => m.record.faturaFileName)?.record.faturaFileName;
+      const prevFaturaType = prev.faturaFileType || existingMatches.find(m => m.record.faturaFileType)?.record.faturaFileType;
+      const prevBoletoUrl = prev.boletoFileUrl || existingMatches.find(m => m.record.boletoFileUrl)?.record.boletoFileUrl;
+      const prevBoletoName = prev.boletoFileName || existingMatches.find(m => m.record.boletoFileName)?.record.boletoFileName;
+      const prevBoletoType = prev.boletoFileType || existingMatches.find(m => m.record.boletoFileType)?.record.boletoFileType;
+      const prevLegacyUrl = (!prevFaturaUrl && !prevBoletoUrl) ? (prev.fileUrl || existingMatches.find(m => m.record.fileUrl)?.record.fileUrl) : undefined;
+      const prevLegacyName = prevLegacyUrl ? (prev.fileName || existingMatches.find(m => m.record.fileName)?.record.fileName) : undefined;
+      const prevLegacyType = prevLegacyUrl ? (prev.fileType || existingMatches.find(m => m.record.fileType)?.record.fileType) : undefined;
+
+      // Mantém BOLETO / FATURA se ambos PDFs já estiverem anexados
+      const effectiveModality: ReceivableBillingModality =
+        prevFaturaUrl && prevBoletoUrl
+          ? 'BOLETO / FATURA'
+          : title.modality;
+
+      const mergedCtes = Array.from(new Set([...getReceivableRecordCtes(prev), ...normalizedCtes]));
+      const mergedShipmentIds = Array.from(new Set([
+        ...(prev.shipmentIds || []),
+        ...(prev.shipmentId ? [prev.shipmentId] : []),
+        ...Array.from(matchedShipmentIds),
+      ]));
+
+      const updatedRecord: ReceivableInvoiceRecord = {
+        ...prev,
+        id: prev.id || canonicalMapKey,
+        invoiceNumber: title.invoiceDisplayNumber,
+        issueDate: title.issueDate || prev.issueDate || title.dueDate,
+        dueDate: title.dueDate,
+        amount: title.balanceAmount > 0 ? title.balanceAmount : title.totalAmount,
+        balanceAmount: title.balanceAmount,
+        bankNumber: title.bankNumber || prev.bankNumber,
+        installment: title.installment || prev.installment || '1/1',
+        portador: title.portador || prev.portador,
+        billingModality: effectiveModality,
+        paymentMethod: effectiveModality,
+        clientName: title.clientName || prev.clientName,
+        ctes: mergedCtes,
+        cteNumber: mergedCtes.length === 1 ? mergedCtes[0] : (mergedCtes.length > 1 ? mergedCtes.join(', ') : prev.cteNumber),
+        shipmentIds: mergedShipmentIds,
+        shipmentId: mergedShipmentIds.length === 1 ? mergedShipmentIds[0] : prev.shipmentId,
+        // Preserva estritamente os anexos PDF existentes
+        faturaFileUrl: prevFaturaUrl,
+        faturaFileName: prevFaturaName,
+        faturaFileType: prevFaturaType,
+        boletoFileUrl: prevBoletoUrl,
+        boletoFileName: prevBoletoName,
+        boletoFileType: prevBoletoType,
+        fileUrl: prevLegacyUrl,
+        fileName: prevLegacyName,
+        fileType: prevLegacyType,
+        atuaReportType: title.reportType,
+        atuaImportedAt: nowIso,
+        rawCtesObservation: title.rawCtesText || prev.rawCtesObservation,
+      };
+
+      // Consolida na chave canônica e limpa eventuais chaves legadas duplicadas da mesma fatura
+      nextInvoicesMap[canonicalMapKey] = updatedRecord;
+      for (const m of existingMatches) {
+        if (m.key !== canonicalMapKey) {
+          delete nextInvoicesMap[m.key];
+          deletedKeys.push(m.key);
+        }
+      }
+      updatedCount++;
+    } else {
+      const shipmentIdsArr = Array.from(matchedShipmentIds);
+      const createdRecord: ReceivableInvoiceRecord = {
+        id: canonicalMapKey,
+        invoiceNumber: title.invoiceDisplayNumber,
+        issueDate: title.issueDate || title.dueDate,
+        dueDate: title.dueDate,
+        amount: title.balanceAmount > 0 ? title.balanceAmount : title.totalAmount,
+        balanceAmount: title.balanceAmount,
+        bankNumber: title.bankNumber,
+        installment: title.installment || '1/1',
+        portador: title.portador,
+        billingModality: title.modality,
+        paymentMethod: title.modality,
+        clientName: title.clientName,
+        ctes: normalizedCtes,
+        cteNumber: normalizedCtes.length === 1 ? normalizedCtes[0] : (normalizedCtes.length > 1 ? normalizedCtes.join(', ') : undefined),
+        shipmentIds: shipmentIdsArr,
+        shipmentId: shipmentIdsArr.length === 1 ? shipmentIdsArr[0] : undefined,
+        atuaReportType: title.reportType,
+        atuaImportedAt: nowIso,
+        rawCtesObservation: title.rawCtesText,
+        createdAt: nowIso,
+      };
+
+      nextInvoicesMap[canonicalMapKey] = createdRecord;
+      createdCount++;
+    }
+  }
+
+  return {
+    nextInvoicesMap,
+    deletedKeys: Array.from(new Set(deletedKeys)),
+    createdCount,
+    updatedCount,
+    linkedShipmentsCount: linkedShipmentSet.size,
+  };
 }
 
 /**

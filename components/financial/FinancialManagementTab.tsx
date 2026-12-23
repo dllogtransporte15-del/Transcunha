@@ -46,6 +46,11 @@ import {
   resolveReceivableDocs,
   resolveReceivableControlStatus,
   findReceivableRecord,
+  resolveReceivableStatusOverride,
+  resolveReceivablePaymentDate,
+  isGroupedAtuaReceivable,
+  getReceivableRecordCtes,
+  normalizeDateToYmd,
   type ReceivableInvoiceRecord,
 } from '../../services/receivablesCloudService';
 import {
@@ -468,8 +473,9 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
     const recBoletoPago: TreasuryAuditItem[] = [];
     const recFaturaPago: TreasuryAuditItem[] = [];
     let prevReceivedTotal = 0;
+    const countedGroupedReceivableIds = new Set<string>();
 
-    // 1. Títulos oriundos de CT-es emitidos (Contas a Receber)
+    // 1. Títulos oriundos de CT-es emitidos (Contas a Receber — com deduplicação 1:N de faturas agrupadas Atua)
     for (const s of shipments) {
       if (s.status === ShipmentStatus.Cancelado) continue;
       const cargo = s.cargoId ? cargoMap.get(s.cargoId) : undefined;
@@ -496,41 +502,59 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         refLucroOperacionalEtapa2 += Number((exp.netProfit || 0).toFixed(2));
       }
 
-      // Verifica fatura/boleto vinculado no Contas a Receber (base unificada e sincronizada)
+      // Verifica fatura/boleto vinculado no Contas a Receber (base unificada 1:1 e 1:N)
       const recRecord = findReceivableRecord(receivablesMap, s.id, cteVal);
+      const isGroupedParent = isGroupedAtuaReceivable(recRecord);
+      if (isGroupedParent && recRecord) {
+        const grpId = recRecord.id || recRecord.invoiceNumber;
+        // Evita somar N vezes o mesmo título pai 1:N (ex: 1 boleto de R$ 79k com 16 CT-es)
+        if (countedGroupedReceivableIds.has(grpId)) {
+          continue;
+        }
+        countedGroupedReceivableIds.add(grpId);
+      }
+
       const resolvedDocs = resolveReceivableDocs(recRecord);
-      const overrideStatus = receivablesStatusOverrides[s.id];
+      const overrideStatus = resolveReceivableStatusOverride(receivablesStatusOverrides, recRecord, s.id);
       const controlStatus = resolveReceivableControlStatus({
         invoice: recRecord,
         statusOverride: overrideStatus,
         todayYmd,
       });
       const isReceived = controlStatus === 'RECEBIDO';
-      const paymentDateYmd = receivablesPaymentDates[s.id] || recRecord?.paymentDate;
+      const paymentDateYmd = resolveReceivablePaymentDate(receivablesPaymentDates, recRecord, s.id);
+      const normalizedDue = normalizeDateToYmd(recRecord?.dueDate);
       const refDate = isReceived
-        ? (paymentDateYmd || recRecord?.dueDate || effDate)
-        : (recRecord?.dueDate || effDate);
-      const amount = recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : grossRev;
+        ? (normalizeDateToYmd(paymentDateYmd) || normalizedDue || effDate)
+        : (normalizedDue || effDate);
+      const recEffectiveAmount = recRecord?.balanceAmount && recRecord.balanceAmount > 0
+        ? Number(recRecord.balanceAmount)
+        : (recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : 0);
+      const amount = recEffectiveAmount > 0 ? recEffectiveAmount : grossRev;
       const clientObj = cargo?.clientId ? clientMap.get(cargo.clientId) : undefined;
       const clientName =
+        (isGroupedParent && recRecord?.clientName) ||
         (s.documents as any)?.cte_tomador ||
         clientObj?.nomeFantasia ||
         clientObj?.razaoSocial ||
         'Cliente Tomador';
 
-      // Classifica com precisão Boleto vs Fatura conforme os documentos/modalidade sincronizados
+      // Classifica com precisão Boleto vs Fatura/Depósito conforme os documentos/modalidade sincronizados
       const clientMethodUpper = String(clientObj?.paymentMethod || 'BOLETO').toUpperCase();
       const isBoleto = resolvedDocs.hasAnyBillingDoc
         ? (resolvedDocs.modality === 'BOLETO' || resolvedDocs.modality === 'BOLETO / FATURA')
         : (!clientMethodUpper.includes('FATURA') || clientMethodUpper.includes('BOLETO'));
 
       const docUrl = resolvedDocs.boletoPdfUrl || resolvedDocs.faturaPdfUrl;
+      const ctesCount = recRecord ? getReceivableRecordCtes(recRecord).length : 0;
       const auditEntry: TreasuryAuditItem = {
-        id: s.id,
-        source: `CT-e ${cteVal}`,
+        id: isGroupedParent && recRecord ? recRecord.id : s.id,
+        source: isGroupedParent && recRecord
+          ? `${recRecord.invoiceNumber}${ctesCount > 1 ? ` (${ctesCount} CT-es)` : ''}`
+          : `CT-e ${cteVal}`,
         party: clientName,
         description: recRecord?.invoiceNumber
-          ? `${resolvedDocs.modality} • ${recRecord.invoiceNumber}`
+          ? `${resolvedDocs.modality === 'DEPÓSITO / TRANSFERÊNCIA' ? 'DEPÓSITO' : resolvedDocs.modality} • ${recRecord.invoiceNumber}`
           : `Frete CT-e ${cteVal}`,
         date: refDate,
         status: controlStatus === 'RECEBIDO' ? 'Recebido' : controlStatus === 'VENCIDO' ? 'Vencido' : 'A Receber',
@@ -555,6 +579,64 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       if (controlStatus === 'VENCIDO' && (!refDate || refDate <= endDate)) {
         if (isBoleto) recBoletoVencido.push(auditEntry);
         else recFaturaVencido.push(auditEntry);
+      }
+    }
+
+    // 1b. Títulos Analíticos do Atua (1:N) importados em Contas a Receber que ainda não tenham CT-e localizado nos embarques acima
+    if (selectedCnpj === 'all') {
+      for (const recRecord of Object.values(receivablesMap || {})) {
+        if (!recRecord || !isGroupedAtuaReceivable(recRecord)) continue;
+        const grpId = recRecord.id || recRecord.invoiceNumber;
+        if (countedGroupedReceivableIds.has(grpId)) continue;
+        countedGroupedReceivableIds.add(grpId);
+
+        const resolvedDocs = resolveReceivableDocs(recRecord);
+        const overrideStatus = resolveReceivableStatusOverride(receivablesStatusOverrides, recRecord, recRecord.shipmentId);
+        const controlStatus = resolveReceivableControlStatus({
+          invoice: recRecord,
+          statusOverride: overrideStatus,
+          todayYmd,
+        });
+        const isReceived = controlStatus === 'RECEBIDO';
+        const paymentDateYmd = resolveReceivablePaymentDate(receivablesPaymentDates, recRecord, recRecord.shipmentId);
+        const normalizedDue = normalizeDateToYmd(recRecord.dueDate) || '';
+        const refDate = isReceived
+          ? (normalizeDateToYmd(paymentDateYmd) || normalizedDue)
+          : normalizedDue;
+        const amount = Number(recRecord.balanceAmount && recRecord.balanceAmount > 0 ? recRecord.balanceAmount : recRecord.amount) || 0;
+        if (amount <= 0) continue;
+
+        const isBoleto = resolvedDocs.modality === 'BOLETO' || resolvedDocs.modality === 'BOLETO / FATURA';
+        const docUrl = resolvedDocs.boletoPdfUrl || resolvedDocs.faturaPdfUrl;
+        const ctesCount = getReceivableRecordCtes(recRecord).length;
+        const auditEntry: TreasuryAuditItem = {
+          id: grpId,
+          source: `${recRecord.invoiceNumber}${ctesCount > 0 ? ` (${ctesCount} CT-e${ctesCount > 1 ? 's' : ''})` : ' (Atua)'}`,
+          party: recRecord.clientName || 'Cliente Atua',
+          description: `${resolvedDocs.modality === 'DEPÓSITO / TRANSFERÊNCIA' ? 'DEPÓSITO' : resolvedDocs.modality} • ${recRecord.invoiceNumber}${recRecord.bankNumber ? ` • ${recRecord.bankNumber}` : ''}`,
+          date: refDate,
+          status: controlStatus === 'RECEBIDO' ? 'Recebido' : controlStatus === 'VENCIDO' ? 'Vencido' : 'A Receber',
+          amount,
+          hasReceipt: Boolean(docUrl),
+          receiptUrl: docUrl,
+        };
+
+        if (inPeriod(refDate)) {
+          if (isReceived) {
+            if (isBoleto) recBoletoPago.push(auditEntry);
+            else recFaturaPago.push(auditEntry);
+          } else {
+            if (isBoleto) recBoletoAberto.push(auditEntry);
+            else recFaturaAberto.push(auditEntry);
+          }
+        } else if (inPrevPeriod(refDate) && isReceived) {
+          prevReceivedTotal += amount;
+        }
+
+        if (controlStatus === 'VENCIDO' && (!refDate || refDate <= endDate)) {
+          if (isBoleto) recBoletoVencido.push(auditEntry);
+          else recFaturaVencido.push(auditEntry);
+        }
       }
     }
 
