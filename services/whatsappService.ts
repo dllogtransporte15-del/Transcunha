@@ -497,12 +497,11 @@ export const DEFAULT_WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
     name: 'Gatilho 2 - Aguardando Carregamento (Liberado)',
     trigger_event: 'shipment.risk_approved',
     description: 'Disparado quando o cadastro e a seguradora são aprovados, liberando o motorista para ir ao carregamento.',
-    body_text: 'Boas notícias, {{nome_motorista}}! ✅\n\nSeu cadastro e liberação de risco foram APROVADOS! Você já está liberado para seguir ao local de carregamento.\n\n📍 Dados do Carregamento:\n• Local / Embarcador: {{nome_embarcador}}\n• Endereço: {{endereco_carregamento}}\n• Contato no local: {{contato_embarcador}}\n• Data / Janela: {{data_horario_carregamento}}\n\nPor favor, faça contato com o responsável no local assim que se aproximar e nos mantenha informados sobre o início do carregamento. Boa viagem até o ponto de coleta!',
+    body_text: 'Boas notícias, {{nome_motorista}}! ✅\n\nSeu cadastro e liberação de risco foram APROVADOS! Você já está liberado para seguir ao local de carregamento.\n\n📍 Dados do Carregamento:\n• Local / Embarcador: {{nome_embarcador}}\n• Endereço: {{endereco_carregamento}}\n• Data / Janela: {{data_horario_carregamento}}\n\nPor favor, nos mantenha informados sobre a sua chegada e o início do carregamento. Boa viagem até o ponto de coleta!',
     available_tags: [
       { tag: '{{nome_motorista}}', label: 'Nome do Motorista', example: 'Carlos', description: 'Primeiro nome do motorista' },
       { tag: '{{nome_embarcador}}', label: 'Embarcador', example: 'Bunge Alimentos', description: 'Nome da empresa/cliente' },
       { tag: '{{endereco_carregamento}}', label: 'Endereço Coleta', example: 'Rodovia BR 050, Km 45 - Pátio 2', description: 'Endereço completo de coleta' },
-      { tag: '{{contato_embarcador}}', label: 'Contato no Local', example: '(34) 99888-1234 - Portaria', description: 'Telefone ou responsável' },
       { tag: '{{data_horario_carregamento}}', label: 'Janela de Carregamento', example: '28/09/2026 às 14:00', description: 'Data e hora prevista' }
     ],
     attachment_type: 'none',
@@ -1744,6 +1743,22 @@ export async function disconnectWhatsApp(): Promise<WhatsAppInstance> {
 // MÉTODOS DE TEMPLATES & RÉGUAS
 // =========================================================================
 
+function sanitizeTemplateLocalContact(tpl: WhatsAppTemplate): WhatsAppTemplate {
+  if (!tpl?.body_text) return tpl;
+  const cleanedBody = tpl.body_text
+    .replace(/^[ \t]*[•\-*]?[ \t]*Contato no local\s*:.*(?:\r?\n)?/gim, '')
+    .replace(
+      /Por favor,\s*faça contato com o responsável no local assim que se aproximar e nos mantenha informados sobre o início do carregamento\./gi,
+      'Por favor, nos mantenha informados sobre a sua chegada e o início do carregamento.'
+    )
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const cleanedTags = Array.isArray(tpl.available_tags)
+    ? tpl.available_tags.filter(t => t.tag !== '{{contato_embarcador}}')
+    : tpl.available_tags;
+  return { ...tpl, body_text: cleanedBody, available_tags: cleanedTags };
+}
+
 export async function getWhatsAppTemplates(): Promise<WhatsAppTemplate[]> {
   try {
     const { data, error } = await supabase
@@ -1752,7 +1767,7 @@ export async function getWhatsAppTemplates(): Promise<WhatsAppTemplate[]> {
       .order('created_at', { ascending: true });
 
     if (!error && data && data.length > 0) {
-      return data as WhatsAppTemplate[];
+      return (data as WhatsAppTemplate[]).map(sanitizeTemplateLocalContact);
     }
   } catch (err) {
     console.warn('Usando templates locais:', err);
@@ -1761,7 +1776,7 @@ export async function getWhatsAppTemplates(): Promise<WhatsAppTemplate[]> {
   const local = localStorage.getItem(STORAGE_TEMPLATES_KEY);
   if (local) {
     try {
-      return JSON.parse(local);
+      return (JSON.parse(local) as WhatsAppTemplate[]).map(sanitizeTemplateLocalContact);
     } catch { /* ignore */ }
   }
 

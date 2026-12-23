@@ -161,10 +161,9 @@ Seu cadastro e liberação de risco foram APROVADOS! Você já está liberado pa
 📍 Dados do Carregamento:
 • Local / Embarcador: {{nome_embarcador}}
 • Endereço: {{endereco_carregamento}}
-• Contato no local: {{contato_embarcador}}
 • Data / Janela: {{data_horario_carregamento}}
 
-Por favor, faça contato com o responsável no local assim que se aproximar e nos mantenha informados sobre o início do carregamento. Boa viagem até o ponto de coleta!`
+Por favor, nos mantenha informados sobre a sua chegada e o início do carregamento. Boa viagem até o ponto de coleta!`
   },
   fiscal_emitted: {
     name: 'Gatilho 3 - Emissão Fiscal e Documentos de Viagem',
@@ -514,7 +513,17 @@ export function buildInterpolatedMessage(
     return tags[key] !== undefined ? tags[key] : match;
   });
 
-  return appendTranscunhaAppFooter(interpolated);
+  // Garante remoção da linha "Contato no local" mesmo em templates salvos anteriormente no banco/localStorage
+  const sanitized = interpolated
+    .replace(/^[ \t]*[•\-*]?[ \t]*Contato no local\s*:.*(?:\r?\n)?/gim, '')
+    .replace(
+      /Por favor,\s*faça contato com o responsável no local assim que se aproximar e nos mantenha informados sobre o início do carregamento\./gi,
+      'Por favor, nos mantenha informados sobre a sua chegada e o início do carregamento.'
+    )
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return appendTranscunhaAppFooter(sanitized);
 }
 
 /**
