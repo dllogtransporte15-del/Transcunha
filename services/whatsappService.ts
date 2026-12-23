@@ -1743,18 +1743,35 @@ export async function disconnectWhatsApp(): Promise<WhatsAppInstance> {
 // MÉTODOS DE TEMPLATES & RÉGUAS
 // =========================================================================
 
-function sanitizeTemplateLocalContact(tpl: WhatsAppTemplate): WhatsAppTemplate {
-  if (!tpl?.body_text) return tpl;
-  const cleanedBody = tpl.body_text
-    .replace(/^[ \t]*[•\-*]?[ \t]*Contato no local\s*:.*(?:\r?\n)?/gim, '')
+/**
+ * Remove qualquer linha de "Contato no local" ou instrução solicitando ao motorista
+ * entrar em contato com o responsável/local de coleta.
+ */
+export function sanitizeWhatsAppLocalContact(text: string): string {
+  if (!text) return text;
+  return String(text)
+    .replace(/^[^\r\n]*contato\s+no\s+local[^\r\n]*(?:\r?\n)?/gim, '')
     .replace(
-      /Por favor,\s*faça contato com o responsável no local assim que se aproximar e nos mantenha informados sobre o início do carregamento\./gi,
-      'Por favor, nos mantenha informados sobre a sua chegada e o início do carregamento.'
+      /Por favor,\s*(?:fa[çc]a|entre\s+em)\s+contato\s+com\s+o\s+(?:respons[áa]vel\s+no\s+)?local[^.\r\n]*?(?:e\s+)?nos\s+mantenha\s+informados/gi,
+      'Por favor, nos mantenha informados'
+    )
+    .replace(
+      /Por favor,\s*(?:fa[çc]a|entre\s+em)\s+contato\s+com\s+o\s+(?:respons[áa]vel\s+no\s+)?local[^.\r\n]*\.?[ \t]*/gi,
+      ''
+    )
+    .replace(
+      /(?:fa[çc]a|entre\s+em)\s+contato\s+com\s+o\s+(?:respons[áa]vel\s+no\s+)?local[^.\r\n]*\.?[ \t]*/gi,
+      ''
     )
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function sanitizeTemplateLocalContact(tpl: WhatsAppTemplate): WhatsAppTemplate {
+  if (!tpl?.body_text) return tpl;
+  const cleanedBody = sanitizeWhatsAppLocalContact(tpl.body_text);
   const cleanedTags = Array.isArray(tpl.available_tags)
-    ? tpl.available_tags.filter(t => t.tag !== '{{contato_embarcador}}')
+    ? tpl.available_tags.filter(t => t.tag !== '{{contato_embarcador}}' && t.tag !== '{{contato_coleta}}')
     : tpl.available_tags;
   return { ...tpl, body_text: cleanedBody, available_tags: cleanedTags };
 }
@@ -2176,9 +2193,10 @@ export async function enqueueWhatsAppMessage(params: {
   const targetInstanceKey = params.instanceKey || cfg.instanceName;
   const inst = await getWhatsAppInstance();
   const resolvedMessageType: WhatsAppMessageType = params.messageType || (params.mediaUrl ? 'document' : 'text');
+  const sanitizedInput = sanitizeWhatsAppLocalContact(params.renderedBody);
   const finalBody = resolvedMessageType === 'text'
-    ? appendTranscunhaAppFooter(params.renderedBody)
-    : params.renderedBody;
+    ? appendTranscunhaAppFooter(sanitizedInput)
+    : sanitizedInput;
 
   const newItem: WhatsAppQueueItem = {
     id: generateUuid(),
@@ -2259,9 +2277,10 @@ export async function enqueueAndDispatchMessage(params: {
   const targetInstanceKey = params.instanceKey || cfg.instanceName;
   const inst = await getWhatsAppInstance();
   const resolvedMessageType: WhatsAppMessageType = params.mediaType || (params.mediaUrl ? 'document' : 'text');
+  const sanitizedInput = sanitizeWhatsAppLocalContact(params.renderedBody);
   const finalBody = resolvedMessageType === 'text'
-    ? appendTranscunhaAppFooter(params.renderedBody)
-    : params.renderedBody;
+    ? appendTranscunhaAppFooter(sanitizedInput)
+    : sanitizedInput;
 
   // Verifica idempotência local rápida para evitar duplicidade por clique duplo
   if (params.idempotencyKey) {

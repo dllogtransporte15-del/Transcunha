@@ -7,6 +7,7 @@ import {
   hydrateGatewayConfigFromCloud,
   enqueueAndDispatchMessage, 
   sanitizePhoneNumber,
+  sanitizeWhatsAppLocalContact,
   appendTranscunhaAppFooter,
   TRANSCUNHA_APP_DOWNLOAD_URL
 } from './whatsappService';
@@ -513,15 +514,8 @@ export function buildInterpolatedMessage(
     return tags[key] !== undefined ? tags[key] : match;
   });
 
-  // Garante remoção da linha "Contato no local" mesmo em templates salvos anteriormente no banco/localStorage
-  const sanitized = interpolated
-    .replace(/^[ \t]*[•\-*]?[ \t]*Contato no local\s*:.*(?:\r?\n)?/gim, '')
-    .replace(
-      /Por favor,\s*faça contato com o responsável no local assim que se aproximar e nos mantenha informados sobre o início do carregamento\./gi,
-      'Por favor, nos mantenha informados sobre a sua chegada e o início do carregamento.'
-    )
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  // Garante remoção de "Contato no local" e de qualquer pedido para contatar o local
+  const sanitized = sanitizeWhatsAppLocalContact(interpolated);
 
   return appendTranscunhaAppFooter(sanitized);
 }

@@ -115,8 +115,8 @@ VALUES
     'Ordem de Carregamento & Documentos',
     'shipment.loading_order',
     'Disparo automático ao emitir a Ordem de Carregamento com o PDF anexo para o motorista.',
-    '📋 *Ordem de Carregamento Transcunha*\n\nOlá, *{{motorista_nome}}*! Segue em anexo a sua Ordem de Carregamento referente ao embarque *#{{numero_carga}}*.\n\n📍 *Local de Coleta:* {{local_coleta}}\n📅 *Data Programada:* {{data_coleta}}\n📞 *Contato no Local:* {{contato_coleta}}\n\nPor favor, apresente este documento na portaria ao chegar.',
-    '[{"tag": "{{motorista_nome}}", "label": "Nome do Motorista", "example": "Carlos Silva", "description": "Nome do motorista"}, {"tag": "{{numero_carga}}", "label": "Nº Carga / Embarque", "example": "TC-8492", "description": "Identificador da carga"}, {"tag": "{{local_coleta}}", "label": "Ponto de Coleta", "example": "Terminal Graneleiro Armazém 4", "description": "Endereço ou empresa de carregamento"}, {"tag": "{{data_coleta}}", "label": "Data da Coleta", "example": "20/09/2026", "description": "Data prevista"}, {"tag": "{{contato_coleta}}", "label": "Contato Coleta", "example": "(11) 98888-7777 - Sr. Marcos", "description": "Responsável na expedição"}]'::jsonb,
+    '📋 *Ordem de Carregamento Transcunha*\n\nOlá, *{{motorista_nome}}*! Segue em anexo a sua Ordem de Carregamento referente ao embarque *#{{numero_carga}}*.\n\n📍 *Local de Coleta:* {{local_coleta}}\n📅 *Data Programada:* {{data_coleta}}\n\nPor favor, apresente este documento na portaria ao chegar.',
+    '[{"tag": "{{motorista_nome}}", "label": "Nome do Motorista", "example": "Carlos Silva", "description": "Nome do motorista"}, {"tag": "{{numero_carga}}", "label": "Nº Carga / Embarque", "example": "TC-8492", "description": "Identificador da carga"}, {"tag": "{{local_coleta}}", "label": "Ponto de Coleta", "example": "Terminal Graneleiro Armazém 4", "description": "Endereço ou empresa de carregamento"}, {"tag": "{{data_coleta}}", "label": "Data da Coleta", "example": "20/09/2026", "description": "Data prevista"}]'::jsonb,
     'dynamic_contract',
     true
 ),
