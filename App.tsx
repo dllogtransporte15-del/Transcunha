@@ -5941,14 +5941,14 @@ const App: React.FC = () => {
 
   return (
     <div 
-      className="relative flex flex-col h-screen h-[100dvh] max-h-[100dvh] bg-[#f8fafc] dark:bg-[#070c18] text-slate-800 dark:text-slate-100 overflow-hidden font-sans portal-theme-bg"
+      className="app-shell-root relative flex flex-col h-screen h-[100dvh] max-h-[100dvh] bg-[#f8fafc] dark:bg-[#070c18] text-slate-800 dark:text-slate-100 overflow-hidden font-sans portal-theme-bg"
       style={{ '--theme-bg': themeImage ? `url("${themeImage.replace(/"/g, '\\"')}")` : 'none' } as React.CSSProperties}
     >
       {/* Background Grid Pattern & Ambient Lighting (Model identical to Login Page) */}
       {!themeImage && (
         <>
           <div 
-            className="absolute inset-0 pointer-events-none z-0"
+            className="print:hidden absolute inset-0 pointer-events-none z-0"
             style={{
               backgroundImage: `
                 linear-gradient(to right, rgba(59, 130, 246, 0.05) 1px, transparent 1px),
@@ -5958,9 +5958,9 @@ const App: React.FC = () => {
             }}
           />
           {/* Soft Radial Ambient Lighting */}
-          <div className="absolute top-0 left-1/4 w-[600px] h-[500px] bg-blue-600/10 rounded-full blur-[140px] pointer-events-none z-0" />
-          <div className="absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-sky-500/10 rounded-full blur-[140px] pointer-events-none z-0" />
-          <div className="absolute top-1/2 right-10 w-[350px] h-[350px] bg-indigo-500/10 rounded-full blur-[100px] pointer-events-none z-0" />
+          <div className="print:hidden absolute top-0 left-1/4 w-[600px] h-[500px] bg-blue-600/10 rounded-full blur-[140px] pointer-events-none z-0" />
+          <div className="print:hidden absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-sky-500/10 rounded-full blur-[140px] pointer-events-none z-0" />
+          <div className="print:hidden absolute top-1/2 right-10 w-[350px] h-[350px] bg-indigo-500/10 rounded-full blur-[100px] pointer-events-none z-0" />
         </>
       )}
 

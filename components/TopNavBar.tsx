@@ -301,7 +301,7 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
   return (
     <header 
       style={{ zoom: 0.9 }}
-      className="bg-white/95 dark:bg-[#0b1328]/90 shadow-lg shadow-blue-950/20 backdrop-blur-xl sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-700/60 relative"
+      className="app-top-navbar print:hidden bg-white/95 dark:bg-[#0b1328]/90 shadow-lg shadow-blue-950/20 backdrop-blur-xl sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-700/60 relative"
     >
       {/* Top Border Glow (Same as Login Card) */}
       <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-sky-400 to-transparent opacity-80 pointer-events-none" />
