@@ -966,14 +966,17 @@ html.dark .card-brand:hover {
     max-width: none !important;
   }
 
-  /* Layout dedicado da Ficha Cadastral do Motorista (A4 Limpo e Alto Contraste) */
+  /* Layout dedicado da Ficha Cadastral do Motorista (1 Página A4 Limpa, Sóbria e Alto Contraste) */
   .driver-sheet-print-root {
     max-width: none !important;
     width: 100% !important;
-    padding: 9mm 10mm 8mm 10mm !important;
+    max-height: 295mm !important;
+    overflow: hidden !important;
+    padding: 7mm 9mm 6mm 9mm !important;
     margin: 0 !important;
     background: #ffffff !important;
     color: #0f172a !important;
+    box-sizing: border-box !important;
   }
 
   .driver-sheet-print-root .driver-sheet-card {
@@ -992,16 +995,16 @@ html.dark .card-brand:hover {
   .driver-sheet-print-root .driver-sheet-kpis {
     display: grid !important;
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-    gap: 8px !important;
+    gap: 6px !important;
   }
 
   .driver-sheet-print-root .driver-sheet-grid-2 {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: 10px !important;
+    gap: 8px !important;
   }
 
-  /* Garante alto contraste de impressão mesmo quando o sistema estiver no Modo Escuro */
+  /* Garante alto contraste sóbrio na impressão mesmo quando o sistema estiver no Modo Escuro */
   .driver-sheet-print-root .ds-ink-primary {
     color: #0f172a !important;
   }
@@ -1020,7 +1023,13 @@ html.dark .card-brand:hover {
 
   .driver-sheet-print-root .ds-surface-subtle {
     background: #f8fafc !important;
-    border-color: #e2e8f0 !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .driver-sheet-print-root .ds-pill-neutral {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
   }
 
   .driver-sheet-print-root table {
