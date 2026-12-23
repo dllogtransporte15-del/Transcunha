@@ -27,6 +27,35 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_22_v2_124_0',
+    version: 'v2.124.0',
+    date: '22/12/2026',
+    title: 'Sincronização Analítica do Atua (1:N) em Contas a Receber, Vencidos na Tesouraria, Disparo Automático por Status e Divulgação do App',
+    summary: 'Novo importador dos relatórios Analíticos de Títulos de Crédito do Atua (A Vencer e Vencidos) com vínculo 1:N (1 Fatura/Boleto para N CT-es), novos cards de boletos e faturas vencidas no Contas a Receber da Tesouraria, disparo automático de WhatsApp em todas as transições de status e rodapé de divulgação do aplicativo Transcunha.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Contas a Receber: Importação Analítica do Atua (A Vencer / Vencidos) com Vínculo 1:N',
+        description: 'Novo botão "Importar Relatório Atua (A Vencer / Vencidos)" com Modal de Prévia e Conciliação que confere quantidade de títulos e soma total centavo por centavo com o rodapé do Atua. Uma única Fatura/Boleto agora vincula automaticamente todos os CT-es listados (1:N), propagando JÁ FATURADO = SIM, tag da fatura, vencimento, forma de pagamento (BOLETO / DEPÓSITO), status (A RECEBER / VENCIDO / RECEBIDO) e os links dos PDFs para todas as linhas correspondentes na Planilha de Embarques — com Upsert inteligente que preserva PDFs já anexados.'
+      },
+      {
+        category: 'feature',
+        title: 'Gestão Financeira / Tesouraria: Cards de Boletos e Faturas Vencidas (Contas a Receber)',
+        description: 'Adicionada a seção de Vencidos em Atraso no bloco Contas a Receber — Previsto vs. Recebido, exibindo separadamente Total de Boletos Vencidos, Total de Faturas Vencidas e Total Vencido a Receber com auditoria por clique e proteção anti-duplicidade para títulos 1:N.'
+      },
+      {
+        category: 'feature',
+        title: 'WhatsApp Automático em Todas as Transições de Status de Embarque',
+        description: 'Todas as etapas operacionais que possuem disparo de WhatsApp habilitado agora enviam a notificação automaticamente no momento exato em que o embarque transita de um status para o próximo.'
+      },
+      {
+        category: 'feature',
+        title: 'Divulgação Automática do Aplicativo Transcunha nos Disparos e em "Divulgar Cargas"',
+        description: 'Todas as mensagens disparadas pelo WhatsApp e os textos copiados pelo botão "Divulgar Cargas" agora incluem automaticamente o convite e o link oficial para baixar o aplicativo Transcunha e acompanhar o histórico de documentações e fretes.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_22_v2_123_0',
     version: 'v2.123.0',
     date: '22/12/2026',
