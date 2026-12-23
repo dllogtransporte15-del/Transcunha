@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import {
   DriverClassification,
+  ShipmentStatus,
   VehicleBodyType,
   VehicleSetType,
   type Driver,
@@ -533,8 +534,10 @@ export function matchDriverShipments(
     vehiclePlate?: string;
   },
   shipments: Shipment[],
-  vehicles: Vehicle[] = []
+  vehicles: Vehicle[] = [],
+  options?: { onlyFinalized?: boolean }
 ): DriverTripSummary {
+  const onlyFinalized = options?.onlyFinalized !== false;
   const targetCpf = normalizeCpfDigits(driverLike.cpf);
   const targetName = normalizeNameKey(driverLike.name);
   const targetNameWords = targetName ? targetName.split(' ').filter(Boolean).length : 0;
@@ -553,6 +556,9 @@ export function matchDriverShipments(
   }
 
   const matched = shipments.filter(s => {
+    if (onlyFinalized && s.status !== ShipmentStatus.Finalizado) {
+      return false;
+    }
     const sCpf = normalizeCpfDigits(s.driverCpf);
     if (targetCpf.length === 11 && sCpf.length === 11) {
       return sCpf === targetCpf;

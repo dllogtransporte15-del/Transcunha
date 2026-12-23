@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { History, ChevronLeft, ChevronRight, ArrowUpDown, MapPin, Truck } from 'lucide-react';
 import type { Driver, Owner, Shipment, Vehicle } from '../types';
+import { ShipmentStatus } from '../types';
 import { normalizeCpfDigits } from '../services/driverExtendedProfileService';
 import { normalizeNameKey, normalizePlateKey } from '../utils/atuaDriversImportParser';
 
@@ -45,12 +46,17 @@ const DriverTable: React.FC<DriverTableProps> = ({
     );
 
     for (const s of sortedShips) {
+      const isFinalized = s.status === ShipmentStatus.Finalizado;
       const cpf = normalizeCpfDigits(s.driverCpf);
       if (cpf.length === 11) {
-        byCpf.set(cpf, (byCpf.get(cpf) || 0) + 1);
-        if (!lastSetByCpf.has(cpf) && s.vehicleSetType) lastSetByCpf.set(cpf, String(s.vehicleSetType));
-        if (!lastPlateByCpf.has(cpf) && s.horsePlate) lastPlateByCpf.set(cpf, normalizePlateKey(s.horsePlate));
-      } else {
+        if (isFinalized) {
+          byCpf.set(cpf, (byCpf.get(cpf) || 0) + 1);
+        }
+        if (s.status !== ShipmentStatus.Cancelado) {
+          if (!lastSetByCpf.has(cpf) && s.vehicleSetType) lastSetByCpf.set(cpf, String(s.vehicleSetType));
+          if (!lastPlateByCpf.has(cpf) && s.horsePlate) lastPlateByCpf.set(cpf, normalizePlateKey(s.horsePlate));
+        }
+      } else if (isFinalized) {
         const nk = normalizeNameKey(s.driverName);
         if (nk) byName.set(nk, (byName.get(nk) || 0) + 1);
       }

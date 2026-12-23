@@ -20,7 +20,7 @@ import {
   Navigation,
   ClipboardList,
 } from 'lucide-react';
-import type { Cargo, Client, Driver, Owner, Product, Shipment, ShipmentStatus, Vehicle } from '../types';
+import type { Cargo, Client, Driver, Owner, Product, Shipment, Vehicle } from '../types';
 import { matchDriverShipments } from '../utils/atuaDriversImportParser';
 import { getShipmentCte } from '../utils';
 import type { DriverFormTab } from './DriverFormModal';
@@ -103,11 +103,11 @@ const InfoField: React.FC<{
   const isEmpty = value === undefined || value === null || value === '';
   return (
     <div className={`min-w-0 ${colSpan}`}>
-      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 leading-tight">
         {label}
       </div>
       <div
-        className={`mt-0.5 text-sm font-semibold break-words ${
+        className={`mt-0.5 text-xs sm:text-[13px] font-semibold break-words leading-snug ${
           isEmpty
             ? 'text-slate-400 dark:text-slate-600 font-normal'
             : 'text-slate-900 dark:text-slate-100'
@@ -133,7 +133,6 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
   onShowActionHistory,
 }) => {
   const [tripSearch, setTripSearch] = useState('');
-  const [tripStatusFilter, setTripStatusFilter] = useState<string>('ALL');
   const tripsSectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -144,6 +143,7 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
     }
   }, [driver.id, focusTrips]);
 
+  // Considera exclusivamente viagens com status Finalizado no histórico e contagem
   const tripSummary = useMemo(
     () =>
       matchDriverShipments(
@@ -154,7 +154,8 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
           vehiclePlate: driver.vehiclePlate,
         },
         shipments,
-        vehicles
+        vehicles,
+        { onlyFinalized: true }
       ),
     [driver.id, driver.cpf, driver.name, driver.vehiclePlate, shipments, vehicles]
   );
@@ -183,15 +184,6 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
     return driver.ownerName || '';
   }, [driver.ownerId, driver.ownerName, owners]);
 
-  const finishedTrips = useMemo(
-    () => tripSummary.shipments.filter(s => s.status === 'Finalizado').length,
-    [tripSummary.shipments]
-  );
-  const activeTrips = useMemo(
-    () => tripSummary.shipments.filter(s => s.status !== 'Finalizado' && s.status !== 'Cancelado').length,
-    [tripSummary.shipments]
-  );
-
   const topRoutes = useMemo(() => {
     const counts = new Map<string, number>();
     for (const s of tripSummary.shipments) {
@@ -205,15 +197,9 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
       .slice(0, 4);
   }, [tripSummary.shipments, cargoMap]);
 
-  const tripStatuses = useMemo(
-    () => Array.from(new Set(tripSummary.shipments.map(s => s.status))).sort(),
-    [tripSummary.shipments]
-  );
-
   const filteredTrips = useMemo(() => {
     const q = tripSearch.trim().toLowerCase();
     return tripSummary.shipments.filter(s => {
-      if (tripStatusFilter !== 'ALL' && s.status !== tripStatusFilter) return false;
       if (!q) return true;
       const cargo = cargoMap.get(s.cargoId);
       const client = cargo ? clientMap.get(cargo.clientId) : undefined;
@@ -228,13 +214,12 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
         product?.name || '',
         s.horsePlate || '',
         s.vehicleSetType || '',
-        s.status || '',
       ]
         .join(' ')
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [tripSummary.shipments, tripSearch, tripStatusFilter, cargoMap, clientMap, productMap]);
+  }, [tripSummary.shipments, tripSearch, cargoMap, clientMap, productMap]);
 
   const fullAddressParts = [
     driver.address,
@@ -270,118 +255,108 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
   const primaryBody =
     driver.vehicleBodyType || tripSummary.lastVehicleBodyType || linkedFleetVehicles[0]?.bodyType;
 
-  const getStatusBadgeClass = (status: ShipmentStatus) => {
-    if (status === 'Finalizado') {
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800';
-    }
-    if (status === 'Cancelado') {
-      return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-300 dark:border-red-800';
-    }
-    return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800';
-  };
-
   return (
-    <div className="max-w-6xl mx-auto pb-12 space-y-6">
-      {/* Barra de Ações Superior (oculta na impressão) */}
-      <div className="print:hidden flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-gray-800 px-5 py-3.5 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm">
+    <div className="max-w-5xl mx-auto pb-8 space-y-3.5">
+      {/* Barra de Ações Superior (compacta, oculta na impressão) */}
+      <div className="print:hidden flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-gray-800 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-gray-700 dark:hover:bg-gray-600 rounded-lg transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-gray-700 dark:hover:bg-gray-600 rounded-lg transition-colors cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-3.5 h-3.5" />
           Voltar para Motoristas
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {onShowActionHistory && (
             <button
               type="button"
               onClick={() => onShowActionHistory(driver)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800 rounded-lg transition-colors cursor-pointer"
             >
-              <ClipboardList className="w-4 h-4" />
+              <ClipboardList className="w-3.5 h-3.5" />
               Log de Alterações
             </button>
           )}
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white hover:bg-slate-50 dark:bg-gray-700 dark:hover:bg-gray-600 border border-slate-300 dark:border-gray-600 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white hover:bg-slate-50 dark:bg-gray-700 dark:hover:bg-gray-600 border border-slate-300 dark:border-gray-600 rounded-lg transition-colors cursor-pointer"
           >
-            <Printer className="w-4 h-4" />
+            <Printer className="w-3.5 h-3.5" />
             Imprimir / PDF
           </button>
           {onEdit && (
             <button
               type="button"
               onClick={() => onEdit(driver, 'pessoal')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 rounded-lg shadow-sm transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 rounded-lg shadow-sm transition-colors cursor-pointer"
             >
-              <Edit3 className="w-4 h-4" />
+              <Edit3 className="w-3.5 h-3.5" />
               Editar Cadastro
             </button>
           )}
         </div>
       </div>
 
-      {/* Cabeçalho Institucional Corporativo */}
-      <div className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden">
-        {/* Faixa Superior Institucional */}
-        <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 px-6 py-4 text-white flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center">
-              <Building2 className="w-5 h-5 text-indigo-300" />
+      {/* Cabeçalho Institucional Corporativo Compacto */}
+      <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden">
+        <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 px-5 py-2.5 text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center">
+              <Building2 className="w-4 h-4 text-indigo-300" />
             </div>
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-indigo-300">
-                Transcunha Logística · Prontuário Cadastral
-              </div>
-              <h1 className="text-sm sm:text-base font-bold tracking-tight text-white">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-300">
+                Transcunha Logística
+              </span>
+              <span className="text-slate-500 hidden sm:inline">·</span>
+              <h1 className="text-xs sm:text-sm font-bold tracking-tight text-white">
                 Ficha Cadastral do Motorista
               </h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-md bg-white/10 border border-white/15 font-mono font-bold">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 font-mono font-bold">
               {driver.id}
             </span>
             {driver.codigoAtua && (
-              <span className="px-2.5 py-1 rounded-md bg-indigo-500/25 border border-indigo-400/30 font-mono font-bold text-indigo-100">
+              <span className="px-2 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/30 font-mono font-bold text-indigo-100">
                 ATUA #{driver.codigoAtua}
               </span>
             )}
             <span
-              className={`px-2.5 py-1 rounded-full font-bold flex items-center gap-1 ${
+              className={`px-2 py-0.5 rounded-full font-bold flex items-center gap-1 ${
                 driver.active
                   ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
                   : 'bg-red-500/20 text-red-200 border border-red-400/30'
               }`}
             >
-              {driver.active ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
-              {driver.active ? 'Cadastro Ativo' : 'Cadastro Restrito'}
+              {driver.active ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
+              {driver.active ? 'Ativo' : 'Restrito'}
             </span>
           </div>
         </div>
 
         {/* Identificação Principal */}
-        <div className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div className="flex items-start gap-4 min-w-0">
-            <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-xl font-black text-slate-700 dark:text-slate-100 shrink-0 tracking-tight">
+        <div className="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-base font-black text-slate-700 dark:text-slate-100 shrink-0 tracking-tight">
               {getInitials(driver.name)}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight">
                   {driver.name}
                 </h2>
-                <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-slate-200 border border-slate-200 dark:border-gray-600">
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-slate-200 border border-slate-200 dark:border-gray-600">
                   {driver.classification}
                 </span>
               </div>
 
-              <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
                 <span className="font-mono font-semibold">
                   <strong className="text-slate-400 font-sans mr-1">CPF:</strong>
                   {driver.cpf || '—'}
@@ -399,29 +374,27 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
                 </span>
               </div>
 
-              {(driver.city || driver.state || driver.address) && (
-                <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="truncate">
-                    {fullAddressParts.join(' · ')}
-                  </span>
+              {fullAddressParts.length > 0 && (
+                <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <MapPin className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="truncate">{fullAddressParts.join(' · ')}</span>
                 </div>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap md:flex-col items-start md:items-end gap-2 shrink-0">
+          <div className="flex flex-wrap md:flex-col items-start md:items-end gap-1.5 shrink-0">
             {driver.phone && (
               <a
                 href={formatWhatsAppLink(driver.phone)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold transition-colors"
               >
-                <Phone className="w-3.5 h-3.5" />
+                <Phone className="w-3 h-3" />
                 {driver.phone}
                 {driver.isWhatsapp && (
-                  <span className="px-1.5 py-0.2 rounded bg-emerald-600 text-white text-[10px]">
+                  <span className="px-1.5 py-0.2 rounded bg-emerald-600 text-white text-[9px]">
                     WhatsApp
                   </span>
                 )}
@@ -429,13 +402,13 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
             )}
             {driver.atuaRiskStatus && (
               <span
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border ${
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${
                   driver.atuaRiskStatus.toUpperCase().includes('HABILIT')
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800'
                     : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800'
                 }`}
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
+                <ShieldCheck className="w-3 h-3" />
                 GR Atua: {driver.atuaRiskStatus}
               </span>
             )}
@@ -443,7 +416,7 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
         </div>
 
         {!driver.active && driver.restrictionReason && (
-          <div className="mx-6 mb-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex items-start gap-2">
+          <div className="mx-5 mb-3.5 p-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
             <div>
               <strong className="uppercase tracking-wide">Motivo da Restrição:</strong>{' '}
@@ -453,73 +426,73 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
         )}
       </div>
 
-      {/* KPIs Executivos */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 p-4 shadow-sm">
+      {/* KPIs Executivos Compactos */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 px-3.5 py-3 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Viagens no Sistema
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Viagens Finalizadas
             </span>
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center">
-              <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center">
+              <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             </div>
           </div>
-          <div className="mt-2 text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white tracking-tight leading-none">
             {tripSummary.tripCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
             {tripSummary.tripCount > 0
-              ? `${finishedTrips} finalizada(s) · ${activeTrips} em andamento`
-              : 'Nenhuma viagem registrada até o momento'}
+              ? 'Embarques concluídos no sistema'
+              : 'Nenhuma viagem finalizada'}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 p-4 shadow-sm">
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 px-3.5 py-3 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Volume Transportado
             </span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 flex items-center justify-center">
-              <Package className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 flex items-center justify-center">
+              <Package className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             </div>
           </div>
-          <div className="mt-2 text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+          <div className="mt-1 text-2xl font-black text-slate-900 dark:text-white tracking-tight leading-none">
             {tripSummary.totalTonnage.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}
-            <span className="text-sm font-bold text-slate-400 ml-1">t</span>
+            <span className="text-xs font-bold text-slate-400 ml-1">t</span>
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
             {tripSummary.lastTripDate
-              ? `Última viagem em ${formatDateBr(tripSummary.lastTripDate)}`
-              : 'Sem movimentação registrada'}
+              ? `Última em ${formatDateBr(tripSummary.lastTripDate)}`
+              : 'Sem volume finalizado'}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 p-4 shadow-sm">
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 px-3.5 py-3 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Veículo & Conjunto
             </span>
-            <div className="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-900/30 flex items-center justify-center">
-              <Truck className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+            <div className="w-7 h-7 rounded-lg bg-purple-50 dark:bg-purple-900/30 flex items-center justify-center">
+              <Truck className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
             </div>
           </div>
-          <div className="mt-2 text-2xl font-black font-mono text-slate-900 dark:text-white tracking-tight">
+          <div className="mt-1 text-xl font-black font-mono text-slate-900 dark:text-white tracking-tight leading-none">
             {primaryPlate || '—'}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
             {[primarySet, primaryBody].filter(Boolean).join(' · ') ||
               [driver.vehicleBrand, driver.vehicleModel].filter(Boolean).join(' ') ||
               'Sem veículo vinculado'}
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 p-4 shadow-sm">
+        <div className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 px-3.5 py-3 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Validade da CNH
             </span>
             <div
-              className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+              className={`w-7 h-7 rounded-lg flex items-center justify-center ${
                 cnhExpired
                   ? 'bg-red-50 dark:bg-red-900/30'
                   : cnhExpiringSoon
@@ -528,7 +501,7 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
               }`}
             >
               <Calendar
-                className={`w-4 h-4 ${
+                className={`w-3.5 h-3.5 ${
                   cnhExpired
                     ? 'text-red-600 dark:text-red-400'
                     : cnhExpiringSoon
@@ -538,10 +511,10 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
               />
             </div>
           </div>
-          <div className="mt-2 text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+          <div className="mt-1 text-xl font-black text-slate-900 dark:text-white tracking-tight leading-none">
             {formatDateBr(driver.cnhExpirationDate)}
           </div>
-          <div className="mt-1 text-xs font-semibold">
+          <div className="mt-1 text-[11px] font-semibold">
             {cnhExpired ? (
               <span className="text-red-600 dark:text-red-400">Documento vencido</span>
             ) : cnhExpiringSoon ? (
@@ -549,19 +522,19 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
             ) : driver.cnhExpirationDate ? (
               <span className="text-emerald-600 dark:text-emerald-400">Habilitação regular</span>
             ) : (
-              <span className="text-slate-400 font-normal">Validade não informada</span>
+              <span className="text-slate-400 font-normal">Não informada</span>
             )}
           </div>
         </div>
       </div>
 
-      {/* Blocos Corporativos de Dados (2 Colunas) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      {/* Blocos Corporativos de Dados (2 Colunas Compactas) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         {/* Seção 1: Dados Pessoais & Filiação */}
-        <section className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-2">
-              <UserIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+        <section className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
+            <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <UserIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               1. Dados Pessoais & Documentos
             </h3>
             {onEdit && (
@@ -574,13 +547,12 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
               </button>
             )}
           </div>
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <InfoField label="Nome Completo" value={driver.name} colSpan="sm:col-span-2" />
+          <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-x-3.5 gap-y-2.5">
+            <InfoField label="Nome Completo" value={driver.name} colSpan="col-span-2 sm:col-span-3" />
             <InfoField label="CPF" value={driver.cpf} mono />
-            <InfoField label="PIS / INSS" value={driver.inss} mono />
             <InfoField label="RG" value={driver.rg} mono />
             <InfoField
-              label="Órgão Expedidor / UF"
+              label="Órgão Exp. / UF"
               value={
                 driver.rgIssuer || driver.rgState
                   ? [driver.rgIssuer, driver.rgState].filter(Boolean).join(' / ')
@@ -588,28 +560,30 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
               }
             />
             <InfoField
-              label="Emissão do RG"
+              label="Emissão RG"
               value={driver.rgIssueDate ? formatDateBr(driver.rgIssueDate) : undefined}
             />
+            <InfoField label="PIS / INSS" value={driver.inss} mono />
             <InfoField
-              label="Data de Nascimento"
+              label="Nascimento"
               value={
                 driver.birthDate
-                  ? `${formatDateBr(driver.birthDate)}${age ? ` (${age} anos)` : ''}`
+                  ? `${formatDateBr(driver.birthDate)}${age ? ` (${age}a)` : ''}`
                   : undefined
               }
             />
-            <InfoField label="Naturalidade" value={driver.birthplace} colSpan="sm:col-span-2" />
-            <InfoField label="Nome da Mãe" value={driver.motherName} colSpan="sm:col-span-2" />
-            <InfoField label="Nome do Pai" value={driver.fatherName} colSpan="sm:col-span-2" />
+            <InfoField label="Naturalidade" value={driver.birthplace} colSpan="col-span-2 sm:col-span-3" />
+            <InfoField label="Nome da Mãe" value={driver.motherName} colSpan="col-span-2 sm:col-span-3" />
+            <InfoField label="Nome do Pai" value={driver.fatherName} colSpan="col-span-2 sm:col-span-3" />
             <InfoField
               label="Telefone Principal"
+              colSpan="col-span-2 sm:col-span-2"
               value={
                 driver.phone ? (
-                  <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5">
                     <span>{driver.phone}</span>
                     {driver.isWhatsapp && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 font-bold">
+                      <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 font-bold">
                         WhatsApp
                       </span>
                     )}
@@ -617,32 +591,29 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
                 ) : undefined
               }
             />
-            <InfoField
-              label="Telefone Secundário"
-              value={driver.secondaryPhone}
-            />
+            <InfoField label="Tel. Secundário" value={driver.secondaryPhone} />
           </div>
         </section>
 
         {/* Seção 2: Habilitação (CNH) */}
-        <section className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden flex flex-col">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+        <section className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden flex flex-col">
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
+            <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
               2. Carteira Nacional de Habilitação (CNH)
             </h3>
             {driver.cnhCategory && (
-              <span className="px-2.5 py-0.5 rounded-md text-xs font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200">
-                Categoria {driver.cnhCategory}
+              <span className="px-2 py-0.5 rounded text-[11px] font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200">
+                Cat. {driver.cnhCategory}
               </span>
             )}
           </div>
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1">
-            <InfoField label="Nº Registro CNH" value={driver.cnh} mono />
+          <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-x-3.5 gap-y-2.5 flex-1 content-start">
+            <InfoField label="Nº Registro CNH" value={driver.cnh} mono colSpan="col-span-2 sm:col-span-2" />
             <InfoField label="Categoria" value={driver.cnhCategory} />
-            <InfoField label="Nº Documento CNH" value={driver.cnhDocumentNumber} mono />
+            <InfoField label="Nº Doc. CNH" value={driver.cnhDocumentNumber} mono />
             <InfoField label="RENACH" value={driver.cnhRenach} mono />
-            <InfoField label="Código de Segurança" value={driver.cnhSecurityCode} mono />
+            <InfoField label="Cód. Segurança" value={driver.cnhSecurityCode} mono />
             <InfoField
               label="1ª Habilitação"
               value={driver.cnhFirstDate ? formatDateBr(driver.cnhFirstDate) : undefined}
@@ -652,7 +623,7 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
               value={driver.cnhIssueDate ? formatDateBr(driver.cnhIssueDate) : undefined}
             />
             <InfoField
-              label="Data de Validade"
+              label="Validade"
               value={
                 driver.cnhExpirationDate ? (
                   <span
@@ -671,7 +642,7 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
             />
           </div>
           {driver.cnhAttachmentUrl && (
-            <div className="px-5 py-3 border-t border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/30">
+            <div className="px-4 py-2 border-t border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/30">
               <a
                 href={driver.cnhAttachmentUrl}
                 target="_blank"
@@ -686,10 +657,10 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
         </section>
 
         {/* Seção 3: Endereço & Localização */}
-        <section className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden flex flex-col">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+        <section className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden flex flex-col">
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
+            <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               3. Endereço & Localização
             </h3>
             {onEdit && (
@@ -702,44 +673,40 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
               </button>
             )}
           </div>
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1">
-            <InfoField label="Logradouro / Endereço" value={driver.address} colSpan="sm:col-span-2" />
+          <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-x-3.5 gap-y-2.5 flex-1 content-start">
+            <InfoField label="Logradouro / Endereço" value={driver.address} colSpan="col-span-2 sm:col-span-3" />
             <InfoField label="Complemento" value={driver.addressComplement} />
-            <InfoField label="Bairro" value={driver.neighborhood} />
+            <InfoField label="Bairro" value={driver.neighborhood} colSpan="col-span-1 sm:col-span-2" />
             <InfoField label="Cidade" value={driver.city} />
-            <InfoField label="Estado (UF)" value={driver.state} />
+            <InfoField label="UF" value={driver.state} />
             <InfoField label="CEP" value={driver.cep} mono />
-            <InfoField
-              label="Códigos Cidade / UF (Atua)"
-              value={
-                driver.atuaCityCode || driver.atuaStateCode
-                  ? `${driver.atuaCityCode || '—'} / ${driver.atuaStateCode || '—'}`
-                  : undefined
-              }
-              mono
-            />
           </div>
           {googleMapsUrl && (
-            <div className="print:hidden px-5 py-3 border-t border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/30">
+            <div className="print:hidden px-4 py-2 border-t border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/30 flex items-center justify-between">
               <a
                 href={googleMapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 text-xs font-bold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400"
               >
                 <Navigation className="w-3.5 h-3.5" />
                 Abrir Localização no Google Maps
                 <ExternalLink className="w-3 h-3" />
               </a>
+              {(driver.atuaCityCode || driver.atuaStateCode) && (
+                <span className="text-[10px] font-mono text-slate-400">
+                  Cód. Atua: {driver.atuaCityCode || '—'}/{driver.atuaStateCode || '—'}
+                </span>
+              )}
             </div>
           )}
         </section>
 
         {/* Seção 4: Veículo, Conjunto & Proprietário */}
-        <section className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden flex flex-col">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-2">
-              <Truck className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+        <section className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden flex flex-col">
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex items-center justify-between">
+            <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Truck className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
               4. Veículo, Conjunto & Proprietário
             </h3>
             {onEdit && (
@@ -752,65 +719,69 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
               </button>
             )}
           </div>
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1">
+          <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-x-3.5 gap-y-2.5 flex-1 content-start">
             <InfoField label="Placa Principal" value={primaryPlate} mono />
             <InfoField
               label="Marca / Modelo"
               value={[driver.vehicleBrand, driver.vehicleModel].filter(Boolean).join(' ') || undefined}
+              colSpan="col-span-1 sm:col-span-2"
             />
             <InfoField label="Tipo de Veículo" value={driver.vehicleTypeLabel} />
-            <InfoField
-              label="Quantidade de Eixos"
-              value={driver.vehicleAxles ? `${driver.vehicleAxles} eixo(s)` : undefined}
-            />
             <InfoField label="Conjunto Carregado" value={primarySet} />
-            <InfoField label="Tipo de Carroceria" value={primaryBody} />
-            <InfoField label="Proprietário" value={resolvedOwnerName || undefined} colSpan="sm:col-span-2" />
-            <InfoField label="Vínculo com o Veículo" value={driver.ownerVehicleRelation || driver.classification} />
-            <InfoField label="Cód. Proprietário Atua" value={driver.ownerAtuaCode} mono />
+            <InfoField label="Carroceria" value={primaryBody} />
+            <InfoField label="Proprietário" value={resolvedOwnerName || undefined} colSpan="col-span-2 sm:col-span-2" />
+            <InfoField
+              label="Vínculo / Eixos"
+              value={
+                [
+                  driver.ownerVehicleRelation || driver.classification,
+                  driver.vehicleAxles ? `${driver.vehicleAxles} eixos` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || undefined
+              }
+            />
           </div>
 
           {tripSummary.usedPlates.length > 0 && (
-            <div className="px-5 py-3 border-t border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/30">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                Placas Operadas no Histórico ({tripSummary.usedPlates.length})
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {tripSummary.usedPlates.map(pl => (
-                  <span
-                    key={pl}
-                    className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 border border-purple-200 dark:border-purple-800 font-mono text-xs font-bold"
-                  >
-                    {pl}
-                  </span>
-                ))}
-              </div>
+            <div className="px-4 py-2 border-t border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-900/30 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                Placas operadas:
+              </span>
+              {tripSummary.usedPlates.map(pl => (
+                <span
+                  key={pl}
+                  className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 border border-purple-200 dark:border-purple-800 font-mono text-[11px] font-bold"
+                >
+                  {pl}
+                </span>
+              ))}
             </div>
           )}
         </section>
       </div>
 
-      {/* Seção 5: Resumo Operacional & Histórico de Viagens no Sistema */}
+      {/* Seção 5: Histórico de Viagens Finalizadas no Sistema */}
       <section
         ref={tripsSectionRef}
-        className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden"
+        className="bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 shadow-sm overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-gray-700 bg-slate-50/80 dark:bg-gray-800/80 flex flex-wrap items-center justify-between gap-2.5">
           <div>
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-2">
-              <History className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-              5. Histórico de Viagens Realizadas no Sistema
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200">
-                {tripSummary.tripCount} viagem(ns)
+            <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <History className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              5. Histórico de Viagens Finalizadas no Sistema
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                {tripSummary.tripCount} finalizada(s)
               </span>
             </h3>
             {topRoutes.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-slate-400 font-medium">Principais rotas:</span>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-slate-400 font-medium">Principais rotas:</span>
                 {topRoutes.map(([route, count]) => (
                   <span
                     key={route}
-                    className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white dark:bg-gray-700 text-slate-600 dark:text-slate-200 border border-slate-200 dark:border-gray-600"
+                    className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white dark:bg-gray-700 text-slate-600 dark:text-slate-200 border border-slate-200 dark:border-gray-600"
                   >
                     {route} ({count}x)
                   </span>
@@ -820,41 +791,27 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
           </div>
 
           {tripSummary.tripCount > 0 && (
-            <div className="print:hidden flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={tripSearch}
-                  onChange={e => setTripSearch(e.target.value)}
-                  placeholder="Buscar CT-e, rota, cliente..."
-                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none w-52"
-                />
-              </div>
-              <select
-                value={tripStatusFilter}
-                onChange={e => setTripStatusFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-800 dark:text-slate-100 outline-none"
-              >
-                <option value="ALL">Todos os status</option>
-                {tripStatuses.map(st => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
+            <div className="print:hidden relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={tripSearch}
+                onChange={e => setTripSearch(e.target.value)}
+                placeholder="Buscar CT-e, rota, cliente..."
+                className="pl-8 pr-3 py-1 text-xs border border-slate-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none w-52"
+              />
             </div>
           )}
         </div>
 
         {tripSummary.tripCount === 0 ? (
-          <div className="p-8 text-center">
-            <History className="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
-              Nenhuma viagem registrada no sistema Transcunha para este motorista.
+          <div className="px-5 py-6 text-center">
+            <History className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto mb-1.5" />
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Nenhuma viagem finalizada registrada no sistema Transcunha para este motorista.
             </p>
-            <p className="text-xs text-slate-400 mt-1">
-              Assim que novos embarques forem vinculados ao CPF {driver.cpf || 'do motorista'}, eles aparecerão automaticamente neste resumo.
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Apenas embarques com status Finalizado entram na contagem e no histórico oficial do motorista.
             </p>
           </div>
         ) : (
@@ -862,25 +819,25 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
             <table className="min-w-full divide-y divide-slate-200 dark:divide-gray-700 text-xs">
               <thead className="bg-slate-50 dark:bg-gray-700/60">
                 <tr>
-                  <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
+                  <th className="px-3.5 py-2 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
                     Data
                   </th>
-                  <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
+                  <th className="px-3.5 py-2 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
                     CT-e / Carga
                   </th>
-                  <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
+                  <th className="px-3.5 py-2 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
                     Rota (Origem → Destino)
                   </th>
-                  <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
+                  <th className="px-3.5 py-2 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
                     Cliente / Produto
                   </th>
-                  <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
+                  <th className="px-3.5 py-2 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
                     Veículo / Conjunto
                   </th>
-                  <th className="px-4 py-2.5 text-right font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
+                  <th className="px-3.5 py-2 text-right font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
                     Peso
                   </th>
-                  <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
+                  <th className="px-3.5 py-2 text-left font-bold uppercase tracking-wider text-[10px] text-slate-500 dark:text-slate-300">
                     Status
                   </th>
                 </tr>
@@ -891,14 +848,16 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
                   const client = cargo ? clientMap.get(cargo.clientId) : undefined;
                   const product = cargo ? productMap.get(cargo.productId) : undefined;
                   const cte = getShipmentCte(s);
-                  const tonnage = Number(s.loadedWeight || s.scheduledWeight || 0);
+                  const tonnage = Number(
+                    s.shipmentTonnage || (s as any).loadedWeight || (s as any).scheduledWeight || 0
+                  );
 
                   return (
                     <tr key={s.id} className="hover:bg-slate-50/80 dark:hover:bg-gray-700/40">
-                      <td className="px-4 py-3 whitespace-nowrap font-mono text-slate-700 dark:text-slate-200">
+                      <td className="px-3.5 py-2 whitespace-nowrap font-mono text-slate-700 dark:text-slate-200">
                         {formatDateBr(s.scheduledDate || s.createdAt)}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-3.5 py-2 whitespace-nowrap">
                         <div className="font-mono font-bold text-slate-900 dark:text-white">
                           {cte ? `CT-e ${cte}` : s.id}
                         </div>
@@ -906,7 +865,7 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
                           <div className="text-[10px] text-slate-400">Carga #{cargo.sequenceId}</div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-slate-700 dark:text-slate-200">
+                      <td className="px-3.5 py-2 text-slate-700 dark:text-slate-200">
                         {cargo ? (
                           <span className="font-medium">
                             {cargo.origin || '—'} <span className="text-slate-400">→</span> {cargo.destination || '—'}
@@ -915,15 +874,15 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
                           '—'
                         )}
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[200px]">
+                      <td className="px-3.5 py-2">
+                        <div className="font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[190px]">
                           {client?.nomeFantasia || client?.razaoSocial || '—'}
                         </div>
                         {product?.name && (
-                          <div className="text-[10px] text-slate-400 truncate max-w-[200px]">{product.name}</div>
+                          <div className="text-[10px] text-slate-400 truncate max-w-[190px]">{product.name}</div>
                         )}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-3.5 py-2 whitespace-nowrap">
                         <div className="font-mono font-bold text-purple-700 dark:text-purple-300">
                           {s.horsePlate || '—'}
                         </div>
@@ -931,15 +890,11 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
                           <div className="text-[10px] text-slate-400">{s.vehicleSetType}</div>
                         )}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
+                      <td className="px-3.5 py-2 whitespace-nowrap text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
                         {tonnage > 0 ? `${tonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t` : '—'}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span
-                          className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusBadgeClass(
-                            s.status
-                          )}`}
-                        >
+                      <td className="px-3.5 py-2 whitespace-nowrap">
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800">
                           {s.status}
                         </span>
                       </td>
@@ -954,8 +909,8 @@ export const DriverCorporateSheet: React.FC<DriverCorporateSheetProps> = ({
 
       {/* Rodapé de Auditoria / Sincronização Atua */}
       {(driver.codigoAtua || driver.atuaSituation || driver.atuaUpdatedAt || driver.atuaImportedAt) && (
-        <div className="bg-slate-50 dark:bg-gray-800/70 rounded-xl border border-slate-200 dark:border-gray-700 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+        <div className="bg-slate-50 dark:bg-gray-800/70 rounded-xl border border-slate-200 dark:border-gray-700 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
             {driver.atuaSituation && (
               <span>
                 <strong>Situação Atua:</strong> {driver.atuaSituation}
