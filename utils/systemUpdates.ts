@@ -27,6 +27,30 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_23_v2_127_0',
+    version: 'v2.127.0',
+    date: '23/12/2026',
+    title: 'Motoristas Indicados 2.0: Radar 120km/100km, Ranking de Probabilidade e Disparador Inteligente',
+    summary: 'Reformulação completa da ferramenta "Motoristas Indicados" em Cargas em Andamento com busca geográfica refinada por endereço residencial (raio de 120 km da origem e do destino), rotas semelhantes no histórico (raio de 100 km da origem e do destino), score de probabilidade de aceite (0-100%), filtros inteligentes e disparador em lote pelo WhatsApp conectado.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Busca Geográfica Refinada (Endereço ≤ 120 km e Rotas Semelhantes ≤ 100 km)',
+        description: 'Cruza automaticamente a cidade cadastrada no endereço de todos os motoristas (raio de até 120 km tanto da origem quanto do destino — ideal para frete retorno) e analisa o histórico de viagens para localizar rotas semelhantes em um raio de até 100 km na origem e no destino, com base ampliada de +300 cidades logísticas.'
+      },
+      {
+        category: 'feature',
+        title: 'Ranking de Probabilidade de Aceite (0–100%) e Filtros Inteligentes',
+        description: 'Cada motorista indicado recebe um score transparente baseado em aderência de rota, distância residencial, compatibilidade do conjunto/carroceria com a carga, fidelidade e recência no Transcunha, status GR/CNH e disponibilidade atual (Livre vs. Em viagem), com filtros combináveis e seleção rápida (Top 10, Alta Probabilidade).'
+      },
+      {
+        category: 'feature',
+        title: 'Disparador de Divulgação Inteligente via WhatsApp',
+        description: 'Painel integrado para selecionar motoristas e disparar a oferta da carga diretamente pelo WhatsApp conectado no sistema, com 3 modelos personalizáveis por nome ({nome}), rodapé automático do Aplicativo Transcunha, intervalo anti-bloqueio configurável, proteção contra duplicidade no mesmo dia e acompanhamento em tempo real.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_23_v2_126_0',
     version: 'v2.126.0',
     date: '23/12/2026',
