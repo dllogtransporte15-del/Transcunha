@@ -27,6 +27,30 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_23_v2_125_0',
+    version: 'v2.125.0',
+    date: '23/12/2026',
+    title: 'Importação e Sincronização Completa de Motoristas via Relatório do Atua + Histórico de Viagens no Cadastro',
+    summary: 'Novo importador inteligente da planilha de motoristas do Atua (.xls/.xlsx/.csv) com conciliação automática por CPF, prontuário completo do motorista em 4 abas (Dados Pessoais & CNH, Endereço & Localização com Google Maps, Veículo/Conjunto/Proprietário e Histórico de Viagens integrado dentro do próprio cadastro).',
+    items: [
+      {
+        category: 'feature',
+        title: 'Motoristas: Importar & Sincronizar Relatório Detalhado do Atua por CPF',
+        description: 'Novo botão "Importar Relatório Atua" na tela de Motoristas com prévia completa antes de gravar: CPFs já cadastrados recebem apenas os novos dados (sem duplicar e sem sobrescrever edições existentes), enquanto CPFs novos são cadastrados completos em lotes, com opção de cadastrar também placas novas na aba Veículos e proprietários novos.'
+      },
+      {
+        category: 'feature',
+        title: 'Prontuário Completo do Motorista (4 Abas) com Endereço, Localização e Veículo/Conjunto',
+        description: 'O cadastro do motorista agora armazena e exibe RG, INSS, filiação, naturalidade, CNH completa (categoria, validade com alerta de vencimento, 1ª habilitação, RENACH), WhatsApp, endereço completo com link direto para o Google Maps, placa/marca/modelo/eixos, conjunto carregado, tipo de carroceria, proprietário e status GR do Atua — tudo sincronizado na nuvem.'
+      },
+      {
+        category: 'feature',
+        title: 'Histórico de Viagens Integrado Dentro do Cadastro do Motorista',
+        description: 'Nova aba "Histórico de Viagens" dentro da ficha do motorista com pareamento inteligente por CPF normalizado (e fallback por placa/nome), exibindo total de viagens, tonelagem transportada, frete total, último veículo/conjunto utilizado e tabela pesquisável de todos os embarques, além de novos filtros por Cidade/UF, Placa e Código Atua.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_22_v2_124_0',
     version: 'v2.124.0',
     date: '22/12/2026',

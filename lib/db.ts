@@ -7,6 +7,12 @@ import type {
 } from '../types';
 import { DEFAULT_RISK_QUERY_OPTIONS, FreightCalculationType, DEFAULT_LOADING_ORDER_MODELS, TicketStatus } from '../types';
 import { broadcastShipmentChange, broadcastCargoChange, broadcastTicketChange, broadcastRdoChange, broadcastSigaChange } from '../services/realtimeOperationsHub';
+import {
+  fetchDriverExtendedProfiles,
+  mergeExtendedProfilesIntoDrivers,
+  saveDriverExtendedProfile,
+  saveManyDriverExtendedProfiles,
+} from '../services/driverExtendedProfileService';
 import { getDefaultJobFunctionByName } from '../auth';
 
 
@@ -259,8 +265,50 @@ export const toDriver = (row: any): Driver => ({
   has_app: row.has_app ?? false,
   codigoAtua: row.codigo_atua || row.codg_atua || row.codigoAtua || undefined,
   motherName: row.mother_name || row.nome_da_mae || row.mother || undefined,
+  fatherName: row.father_name || undefined,
   birthDate: row.birth_date || row.data_nascimento || row.birthdate || undefined,
+  birthplace: row.birthplace || undefined,
   cnhAttachmentUrl: row.cnh_attachment_url || row.cnh_url || row.cnh_file || undefined,
+  rg: row.rg || undefined,
+  rgIssuer: row.rg_issuer || undefined,
+  rgState: row.rg_state || undefined,
+  rgIssueDate: row.rg_issue_date || undefined,
+  inss: row.inss || undefined,
+  cnhCategory: row.cnh_category || undefined,
+  cnhDocumentNumber: row.cnh_document_number || undefined,
+  cnhFirstDate: row.cnh_first_date || undefined,
+  cnhIssueDate: row.cnh_issue_date || undefined,
+  cnhExpirationDate: row.cnh_expiration_date || undefined,
+  cnhRenach: row.cnh_renach || undefined,
+  cnhSecurityCode: row.cnh_security_code || undefined,
+  isWhatsapp: row.is_whatsapp !== undefined && row.is_whatsapp !== null ? Boolean(row.is_whatsapp) : undefined,
+  secondaryPhone: row.secondary_phone || undefined,
+  secondaryIsWhatsapp: row.secondary_is_whatsapp !== undefined && row.secondary_is_whatsapp !== null ? Boolean(row.secondary_is_whatsapp) : undefined,
+  address: row.address || undefined,
+  addressComplement: row.address_complement || undefined,
+  neighborhood: row.neighborhood || undefined,
+  cep: row.cep || undefined,
+  city: row.city || undefined,
+  state: row.state || undefined,
+  atuaCityCode: row.atua_city_code || undefined,
+  atuaStateCode: row.atua_state_code || undefined,
+  vehiclePlate: row.vehicle_plate || undefined,
+  vehicleBrand: row.vehicle_brand || undefined,
+  vehicleModel: row.vehicle_model || undefined,
+  vehicleAxles: row.vehicle_axles !== undefined && row.vehicle_axles !== null ? Number(row.vehicle_axles) : undefined,
+  vehicleTypeLabel: row.vehicle_type_label || undefined,
+  vehicleSetType: row.vehicle_set_type || undefined,
+  vehicleBodyType: row.vehicle_body_type || undefined,
+  ownerName: row.owner_name || undefined,
+  ownerAtuaCode: row.owner_atua_code || undefined,
+  ownerVehicleRelation: row.owner_vehicle_relation || undefined,
+  atuaSituation: row.atua_situation || undefined,
+  atuaRiskStatus: row.atua_risk_status || undefined,
+  atuaDataExpiry: row.atua_data_expiry || undefined,
+  atuaUpdatedAt: row.atua_updated_at || undefined,
+  atuaRegisteredBy: row.atua_registered_by || undefined,
+  atuaUpdatedBy: row.atua_updated_by || undefined,
+  atuaImportedAt: row.atua_imported_at || undefined,
 });
 
 export const fromDriver = (d: Driver | Omit<Driver, 'id'>) => ({
@@ -1595,8 +1643,11 @@ export async function fetchOwners(): Promise<Owner[]> {
 
 export async function fetchDrivers(): Promise<Driver[]> {
   try {
-    const data = await fetchAllRows('drivers', 'name');
-    return data.map(toDriver);
+    const [data, extendedProfiles] = await Promise.all([
+      fetchAllRows('drivers', 'name'),
+      fetchDriverExtendedProfiles(),
+    ]);
+    return mergeExtendedProfilesIntoDrivers(data.map(toDriver), extendedProfiles);
   } catch (error) {
     return handleAuthError(error, []);
   }
@@ -2058,6 +2109,7 @@ export async function upsertOwner(owner: Owner): Promise<void> {
 export async function upsertDriver(driver: Driver): Promise<void> {
   const { error } = await supabase.from('drivers').upsert(fromDriver(driver));
   if (error) throw error;
+  await saveDriverExtendedProfile(driver);
 }
 
 export async function upsertVehicle(vehicle: Vehicle): Promise<void> {
@@ -2585,16 +2637,43 @@ export async function saveAppSettings(settings: { company_logo?: string | null; 
 // BULK UPSERT (used during shipment creation)
 // ─────────────────────────────────────────────
 
-export async function upsertManyDrivers(drivers: Driver[]): Promise<void> {
-  if (drivers.length === 0) return;
-  const { error } = await supabase.from('drivers').upsert(drivers.map(fromDriver));
-  if (error) throw error;
+export async function upsertManyOwners(owners: Owner[]): Promise<void> {
+  if (owners.length === 0) return;
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < owners.length; i += BATCH_SIZE) {
+    const chunk = owners.slice(i, i + BATCH_SIZE);
+    const { error } = await supabase.from('owners').upsert(chunk.map(fromOwner));
+    if (error) throw error;
+  }
 }
 
-export async function upsertManyVehicles(vehicles: Vehicle[]): Promise<void> {
+export async function upsertManyDrivers(
+  drivers: Driver[],
+  onProgress?: (processed: number, total: number) => void
+): Promise<void> {
+  if (drivers.length === 0) return;
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < drivers.length; i += BATCH_SIZE) {
+    const chunk = drivers.slice(i, i + BATCH_SIZE);
+    const { error } = await supabase.from('drivers').upsert(chunk.map(fromDriver));
+    if (error) throw error;
+    onProgress?.(Math.min(i + chunk.length, drivers.length), drivers.length);
+  }
+  await saveManyDriverExtendedProfiles(drivers);
+}
+
+export async function upsertManyVehicles(
+  vehicles: Vehicle[],
+  onProgress?: (processed: number, total: number) => void
+): Promise<void> {
   if (vehicles.length === 0) return;
-  const { error } = await supabase.from('vehicles').upsert(vehicles.map(fromVehicle));
-  if (error) throw error;
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < vehicles.length; i += BATCH_SIZE) {
+    const chunk = vehicles.slice(i, i + BATCH_SIZE);
+    const { error } = await supabase.from('vehicles').upsert(chunk.map(fromVehicle));
+    if (error) throw error;
+    onProgress?.(Math.min(i + chunk.length, vehicles.length), vehicles.length);
+  }
 }
 
 export async function upsertManyShipments(shipments: Shipment[]): Promise<void> {

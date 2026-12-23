@@ -289,8 +289,56 @@ export interface Driver {
   has_app?: boolean;
   codigoAtua?: string;
   motherName?: string;
+  fatherName?: string;
   birthDate?: string;
+  birthplace?: string;
   cnhAttachmentUrl?: string;
+  // Documentos complementares
+  rg?: string;
+  rgIssuer?: string;
+  rgState?: string;
+  rgIssueDate?: string;
+  inss?: string;
+  // Detalhes completos da CNH
+  cnhCategory?: string;
+  cnhDocumentNumber?: string;
+  cnhFirstDate?: string;
+  cnhIssueDate?: string;
+  cnhExpirationDate?: string;
+  cnhRenach?: string;
+  cnhSecurityCode?: string;
+  // Contato estendido
+  isWhatsapp?: boolean;
+  secondaryPhone?: string;
+  secondaryIsWhatsapp?: boolean;
+  // Endereço & Localização
+  address?: string;
+  addressComplement?: string;
+  neighborhood?: string;
+  cep?: string;
+  city?: string;
+  state?: string;
+  atuaCityCode?: string;
+  atuaStateCode?: string;
+  // Veículo, Conjunto, Tipo & Proprietário (Atua + Embarques)
+  vehiclePlate?: string;
+  vehicleBrand?: string;
+  vehicleModel?: string;
+  vehicleAxles?: number;
+  vehicleTypeLabel?: string;
+  vehicleSetType?: string;
+  vehicleBodyType?: string;
+  ownerName?: string;
+  ownerAtuaCode?: string;
+  ownerVehicleRelation?: string;
+  // Metadados & Situação Atua
+  atuaSituation?: string;
+  atuaRiskStatus?: string;
+  atuaDataExpiry?: string;
+  atuaUpdatedAt?: string;
+  atuaRegisteredBy?: string;
+  atuaUpdatedBy?: string;
+  atuaImportedAt?: string;
 }
 
 export interface DriverLocation {

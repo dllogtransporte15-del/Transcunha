@@ -1,0 +1,55 @@
+-- Migration opcional: colunas completas do prontuário de motoristas (Importação Atua)
+-- Observação: o Transcunha já sincroniza esses campos automaticamente na nuvem via
+-- driverExtendedProfileService (profile_permissions id = 896), então a aplicação funciona
+-- imediatamente mesmo antes de aplicar este SQL.
+
+ALTER TABLE public.drivers
+  ADD COLUMN IF NOT EXISTS codigo_atua TEXT,
+  ADD COLUMN IF NOT EXISTS mother_name TEXT,
+  ADD COLUMN IF NOT EXISTS father_name TEXT,
+  ADD COLUMN IF NOT EXISTS birth_date TEXT,
+  ADD COLUMN IF NOT EXISTS birthplace TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_attachment_url TEXT,
+  ADD COLUMN IF NOT EXISTS rg TEXT,
+  ADD COLUMN IF NOT EXISTS rg_issuer TEXT,
+  ADD COLUMN IF NOT EXISTS rg_state TEXT,
+  ADD COLUMN IF NOT EXISTS rg_issue_date TEXT,
+  ADD COLUMN IF NOT EXISTS inss TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_category TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_document_number TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_first_date TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_issue_date TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_expiration_date TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_renach TEXT,
+  ADD COLUMN IF NOT EXISTS cnh_security_code TEXT,
+  ADD COLUMN IF NOT EXISTS is_whatsapp BOOLEAN,
+  ADD COLUMN IF NOT EXISTS secondary_phone TEXT,
+  ADD COLUMN IF NOT EXISTS secondary_is_whatsapp BOOLEAN,
+  ADD COLUMN IF NOT EXISTS address TEXT,
+  ADD COLUMN IF NOT EXISTS address_complement TEXT,
+  ADD COLUMN IF NOT EXISTS neighborhood TEXT,
+  ADD COLUMN IF NOT EXISTS cep TEXT,
+  ADD COLUMN IF NOT EXISTS city TEXT,
+  ADD COLUMN IF NOT EXISTS state TEXT,
+  ADD COLUMN IF NOT EXISTS atua_city_code TEXT,
+  ADD COLUMN IF NOT EXISTS atua_state_code TEXT,
+  ADD COLUMN IF NOT EXISTS vehicle_plate TEXT,
+  ADD COLUMN IF NOT EXISTS vehicle_brand TEXT,
+  ADD COLUMN IF NOT EXISTS vehicle_model TEXT,
+  ADD COLUMN IF NOT EXISTS vehicle_axles INTEGER,
+  ADD COLUMN IF NOT EXISTS vehicle_type_label TEXT,
+  ADD COLUMN IF NOT EXISTS vehicle_set_type TEXT,
+  ADD COLUMN IF NOT EXISTS vehicle_body_type TEXT,
+  ADD COLUMN IF NOT EXISTS owner_name TEXT,
+  ADD COLUMN IF NOT EXISTS owner_atua_code TEXT,
+  ADD COLUMN IF NOT EXISTS owner_vehicle_relation TEXT,
+  ADD COLUMN IF NOT EXISTS atua_situation TEXT,
+  ADD COLUMN IF NOT EXISTS atua_risk_status TEXT,
+  ADD COLUMN IF NOT EXISTS atua_data_expiry TEXT,
+  ADD COLUMN IF NOT EXISTS atua_updated_at TEXT,
+  ADD COLUMN IF NOT EXISTS atua_registered_by TEXT,
+  ADD COLUMN IF NOT EXISTS atua_updated_by TEXT,
+  ADD COLUMN IF NOT EXISTS atua_imported_at TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_drivers_cpf_digits
+  ON public.drivers (regexp_replace(COALESCE(cpf, ''), '\D', '', 'g'));
