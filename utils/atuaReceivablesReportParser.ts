@@ -673,7 +673,8 @@ export function parseAtuaReceivablesLines(
   lines: PdfLine[],
   fileName: string,
   knownCteSet?: Set<string>,
-  todayYmdOverride?: string
+  todayYmdOverride?: string,
+  forcedSlotType?: 'a_vencer' | 'vencido'
 ): AtuaReceivablesParseResult {
   const todayYmd = todayYmdOverride || getLocalTodayYmd();
   const fullText = lines.map(l => l.text).join('\n');
@@ -681,12 +682,13 @@ export function parseAtuaReceivablesLines(
 
   // Detecta tipo do relatório pelo cabeçalho e nome do arquivo
   const hint = `${fileName} ${fullText.slice(0, 1500)}`.toUpperCase();
-  let reportType: AtuaReceivablesReportType = 'misto';
+  let detectedType: AtuaReceivablesReportType = 'misto';
   if (hint.includes('A VENCER') && !hint.includes('VENCIDOS E A VENCER')) {
-    reportType = 'a_vencer';
+    detectedType = 'a_vencer';
   } else if (hint.includes('VENCIDO')) {
-    reportType = 'vencido';
+    detectedType = 'vencido';
   }
+  let reportType: AtuaReceivablesReportType = forcedSlotType || detectedType;
 
   const titleMatch = fullText.match(/(Relat[óo]rio\s+de\s+T[íi]tulos\s+de\s+Cr[ée]dito[^\n]*)/i);
   const reportTitle = titleMatch ? titleMatch[1].trim() : undefined;
@@ -782,14 +784,29 @@ export function parseAtuaReceivablesLines(
 
   flushActiveTitle();
 
-  // Se o tipo do relatório não estava claro no cabeçalho, infere a partir das datas dos títulos
-  if (reportType === 'misto' && titles.length > 0) {
+  // Se o tipo do relatório não estava claro no cabeçalho e não houve slot forçado, infere pelas datas
+  if (!forcedSlotType && reportType === 'misto' && titles.length > 0) {
     const overdueCount = titles.filter(t => t.computedStatus === 'VENCIDO').length;
     if (overdueCount === titles.length) reportType = 'vencido';
     else if (overdueCount === 0) reportType = 'a_vencer';
     titles.forEach(t => {
       t.reportType = reportType;
     });
+  } else if (forcedSlotType && titles.length > 0) {
+    titles.forEach(t => {
+      t.reportType = forcedSlotType;
+    });
+    // Validação cruzada para alertar caso o usuário tenha trocado o PDF entre AVENC e VENCIM
+    const overdueCount = titles.filter(t => t.computedStatus === 'VENCIDO').length;
+    if (forcedSlotType === 'a_vencer' && (detectedType === 'vencido' || overdueCount > titles.length * 0.7)) {
+      warnings.push(
+        `Atenção: o arquivo "${fileName}" foi anexado em A VENCER (AVENC), mas contém ${overdueCount} de ${titles.length} título(s) com vencimento anterior a hoje. Confira se não é o relatório de VENCIDOS.`
+      );
+    } else if (forcedSlotType === 'vencido' && (detectedType === 'a_vencer' || (overdueCount === 0 && titles.length > 0))) {
+      warnings.push(
+        `Atenção: o arquivo "${fileName}" foi anexado em VENCIDOS (VENCIM), mas não há títulos vencidos antes de hoje. Confira se não é o relatório de A VENCER.`
+      );
+    }
   }
 
   const totalAmount = Number(titles.reduce((sum, t) => sum + t.totalAmount, 0).toFixed(2));
@@ -828,7 +845,8 @@ export function parseAtuaReceivablesLines(
  */
 export async function parseAtuaReceivablesPdfFile(
   file: File,
-  knownCteSet?: Set<string>
+  knownCteSet?: Set<string>,
+  forcedSlotType?: 'a_vencer' | 'vencido'
 ): Promise<AtuaReceivablesParseResult> {
   setupPdfWorker();
   const arrayBuffer = await file.arrayBuffer();
@@ -899,5 +917,5 @@ export async function parseAtuaReceivablesPdfFile(
     }
   }
 
-  return parseAtuaReceivablesLines(allLines, file.name, knownCteSet);
+  return parseAtuaReceivablesLines(allLines, file.name, knownCteSet, undefined, forcedSlotType);
 }

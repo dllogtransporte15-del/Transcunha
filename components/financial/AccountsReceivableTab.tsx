@@ -2947,6 +2947,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         isOpen={isAtuaImportModalOpen}
         onClose={() => setIsAtuaImportModalOpen(false)}
         shipments={shipments}
+        cargos={cargos}
+        clients={clients}
         existingInvoicesMap={invoicesMap}
         isSyncing={isImportingAtua}
         onConfirmImport={handleConfirmAtuaImport}
