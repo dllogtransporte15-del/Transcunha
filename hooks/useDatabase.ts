@@ -19,6 +19,12 @@ import {
   backfillAdvanceAndBalanceCalculations
 } from '../lib/db';
 import { OPERATIONS_REALTIME_CHANNEL } from '../services/realtimeOperationsHub';
+import {
+  fetchDriverExtendedProfiles,
+  mergeExtendedProfilesIntoDrivers,
+  mergeSingleDriverWithExtendedProfile,
+  SUPABASE_DRIVER_PROFILES_RECORD_ID,
+} from '../services/driverExtendedProfileService';
 import { getAllToolStays, StayRecord } from '../utils/toolStorage';
 import { reconcileAllCargos } from '../utils/cargoBalance';
 
@@ -459,11 +465,12 @@ export function useDatabase(currentUser: User | null) {
           }
           case 'drivers': {
             if (payload.new && (eventType === 'INSERT' || eventType === 'UPDATE')) {
-              const driver = toDriver(payload.new);
+              const incomingDriver = toDriver(payload.new);
               setDrivers(prev => {
-                const exists = prev.some(d => d.id === driver.id);
-                if (exists) return prev.map(d => d.id === driver.id ? driver : d);
-                return [...prev, driver];
+                const existing = prev.find(d => d.id === incomingDriver.id);
+                const merged = mergeSingleDriverWithExtendedProfile(incomingDriver, existing);
+                if (existing) return prev.map(d => d.id === incomingDriver.id ? merged : d);
+                return [...prev, merged];
               });
             } else if (eventType === 'DELETE') {
               const targetId = payload.old?.id || payload.new?.id;
@@ -547,6 +554,14 @@ export function useDatabase(currentUser: User | null) {
             break;
           }
           case 'profile_permissions': {
+            const changedId = payload.new?.id ?? payload.old?.id;
+            if (Number(changedId) === SUPABASE_DRIVER_PROFILES_RECORD_ID) {
+              const extProfiles = await fetchDriverExtendedProfiles(true);
+              if (isSubscribed && extProfiles && Object.keys(extProfiles).length > 0) {
+                setDrivers(prev => mergeExtendedProfilesIntoDrivers(prev, extProfiles));
+              }
+              break;
+            }
             const dbPermissions = await fetchProfilePermissions();
             if (isSubscribed && dbPermissions) setProfilePermissions(dbPermissions);
             const dbRiskOptions = await fetchRiskQueryOptions();

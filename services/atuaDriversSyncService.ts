@@ -145,8 +145,23 @@ const MERGE_FIELDS: MergeFieldMeta[] = [
   { field: 'atuaUpdatedBy', label: 'Atualizado por (Atua)', category: 'atua', allowUpdateWhenDifferent: true },
 ];
 
+const isMeaningfulCnh = (val: unknown): boolean => {
+  if (!val) return false;
+  const digits = String(val).replace(/\D/g, '');
+  if (digits.length < 5) return false;
+  if (/^0+$/.test(digits)) return false;
+  return true;
+};
+
+const isMeaningfulPhone = (val: unknown): boolean => {
+  if (!val) return false;
+  const digits = String(val).replace(/\D/g, '');
+  return digits.length >= 8;
+};
+
 /**
- * Monta o plano completo de conciliação por CPF entre a planilha do Atua e a base atual do Transcunha.
+ * Monta o plano completo de conciliação por CPF (com fallback de nome para CPFs corrompidos)
+ * entre a planilha do Atua e a base atual do Transcunha.
  */
 export function buildAtuaDriversSyncPlan(
   parsedRows: ParsedAtuaDriverRow[],
@@ -156,11 +171,22 @@ export function buildAtuaDriversSyncPlan(
   shipments: Shipment[],
   options: AtuaDriversSyncOptions
 ): AtuaDriversSyncPlan {
-  const existingDriverByCpf = new Map<string, Driver>();
+  // Suporta múltiplos cadastros existentes com o mesmo CPF (evita deixar duplicados legados sem enriquecimento)
+  const existingDriversByCpf = new Map<string, Driver[]>();
+  const existingBadCpfByName = new Map<string, Driver[]>();
   for (const d of existingDrivers) {
     const cpf = normalizeCpfDigits(d.cpf);
-    if (cpf.length === 11 && !existingDriverByCpf.has(cpf)) {
-      existingDriverByCpf.set(cpf, d);
+    if (cpf.length === 11) {
+      const list = existingDriversByCpf.get(cpf) || [];
+      list.push(d);
+      existingDriversByCpf.set(cpf, list);
+    } else {
+      const nk = normalizeNameKey(d.name);
+      if (nk) {
+        const list = existingBadCpfByName.get(nk) || [];
+        list.push(d);
+        existingBadCpfByName.set(nk, list);
+      }
     }
   }
 
@@ -177,186 +203,211 @@ export function buildAtuaDriversSyncPlan(
   const seenNewOwners = new Set<string>();
   const nowIso = new Date().toISOString();
 
-  const items: AtuaDriverSyncItem[] = parsedRows.map(parsed => {
-    const existingDriver = existingDriverByCpf.get(parsed.cpfDigits);
+  const items: AtuaDriverSyncItem[] = [];
 
-    // Enriquecimento cruzado com os embarques e veículos já existentes no Transcunha
-    const tripSummary = matchDriverShipments(
-      {
-        id: existingDriver?.id,
-        cpf: parsed.cpfDigits,
-        name: parsed.name,
-        vehiclePlate: parsed.vehiclePlate || existingDriver?.vehiclePlate,
-      },
-      shipments,
-      existingVehicles
-    );
+  for (const parsed of parsedRows) {
+    const matchedByCpf = existingDriversByCpf.get(parsed.cpfDigits) || [];
+    const matchedByBadCpfName = existingBadCpfByName.get(normalizeNameKey(parsed.name)) || [];
+    const matchedExistingList: Driver[] = [...matchedByCpf, ...matchedByBadCpfName];
 
-    const resolvedPlate = parsed.vehiclePlate || tripSummary.lastVehiclePlate;
-    const resolvedSetType =
-      tripSummary.lastVehicleSetType ||
-      inferVehicleSetFromModelOrAxles(parsed.vehicleModel, parsed.vehicleAxles);
-    const resolvedBodyType = tripSummary.lastVehicleBodyType;
-
-    // Se o proprietário já existir no Transcunha pelo nome, podemos aproveitar o ownerId
     const matchedOwner = parsed.ownerName
       ? existingOwnerByName.get(normalizeNameKey(parsed.ownerName))
       : undefined;
 
-    const incomingCandidate: Omit<Driver, 'id'> = {
-      name: parsed.name,
-      cpf: parsed.cpfFormatted,
-      cnh: parsed.cnh,
-      phone: parsed.phone,
-      classification: parsed.classification || DriverClassification.Terceiro,
-      ownerId: matchedOwner?.id,
-      active: true,
-      has_app: false,
-      codigoAtua: parsed.codigoAtua,
-      rg: parsed.rg,
-      rgIssuer: parsed.rgIssuer,
-      rgState: parsed.rgState,
-      rgIssueDate: parsed.rgIssueDate,
-      inss: parsed.inss,
-      birthDate: parsed.birthDate,
-      birthplace: parsed.birthplace,
-      motherName: parsed.motherName,
-      fatherName: parsed.fatherName,
-      cnhCategory: parsed.cnhCategory,
-      cnhDocumentNumber: parsed.cnhDocumentNumber,
-      cnhFirstDate: parsed.cnhFirstDate,
-      cnhIssueDate: parsed.cnhIssueDate,
-      cnhExpirationDate: parsed.cnhExpirationDate,
-      cnhRenach: parsed.cnhRenach,
-      cnhSecurityCode: parsed.cnhSecurityCode,
-      isWhatsapp: parsed.isWhatsapp,
-      secondaryPhone: parsed.secondaryPhone,
-      secondaryIsWhatsapp: parsed.secondaryIsWhatsapp,
-      address: parsed.address,
-      addressComplement: parsed.addressComplement,
-      neighborhood: parsed.neighborhood,
-      cep: parsed.cep,
-      city: parsed.city,
-      state: parsed.state,
-      atuaCityCode: parsed.atuaCityCode,
-      atuaStateCode: parsed.atuaStateCode,
-      vehiclePlate: resolvedPlate,
-      vehicleBrand: parsed.vehicleBrand,
-      vehicleModel: parsed.vehicleModel,
-      vehicleAxles: parsed.vehicleAxles,
-      vehicleTypeLabel: parsed.vehicleTypeLabel,
-      vehicleSetType: resolvedSetType,
-      vehicleBodyType: resolvedBodyType,
-      ownerName: parsed.ownerName,
-      ownerAtuaCode: parsed.ownerAtuaCode,
-      ownerVehicleRelation: parsed.ownerVehicleRelation,
-      atuaSituation: parsed.atuaSituation,
-      atuaRiskStatus: parsed.atuaRiskStatus,
-      atuaDataExpiry: parsed.atuaDataExpiry,
-      atuaUpdatedAt: parsed.atuaUpdatedAt,
-      atuaRegisteredBy: parsed.atuaRegisteredBy,
-      atuaUpdatedBy: parsed.atuaUpdatedBy,
-      atuaImportedAt: nowIso,
-    };
+    const buildItemForTarget = (existingDriver?: Driver): AtuaDriverSyncItem => {
+      // Enriquecimento cruzado com os embarques e veículos já existentes no Transcunha
+      const tripSummary = matchDriverShipments(
+        {
+          id: existingDriver?.id,
+          cpf: parsed.cpfDigits,
+          name: parsed.name,
+          vehiclePlate: parsed.vehiclePlate || existingDriver?.vehiclePlate,
+        },
+        shipments,
+        existingVehicles
+      );
 
-    let hasNewVehicleToCreate = false;
-    if (resolvedPlate && !existingPlateSet.has(resolvedPlate) && !seenNewPlates.has(resolvedPlate)) {
-      hasNewVehicleToCreate = true;
-      seenNewPlates.add(resolvedPlate);
-    }
+      const resolvedPlate = parsed.vehiclePlate || tripSummary.lastVehiclePlate;
+      const resolvedSetType =
+        tripSummary.lastVehicleSetType ||
+        inferVehicleSetFromModelOrAxles(parsed.vehicleModel, parsed.vehicleAxles);
+      const resolvedBodyType = tripSummary.lastVehicleBodyType;
 
-    let hasNewOwnerToCreate = false;
-    const ownerNameKey = normalizeNameKey(parsed.ownerName);
-    if (ownerNameKey && !existingOwnerByName.has(ownerNameKey) && !seenNewOwners.has(ownerNameKey)) {
-      hasNewOwnerToCreate = true;
-      seenNewOwners.add(ownerNameKey);
-    }
+      const incomingCandidate: Omit<Driver, 'id'> = {
+        name: parsed.name,
+        cpf: parsed.cpfFormatted,
+        cnh: parsed.cnh,
+        phone: parsed.phone,
+        classification: parsed.classification || DriverClassification.Terceiro,
+        ownerId: matchedOwner?.id,
+        active: true,
+        has_app: false,
+        codigoAtua: parsed.codigoAtua,
+        rg: parsed.rg,
+        rgIssuer: parsed.rgIssuer,
+        rgState: parsed.rgState,
+        rgIssueDate: parsed.rgIssueDate,
+        inss: parsed.inss,
+        birthDate: parsed.birthDate,
+        birthplace: parsed.birthplace,
+        motherName: parsed.motherName,
+        fatherName: parsed.fatherName,
+        cnhCategory: parsed.cnhCategory,
+        cnhDocumentNumber: parsed.cnhDocumentNumber,
+        cnhFirstDate: parsed.cnhFirstDate,
+        cnhIssueDate: parsed.cnhIssueDate,
+        cnhExpirationDate: parsed.cnhExpirationDate,
+        cnhRenach: parsed.cnhRenach,
+        cnhSecurityCode: parsed.cnhSecurityCode,
+        isWhatsapp: parsed.isWhatsapp,
+        secondaryPhone: parsed.secondaryPhone,
+        secondaryIsWhatsapp: parsed.secondaryIsWhatsapp,
+        address: parsed.address,
+        addressComplement: parsed.addressComplement,
+        neighborhood: parsed.neighborhood,
+        cep: parsed.cep,
+        city: parsed.city,
+        state: parsed.state,
+        atuaCityCode: parsed.atuaCityCode,
+        atuaStateCode: parsed.atuaStateCode,
+        vehiclePlate: resolvedPlate,
+        vehicleBrand: parsed.vehicleBrand,
+        vehicleModel: parsed.vehicleModel,
+        vehicleAxles: parsed.vehicleAxles,
+        vehicleTypeLabel: parsed.vehicleTypeLabel,
+        vehicleSetType: resolvedSetType,
+        vehicleBodyType: resolvedBodyType,
+        ownerName: parsed.ownerName,
+        ownerAtuaCode: parsed.ownerAtuaCode,
+        ownerVehicleRelation: parsed.ownerVehicleRelation,
+        atuaSituation: parsed.atuaSituation,
+        atuaRiskStatus: parsed.atuaRiskStatus,
+        atuaDataExpiry: parsed.atuaDataExpiry,
+        atuaUpdatedAt: parsed.atuaUpdatedAt,
+        atuaRegisteredBy: parsed.atuaRegisteredBy,
+        atuaUpdatedBy: parsed.atuaUpdatedBy,
+        atuaImportedAt: nowIso,
+      };
 
-    if (!existingDriver) {
-      // Novo motorista: cadastrar completo
-      const createDiffs: DriverFieldDiff[] = MERGE_FIELDS.filter(m =>
-        isFilled((incomingCandidate as any)[m.field])
-      ).map(m => ({
-        field: m.field,
-        label: m.label,
-        category: m.category,
-        before: '—',
-        after: toDisplayValue((incomingCandidate as any)[m.field]),
-      }));
+      let hasNewVehicleToCreate = false;
+      if (resolvedPlate && !existingPlateSet.has(resolvedPlate) && !seenNewPlates.has(resolvedPlate)) {
+        hasNewVehicleToCreate = true;
+        seenNewPlates.add(resolvedPlate);
+      }
+
+      let hasNewOwnerToCreate = false;
+      const ownerNameKey = normalizeNameKey(parsed.ownerName);
+      if (ownerNameKey && !existingOwnerByName.has(ownerNameKey) && !seenNewOwners.has(ownerNameKey)) {
+        hasNewOwnerToCreate = true;
+        seenNewOwners.add(ownerNameKey);
+      }
+
+      if (!existingDriver) {
+        const createDiffs: DriverFieldDiff[] = MERGE_FIELDS.filter(m =>
+          isFilled((incomingCandidate as any)[m.field])
+        ).map(m => ({
+          field: m.field,
+          label: m.label,
+          category: m.category,
+          before: '—',
+          after: toDisplayValue((incomingCandidate as any)[m.field]),
+        }));
+
+        return {
+          cpfDigits: parsed.cpfDigits,
+          action: 'create',
+          parsed,
+          mergedDriver: incomingCandidate,
+          diffs: createDiffs,
+          tripSummary,
+          hasNewVehicleToCreate,
+          hasNewOwnerToCreate,
+        };
+      }
+
+      // Motorista já cadastrado: enriquecimento seguro — preserva dados válidos e completa todos os campos novos
+      const merged: Driver = { ...existingDriver };
+      const diffs: DriverFieldDiff[] = [];
+
+      // Corrige CPF inválido/incompleto no cadastro legado quando casou por nome exato
+      if (normalizeCpfDigits(merged.cpf).length !== 11 && parsed.cpfFormatted) {
+        diffs.push({
+          field: 'cpf',
+          label: 'CPF',
+          category: 'pessoal',
+          before: toDisplayValue(merged.cpf),
+          after: parsed.cpfFormatted,
+        });
+        merged.cpf = parsed.cpfFormatted;
+      }
+
+      if (!isFilled(merged.ownerId) && matchedOwner?.id) {
+        merged.ownerId = matchedOwner.id;
+      }
+
+      for (const meta of MERGE_FIELDS) {
+        const incomingVal = (incomingCandidate as any)[meta.field];
+        if (!isFilled(incomingVal)) continue;
+
+        const currentVal = (merged as any)[meta.field];
+        let currentFilled = isFilled(currentVal);
+        if (meta.field === 'cnh') currentFilled = isMeaningfulCnh(currentVal);
+        if (meta.field === 'phone') currentFilled = isMeaningfulPhone(currentVal);
+
+        let shouldApply = false;
+        if (!currentFilled) {
+          shouldApply = true;
+        } else if (meta.field === 'phone' && options.overwritePhoneIfPresent) {
+          const curDigits = String(currentVal).replace(/\D/g, '');
+          const incDigits = String(incomingVal).replace(/\D/g, '');
+          if (curDigits !== incDigits) shouldApply = true;
+        } else if (meta.field === 'cnh' && options.overwriteCnhIfPresent) {
+          const curDigits = String(currentVal).replace(/\D/g, '');
+          const incDigits = String(incomingVal).replace(/\D/g, '');
+          if (curDigits !== incDigits) shouldApply = true;
+        } else if (meta.allowUpdateWhenDifferent) {
+          if (String(currentVal).trim().toUpperCase() !== String(incomingVal).trim().toUpperCase()) {
+            shouldApply = true;
+          }
+        }
+
+        if (shouldApply) {
+          diffs.push({
+            field: meta.field,
+            label: meta.label,
+            category: meta.category,
+            before: toDisplayValue(currentVal),
+            after: toDisplayValue(incomingVal),
+          });
+          (merged as any)[meta.field] = incomingVal;
+        }
+      }
+
+      if (diffs.length > 0) {
+        merged.atuaImportedAt = nowIso;
+      }
 
       return {
         cpfDigits: parsed.cpfDigits,
-        action: 'create',
+        action: diffs.length > 0 ? 'update' : 'unchanged',
         parsed,
-        mergedDriver: incomingCandidate,
-        diffs: createDiffs,
+        existingDriver,
+        mergedDriver: merged,
+        diffs,
         tripSummary,
         hasNewVehicleToCreate,
         hasNewOwnerToCreate,
       };
-    }
-
-    // Motorista já cadastrado (mesmo CPF): enriquecimento seguro — preserva TUDO o que já existe
-    const merged: Driver = { ...existingDriver };
-    const diffs: DriverFieldDiff[] = [];
-
-    // Normaliza o CPF se estava sem formatação padrão, preservando dados
-    if (!isFilled(merged.ownerId) && matchedOwner?.id) {
-      merged.ownerId = matchedOwner.id;
-    }
-
-    for (const meta of MERGE_FIELDS) {
-      const incomingVal = (incomingCandidate as any)[meta.field];
-      if (!isFilled(incomingVal)) continue;
-
-      const currentVal = (merged as any)[meta.field];
-      const currentFilled = isFilled(currentVal);
-
-      let shouldApply = false;
-      if (!currentFilled) {
-        shouldApply = true;
-      } else if (meta.field === 'phone' && options.overwritePhoneIfPresent) {
-        const curDigits = String(currentVal).replace(/\D/g, '');
-        const incDigits = String(incomingVal).replace(/\D/g, '');
-        if (curDigits !== incDigits) shouldApply = true;
-      } else if (meta.field === 'cnh' && options.overwriteCnhIfPresent) {
-        const curDigits = String(currentVal).replace(/\D/g, '');
-        const incDigits = String(incomingVal).replace(/\D/g, '');
-        if (curDigits !== incDigits) shouldApply = true;
-      } else if (meta.allowUpdateWhenDifferent) {
-        if (String(currentVal).trim().toUpperCase() !== String(incomingVal).trim().toUpperCase()) {
-          shouldApply = true;
-        }
-      }
-
-      if (shouldApply) {
-        diffs.push({
-          field: meta.field,
-          label: meta.label,
-          category: meta.category,
-          before: toDisplayValue(currentVal),
-          after: toDisplayValue(incomingVal),
-        });
-        (merged as any)[meta.field] = incomingVal;
-      }
-    }
-
-    if (diffs.length > 0) {
-      merged.atuaImportedAt = nowIso;
-    }
-
-    return {
-      cpfDigits: parsed.cpfDigits,
-      action: diffs.length > 0 ? 'update' : 'unchanged',
-      parsed,
-      existingDriver,
-      mergedDriver: merged,
-      diffs,
-      tripSummary,
-      hasNewVehicleToCreate,
-      hasNewOwnerToCreate,
     };
-  });
+
+    if (matchedExistingList.length === 0) {
+      items.push(buildItemForTarget(undefined));
+    } else {
+      for (const existingDriver of matchedExistingList) {
+        items.push(buildItemForTarget(existingDriver));
+      }
+    }
+  }
 
   return {
     items,

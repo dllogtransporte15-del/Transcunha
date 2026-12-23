@@ -9,6 +9,7 @@ interface DriverTableProps {
   owners: Owner[];
   shipments?: Shipment[];
   vehicles?: Vehicle[];
+  onViewSheet?: (driver: Driver, focusTrips?: boolean) => void;
   onEdit?: (driver: Driver, initialTab?: 'pessoal' | 'endereco' | 'veiculo' | 'viagens') => void;
   onDelete?: (driverId: string) => void;
   onShowHistory?: (driver: Driver) => void;
@@ -20,6 +21,7 @@ const DriverTable: React.FC<DriverTableProps> = ({
   owners,
   shipments = [],
   vehicles = [],
+  onViewSheet,
   onEdit,
   onDelete,
   onShowHistory,
@@ -160,7 +162,7 @@ const DriverTable: React.FC<DriverTableProps> = ({
               <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Proprietário</th>
               <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Status / GR</th>
               <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 tracking-wider">Viagens</th>
-              {(onEdit || onDelete || onShowActionHistory) && <th scope="col" className="relative px-4 py-3"><span className="sr-only">Ações</span></th>}
+              {(onViewSheet || onEdit || onDelete || onShowActionHistory) && <th scope="col" className="relative px-4 py-3"><span className="sr-only">Ações</span></th>}
             </tr>
           </thead>
           <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
@@ -192,8 +194,8 @@ const DriverTable: React.FC<DriverTableProps> = ({
 
                   <td className="px-4 py-3">
                     <div
-                      onClick={() => onEdit?.(driver, 'pessoal')}
-                      className={`text-sm font-semibold text-gray-900 dark:text-white ${onEdit ? 'cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400' : ''}`}
+                      onClick={() => (onViewSheet ? onViewSheet(driver, false) : onEdit?.(driver, 'pessoal'))}
+                      className={`text-sm font-semibold text-gray-900 dark:text-white ${(onViewSheet || onEdit) ? 'cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400' : ''}`}
                     >
                       {driver.name}
                     </div>
@@ -300,20 +302,26 @@ const DriverTable: React.FC<DriverTableProps> = ({
 
                   <td className="px-4 py-3 whitespace-nowrap text-xs">
                     <button
-                      onClick={() => (onEdit ? onEdit(driver, 'viagens') : onShowHistory?.(driver))}
+                      onClick={() =>
+                        onViewSheet
+                          ? onViewSheet(driver, true)
+                          : onEdit
+                          ? onEdit(driver, 'viagens')
+                          : onShowHistory?.(driver)
+                      }
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
                         tripCount > 0
                           ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/30 dark:text-amber-300'
                           : 'bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400'
                       }`}
-                      title="Ver Histórico de Viagens no Cadastro"
+                      title="Ver Ficha e Histórico de Viagens"
                     >
                       <History className="w-3.5 h-3.5" />
                       <span>{tripCount}</span>
                     </button>
                   </td>
 
-                  {(onEdit || onDelete || onShowActionHistory) && (
+                  {(onViewSheet || onEdit || onDelete || onShowActionHistory) && (
                     <td className="px-4 py-3 whitespace-nowrap text-right text-sm font-medium space-x-2">
                       {onShowActionHistory && (
                         <button
@@ -325,18 +333,26 @@ const DriverTable: React.FC<DriverTableProps> = ({
                           <History className="w-4 h-4" />
                         </button>
                       )}
+                      {onViewSheet && (
+                        <button
+                          onClick={() => onViewSheet(driver, false)}
+                          className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 text-xs font-bold cursor-pointer"
+                        >
+                          Ficha
+                        </button>
+                      )}
                       {onEdit && (
                         <button
                           onClick={() => onEdit(driver, 'pessoal')}
-                          className="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 text-xs font-bold"
+                          className="text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white text-xs font-semibold cursor-pointer"
                         >
-                          Ficha
+                          Editar
                         </button>
                       )}
                       {onDelete && (
                         <button
                           onClick={() => onDelete(driver.id)}
-                          className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 text-xs font-bold"
+                          className="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 text-xs font-bold cursor-pointer"
                         >
                           Excluir
                         </button>

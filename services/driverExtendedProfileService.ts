@@ -107,6 +107,17 @@ const EXTENDED_KEYS: Array<keyof DriverExtendedProfile> = [
 
 let memoryCache: Record<string, DriverExtendedProfile> | null = null;
 
+const normalizeNameKeySafe = (name?: string | null): string => {
+  if (!name) return '';
+  return String(name)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+};
+
 export const normalizeCpfDigits = (cpf?: string | null): string => {
   if (!cpf) return '';
   return String(cpf).replace(/\D/g, '');
@@ -123,6 +134,10 @@ export const extractDriverExtendedProfile = (driver: Partial<Driver>): DriverExt
   const cpfDigits = normalizeCpfDigits(driver.cpf);
   if (cpfDigits.length === 11) {
     out.cpfDigits = cpfDigits;
+  }
+  const nameKey = normalizeNameKeySafe(driver.name);
+  if (nameKey) {
+    (out as any).nameKey = nameKey;
   }
   return out;
 };
@@ -168,7 +183,7 @@ const writeLocalCache = (profilesMap: Record<string, DriverExtendedProfile>): vo
  * Busca o mapa de perfis estendidos de motoristas na nuvem (Supabase profile_permissions row 896).
  */
 export async function fetchDriverExtendedProfiles(forceRefresh = false): Promise<Record<string, DriverExtendedProfile>> {
-  if (!forceRefresh && memoryCache) {
+  if (!forceRefresh && memoryCache && Object.keys(memoryCache).length > 0) {
     return memoryCache;
   }
   try {
@@ -189,6 +204,10 @@ export async function fetchDriverExtendedProfiles(forceRefresh = false): Promise
   return readLocalCache();
 }
 
+export function getCachedDriverExtendedProfiles(): Record<string, DriverExtendedProfile> {
+  return readLocalCache();
+}
+
 /**
  * Mescla perfis estendidos em uma lista de motoristas vindos da tabela `drivers`.
  */
@@ -198,19 +217,25 @@ export function mergeExtendedProfilesIntoDrivers(
 ): Driver[] {
   if (!profilesMap || Object.keys(profilesMap).length === 0) return drivers;
 
-  // Índice auxiliar por CPF normalizado para fallback seguro
+  // Índices auxiliares por CPF normalizado e Nome normalizado para fallback seguro
   const byCpf = new Map<string, DriverExtendedProfile>();
+  const byName = new Map<string, DriverExtendedProfile>();
   for (const profile of Object.values(profilesMap)) {
-    if (profile?.cpfDigits && profile.cpfDigits.length === 11) {
+    if (profile?.cpfDigits && profile.cpfDigits.length === 11 && !byCpf.has(profile.cpfDigits)) {
       byCpf.set(profile.cpfDigits, profile);
+    }
+    const nk = (profile as any)?.nameKey;
+    if (nk && !byName.has(nk)) {
+      byName.set(nk, profile);
     }
   }
 
   return drivers.map(driver => {
     const direct = profilesMap[driver.id];
     const cpfDigits = normalizeCpfDigits(driver.cpf);
-    const fallback = !direct && cpfDigits.length === 11 ? byCpf.get(cpfDigits) : undefined;
-    const ext = direct || fallback;
+    const byCpfMatch = !direct && cpfDigits.length === 11 ? byCpf.get(cpfDigits) : undefined;
+    const byNameMatch = !direct && !byCpfMatch ? byName.get(normalizeNameKeySafe(driver.name)) : undefined;
+    const ext = direct || byCpfMatch || byNameMatch;
     if (!ext) return driver;
 
     const merged: Driver = { ...driver };
@@ -224,6 +249,28 @@ export function mergeExtendedProfilesIntoDrivers(
     }
     return merged;
   });
+}
+
+/**
+ * Preserva e mescla campos estendidos ao receber um evento Realtime da tabela `drivers`.
+ */
+export function mergeSingleDriverWithExtendedProfile(incoming: Driver, previous?: Driver): Driver {
+  const base: Driver = previous ? { ...previous, ...incoming } : { ...incoming };
+  // Se o registro anterior tinha campos estendidos que vieram undefined no payload Realtime, preserva-os
+  if (previous) {
+    for (const key of EXTENDED_KEYS) {
+      const incVal = (incoming as any)[key];
+      const prevVal = (previous as any)[key];
+      if ((incVal === undefined || incVal === null || incVal === '') && prevVal !== undefined && prevVal !== null && prevVal !== '') {
+        (base as any)[key] = prevVal;
+      }
+    }
+  }
+  const cached = readLocalCache();
+  if (Object.keys(cached).length > 0) {
+    return mergeExtendedProfilesIntoDrivers([base], cached)[0];
+  }
+  return base;
 }
 
 /**

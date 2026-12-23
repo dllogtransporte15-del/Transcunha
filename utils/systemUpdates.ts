@@ -27,6 +27,25 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_23_v2_126_0',
+    version: 'v2.126.0',
+    date: '23/12/2026',
+    title: 'Ficha Cadastral Corporativa do Motorista + Sincronização Completa em Tempo Real',
+    summary: 'Nova página de Ficha Cadastral Corporativa ao abrir qualquer motorista cadastrado, exibindo resumo executivo formal com dados pessoais, documentos oficiais (RG, órgão expedidor, CNH completa), endereço/localização, veículo/conjunto e quantidade + histórico detalhado de viagens no sistema, pronta para impressão/PDF.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Ficha Cadastral Corporativa do Motorista (Página de Resumo + Impressão/PDF)',
+        description: 'Ao clicar em "Ficha" ou no nome do motorista, abre-se uma página corporativa formal com cabeçalho institucional Transcunha, indicadores executivos (quantidade de viagens no sistema, volume transportado, veículo/conjunto principal e validade da CNH), dados pessoais e documentação oficial, endereço com link para o Google Maps, histórico pesquisável de viagens e botão de impressão/PDF.'
+      },
+      {
+        category: 'fix',
+        title: 'Sincronização Completa e Preservação de Dados Estendidos em Tempo Real',
+        description: 'Corrigida a atualização em tempo real (Realtime) para nunca sobrescrever campos estendidos do motorista (RG, órgão expedidor, CNH completa, endereço, veículo/conjunto) e ampliada a conciliação por CPF para enriquecer inclusive cadastros legados duplicados ou com CPF incompleto.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_23_v2_125_0',
     version: 'v2.125.0',
     date: '23/12/2026',

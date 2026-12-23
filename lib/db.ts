@@ -1645,7 +1645,7 @@ export async function fetchDrivers(): Promise<Driver[]> {
   try {
     const [data, extendedProfiles] = await Promise.all([
       fetchAllRows('drivers', 'name'),
-      fetchDriverExtendedProfiles(),
+      fetchDriverExtendedProfiles(true),
     ]);
     return mergeExtendedProfilesIntoDrivers(data.map(toDriver), extendedProfiles);
   } catch (error) {

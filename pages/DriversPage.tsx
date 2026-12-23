@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import Header from '../components/Header';
 import DriverTable from '../components/DriverTable';
 import DriverFormModal, { type DriverFormTab } from '../components/DriverFormModal';
+import DriverCorporateSheet from '../components/DriverCorporateSheet';
 import DriverFilter, { DriverFilters } from '../components/DriverFilter';
 import ShipmentHistoryModal from '../components/ShipmentHistoryModal';
 import AtuaDriversImportModal from '../components/AtuaDriversImportModal';
@@ -60,6 +61,8 @@ const DriversPage: React.FC<DriversPageProps> = ({
   const [isRdoModalOpen, setIsRdoModalOpen] = useState(false);
   const [isSigaModalOpen, setIsSigaModalOpen] = useState(false);
   const [driverToEdit, setDriverToEdit] = useState<Driver | null>(null);
+  const [selectedDriverSheetId, setSelectedDriverSheetId] = useState<string | null>(null);
+  const [sheetFocusTrips, setSheetFocusTrips] = useState(false);
   const [selectedDriverForHistory, setSelectedDriverForHistory] = useState<Driver | null>(null);
   const [actionHistoryTarget, setActionHistoryTarget] = useState<Driver | null>(null);
 
@@ -140,6 +143,16 @@ const DriversPage: React.FC<DriversPageProps> = ({
       );
     });
   }, [drivers, owners, filters]);
+
+  const selectedDriverForSheet = useMemo(
+    () => (selectedDriverSheetId ? drivers.find(d => d.id === selectedDriverSheetId) || null : null),
+    [drivers, selectedDriverSheetId]
+  );
+
+  const handleOpenDriverSheet = (driver: Driver, focusTrips = false) => {
+    setSelectedDriverSheetId(driver.id);
+    setSheetFocusTrips(focusTrips);
+  };
 
   const handleOpenModal = () => {
     setDriverToEdit(null);
@@ -400,63 +413,85 @@ const DriversPage: React.FC<DriversPageProps> = ({
 
   return (
     <>
-      <Header title="Cadastro de Motoristas">
-        <button
-          onClick={() => setIsRdoModalOpen(true)}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
-        >
-          <ShieldCheck className="w-4 h-4" />
-          RDO Nacional
-        </button>
-        <button
-          onClick={() => setIsSigaModalOpen(true)}
-          className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
-        >
-          <ShieldCheck className="w-4 h-4" />
-          SIGA GR
-        </button>
-        {canImportAtuaDrivers && (
-          <button
-            onClick={() => setIsAtuaImportOpen(true)}
-            className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            Importar Relatório Atua
-          </button>
-        )}
-        {canCreate && (
-          <>
-            <button onClick={handleExport} className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">
-              Exportar
-            </button>
-            <button onClick={handleOpenModal} className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-dark">
-              Adicionar Motorista
-            </button>
-          </>
-        )}
-      </Header>
-
-      <input type="file" ref={fileInputRef} onChange={handleFileImport} className="hidden" accept=".csv,.xls,.xlsx" />
-
-      <div>
-        <DriverFilter
-          drivers={drivers}
+      {selectedDriverForSheet ? (
+        <DriverCorporateSheet
+          driver={selectedDriverForSheet}
           owners={owners}
-          filters={filters}
-          onFilterChange={setFilters}
-        />
-
-        <DriverTable
-          drivers={filteredDrivers}
-          owners={owners}
-          shipments={shipments}
           vehicles={vehicles}
+          shipments={shipments}
+          cargos={cargos}
+          clients={clients}
+          products={products}
+          focusTrips={sheetFocusTrips}
+          onBack={() => {
+            setSelectedDriverSheetId(null);
+            setSheetFocusTrips(false);
+          }}
           onEdit={canUpdate ? handleEditDriver : undefined}
-          onDelete={canDelete ? handleDeleteDriver : undefined}
-          onShowHistory={handleShowHistory}
           onShowActionHistory={setActionHistoryTarget}
         />
-      </div>
+      ) : (
+        <>
+          <Header title="Cadastro de Motoristas">
+            <button
+              onClick={() => setIsRdoModalOpen(true)}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              RDO Nacional
+            </button>
+            <button
+              onClick={() => setIsSigaModalOpen(true)}
+              className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              SIGA GR
+            </button>
+            {canImportAtuaDrivers && (
+              <button
+                onClick={() => setIsAtuaImportOpen(true)}
+                className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Importar Relatório Atua
+              </button>
+            )}
+            {canCreate && (
+              <>
+                <button onClick={handleExport} className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">
+                  Exportar
+                </button>
+                <button onClick={handleOpenModal} className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-dark">
+                  Adicionar Motorista
+                </button>
+              </>
+            )}
+          </Header>
+
+          <input type="file" ref={fileInputRef} onChange={handleFileImport} className="hidden" accept=".csv,.xls,.xlsx" />
+
+          <div>
+            <DriverFilter
+              drivers={drivers}
+              owners={owners}
+              filters={filters}
+              onFilterChange={setFilters}
+            />
+
+            <DriverTable
+              drivers={filteredDrivers}
+              owners={owners}
+              shipments={shipments}
+              vehicles={vehicles}
+              onViewSheet={handleOpenDriverSheet}
+              onEdit={canUpdate ? handleEditDriver : undefined}
+              onDelete={canDelete ? handleDeleteDriver : undefined}
+              onShowHistory={handleShowHistory}
+              onShowActionHistory={setActionHistoryTarget}
+            />
+          </div>
+        </>
+      )}
 
       {canImportAtuaDrivers && (
         <AtuaDriversImportModal
