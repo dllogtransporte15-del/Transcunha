@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   MapPin,
@@ -25,16 +26,21 @@ import {
   ChevronUp,
   ExternalLink,
   RefreshCw,
+  UserPlus,
 } from 'lucide-react';
-import type { Cargo, Client, Driver, Product, Shipment, Vehicle } from '../types';
+import { UserProfile, type Cargo, type Client, type Driver, type Product, type Shipment, type User, type Vehicle } from '../types';
+import { isDemoUser } from '../auth';
 import { geocodeCity } from '../utils/geocoding';
 import {
   DEFAULT_HOME_RADIUS_KM,
   DEFAULT_ROUTE_RADIUS_KM,
   buildCargoBroadcastMessage,
   computeRecommendedDrivers,
+  formatShipperDisplayName,
+  formatShipperPhoneForBroadcast,
   personalizeBroadcastMessageForDriver,
   type BroadcastPresetId,
+  type BroadcastShipperContact,
   type RecommendedDriverItem,
 } from '../utils/driverRecommendationEngine';
 import {
@@ -55,7 +61,11 @@ interface RecommendedDriversModalProps {
   vehicles?: Vehicle[];
   products?: Product[];
   clients?: Client[];
+  users?: User[];
+  currentUser?: User;
 }
+
+const SHIPPER_PHONES_STORAGE_KEY = 'transcunha_broadcast_shipper_phones_v1';
 
 type MatchFilterKey =
   | 'all'
@@ -120,6 +130,8 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
   cargos,
   vehicles = [],
   products = [],
+  users = [],
+  currentUser,
 }) => {
   const { showToast } = useToast();
 
@@ -147,6 +159,19 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
   const [delaySeconds, setDelaySeconds] = useState<number>(5);
   const [skipAlreadySentToday, setSkipAlreadySentToday] = useState(true);
   const [copiedText, setCopiedText] = useState(false);
+
+  // Seleção de operadores / embarcadores para constar na divulgação
+  const [selectedShipperIds, setSelectedShipperIds] = useState<string[]>([]);
+  const [isShipperPickerOpen, setIsShipperPickerOpen] = useState(false);
+  const [shipperSearch, setShipperSearch] = useState('');
+  const [customShipperPhones, setCustomShipperPhones] = useState<Record<string, string>>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem(SHIPPER_PHONES_STORAGE_KEY) : null;
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   // Status da conexão WhatsApp + execução do lote
   const [waStatus, setWaStatus] = useState<{
@@ -184,6 +209,14 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
     setMessageTemplate(buildCargoBroadcastMessage(currentCargo, products, 'direta_personalizada'));
     setResolvedOriginCoords(currentCargo.originCoords || null);
     setResolvedDestCoords(currentCargo.destinationCoords || null);
+    setIsShipperPickerOpen(false);
+    setShipperSearch('');
+    // Pré-seleciona o operador logado caso possua telefone cadastrado
+    if (currentUser && (currentUser.phone || customShipperPhones[currentUser.id])) {
+      setSelectedShipperIds([currentUser.id]);
+    } else {
+      setSelectedShipperIds([]);
+    }
 
     let cancelled = false;
 
@@ -377,6 +410,68 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
     return sorted;
   }, [allItems, searchTerm, matchFilter, minScore, sortBy, onlyWithWhatsApp]);
 
+  const eligibleShippers = useMemo(() => {
+    const map = new Map<string, User>();
+    for (const u of users) {
+      if (
+        u.active !== false &&
+        u.profile !== UserProfile.Motorista &&
+        u.profile !== UserProfile.Cliente &&
+        !isDemoUser(u)
+      ) {
+        map.set(u.id, u);
+      }
+    }
+    if (
+      currentUser &&
+      currentUser.profile !== UserProfile.Motorista &&
+      currentUser.profile !== UserProfile.Cliente &&
+      !map.has(currentUser.id)
+    ) {
+      map.set(currentUser.id, currentUser);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }, [users, currentUser]);
+
+  const filteredShippers = useMemo(() => {
+    const q = shipperSearch.trim().toLowerCase();
+    if (!q) return eligibleShippers;
+    return eligibleShippers.filter(u =>
+      [u.name, u.profile, u.phone, customShipperPhones[u.id]].filter(Boolean).join(' ').toLowerCase().includes(q)
+    );
+  }, [eligibleShippers, shipperSearch, customShipperPhones]);
+
+  const selectedShipperContacts: BroadcastShipperContact[] = useMemo(() => {
+    return selectedShipperIds
+      .map(id => eligibleShippers.find(u => u.id === id))
+      .filter((u): u is User => Boolean(u))
+      .map(u => ({
+        id: u.id,
+        name: u.name,
+        phone: (customShipperPhones[u.id] ?? u.phone ?? '').trim(),
+      }));
+  }, [selectedShipperIds, eligibleShippers, customShipperPhones]);
+
+  const handleToggleShipper = (userId: string) => {
+    setSelectedShipperIds(prev =>
+      prev.includes(userId) ? prev.filter(id => id !== userId) : [...prev, userId]
+    );
+  };
+
+  const handleUpdateShipperPhone = (userId: string, phoneVal: string) => {
+    setCustomShipperPhones(prev => {
+      const next = { ...prev, [userId]: phoneVal };
+      try {
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem(SHIPPER_PHONES_STORAGE_KEY, JSON.stringify(next));
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const selectedItems = useMemo(
     () => allItems.filter(i => selectedDriverIds.has(i.driver.id) && i.hasValidPhone),
     [allItems, selectedDriverIds]
@@ -387,9 +482,10 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
     return personalizeBroadcastMessageForDriver(
       messageTemplate,
       previewTargetDriver?.driver.name || 'Motorista',
-      true
+      true,
+      selectedShipperContacts
     );
-  }, [messageTemplate, previewTargetDriver?.driver.name]);
+  }, [messageTemplate, previewTargetDriver?.driver.name, selectedShipperContacts]);
 
   if (!isOpen || !currentCargo) return null;
 
@@ -439,7 +535,12 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
     const cleanPhone = (phone || '').replace(/\D/g, '');
     if (!cleanPhone) return '#';
     const fullNumber = cleanPhone.startsWith('55') && cleanPhone.length > 11 ? cleanPhone : `55${cleanPhone}`;
-    const text = personalizeBroadcastMessageForDriver(messageTemplate, driverName, true);
+    const text = personalizeBroadcastMessageForDriver(
+      messageTemplate,
+      driverName,
+      true,
+      selectedShipperContacts
+    );
     return `https://wa.me/${fullNumber}?text=${encodeURIComponent(text)}`;
   };
 
@@ -513,7 +614,8 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
         const renderedBody = personalizeBroadcastMessageForDriver(
           messageTemplate,
           item.driver.name,
-          true
+          true,
+          selectedShipperContacts
         );
 
         const queueItem = await enqueueAndDispatchMessage({
@@ -599,11 +701,11 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 z-50">
-      <div className="bg-white dark:bg-[#0f172a] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 w-full max-w-[1360px] flex flex-col max-h-[94vh] overflow-hidden">
-        {/* Header Executivo */}
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700/80 bg-gradient-to-r from-slate-900 via-[#102246] to-[#0B66E4] text-white flex flex-wrap items-center justify-between gap-3">
+  const modalContent = (
+    <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-1.5 sm:p-2.5 z-[90]">
+      <div className="bg-white dark:bg-[#0f172a] rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 w-full max-w-[1720px] h-[96vh] max-h-[96vh] flex flex-col overflow-hidden">
+        {/* Header Executivo Compacto para Máximo Espaço Vertical */}
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-700/80 bg-gradient-to-r from-slate-900 via-[#102246] to-[#0B66E4] text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[10px] font-extrabold uppercase tracking-wider text-sky-200">
@@ -1099,11 +1201,11 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
 
           {/* COLUNA DIREITA: DISPARADOR DE MENSAGEM INTELIGENTE */}
           <div
-            className={`w-full lg:w-[410px] xl:w-[440px] shrink-0 flex flex-col bg-white dark:bg-slate-900 overflow-y-auto ${
+            className={`w-full lg:w-[440px] xl:w-[490px] shrink-0 flex flex-col bg-white dark:bg-slate-900 overflow-y-auto ${
               mobileView === 'list' ? 'hidden lg:flex' : 'flex'
             }`}
           >
-            <div className="p-4 space-y-3.5 flex-1 flex flex-col">
+            <div className="p-3.5 space-y-3 flex-1 flex flex-col">
               {/* Cabeçalho + Status do WhatsApp Conectado */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1150,6 +1252,147 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
                       : 'WhatsApp desconectado — conecte no Mensageiro ou use envio individual'}
                   </span>
                 </div>
+              </div>
+
+              {/* Seletor de Operadores / Embarcadores na Divulgação */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/50 overflow-hidden">
+                <button
+                  type="button"
+                  disabled={isDispatching}
+                  onClick={() => setIsShipperPickerOpen(prev => !prev)}
+                  className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <UserPlus className="w-3.5 h-3.5 text-[#0B66E4] dark:text-sky-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        Embarcadores na Divulgação
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {selectedShipperContacts.length > 0
+                          ? `${selectedShipperContacts.length} operador(es) selecionado(s) com contato`
+                          : 'Clique para incluir nome e WhatsApp de operadores'}
+                      </div>
+                    </div>
+                  </div>
+                  {isShipperPickerOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  )}
+                </button>
+
+                {/* Chips dos operadores selecionados (com edição rápida de telefone se faltar) */}
+                {selectedShipperContacts.length > 0 && (
+                  <div className="px-2.5 pb-2 space-y-1.5">
+                    {selectedShipperContacts.map(sc => {
+                      const shortName = formatShipperDisplayName(
+                        sc.name,
+                        selectedShipperContacts.map(x => x.name)
+                      );
+                      const hasValid = sc.phone.replace(/\D/g, '').length >= 8;
+                      return (
+                        <div
+                          key={sc.id}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-[11px]"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span className="shrink-0">📲</span>
+                            <span className="font-bold text-slate-900 dark:text-white truncate">
+                              {shortName}
+                            </span>
+                            <span className="text-slate-400">-</span>
+                            <input
+                              type="text"
+                              value={sc.phone}
+                              disabled={isDispatching}
+                              onChange={e => handleUpdateShipperPhone(sc.id, e.target.value)}
+                              placeholder="DDD + número"
+                              data-no-uppercase="true"
+                              className={`normal-case font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded border w-32 outline-none ${
+                                hasValid
+                                  ? 'border-transparent bg-slate-100 dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 focus:border-[#0B66E4]'
+                                  : 'border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                              }`}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isDispatching}
+                            onClick={() => handleToggleShipper(sc.id)}
+                            className="p-0.5 text-slate-400 hover:text-rose-500 cursor-pointer shrink-0"
+                            title="Remover embarcador da divulgação"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Lista expansível de operadores disponíveis */}
+                {isShipperPickerOpen && (
+                  <div className="border-t border-slate-200 dark:border-slate-700 p-2 bg-white dark:bg-slate-900/90 space-y-1.5">
+                    <div className="relative">
+                      <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={shipperSearch}
+                        onChange={e => setShipperSearch(e.target.value)}
+                        placeholder="Buscar operador ou embarcador..."
+                        className="w-full pl-7 pr-2.5 py-1 text-[11px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-[#0B66E4]"
+                      />
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                      {filteredShippers.length === 0 ? (
+                        <div className="text-[11px] text-slate-400 text-center py-2">
+                          Nenhum operador encontrado.
+                        </div>
+                      ) : (
+                        filteredShippers.map(op => {
+                          const checked = selectedShipperIds.includes(op.id);
+                          const opPhone = customShipperPhones[op.id] ?? op.phone ?? '';
+                          const displayPhone = formatShipperPhoneForBroadcast(opPhone);
+                          return (
+                            <label
+                              key={op.id}
+                              className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] cursor-pointer transition-colors ${
+                                checked
+                                  ? 'bg-[#0B66E4]/10 dark:bg-[#0B66E4]/20 text-slate-900 dark:text-white'
+                                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => handleToggleShipper(op.id)}
+                                  className="rounded border-slate-300 text-[#0B66E4] focus:ring-[#0B66E4]"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold truncate leading-tight">{op.name}</div>
+                                  <div className="text-[9.5px] text-slate-400 truncate leading-tight">
+                                    {op.profile}
+                                  </div>
+                                </div>
+                              </div>
+                              <span
+                                className={`font-mono text-[10.5px] shrink-0 ${
+                                  displayPhone
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                    : 'text-amber-500 italic font-sans'
+                                }`}
+                              >
+                                {displayPhone || 'informar tel.'}
+                              </span>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Presets de Abordagem Inteligente */}
@@ -1223,7 +1466,7 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
                   {showPreview ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
                 {showPreview && (
-                  <div className="p-2.5 bg-[#e5ddd5] dark:bg-[#0b141a] max-h-40 overflow-y-auto">
+                  <div className="p-2.5 bg-[#e5ddd5] dark:bg-[#0b141a] max-h-52 overflow-y-auto">
                     <div className="bg-[#dcf8c6] dark:bg-[#005c4b] text-slate-900 dark:text-slate-100 rounded-lg px-3 py-2 text-[11px] whitespace-pre-wrap leading-relaxed shadow-xs">
                       {previewMessage}
                     </div>
@@ -1344,6 +1587,11 @@ const RecommendedDriversModal: React.FC<RecommendedDriversModalProps> = ({
       />
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 };
 
 export default RecommendedDriversModal;

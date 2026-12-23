@@ -27,6 +27,25 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_23_v2_127_1',
+    version: 'v2.127.1',
+    date: '23/12/2026',
+    title: 'Motoristas Indicados: Visão Ampliada em Tela Cheia e Seleção de Embarcadores na Divulgação',
+    summary: 'Janela de Motoristas Indicados expandida para aproveitar toda a altura e largura da tela, com novo seletor de operadores/embarcadores para incluir automaticamente nome e telefone de contato na mensagem de divulgação.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Seletor de Embarcadores / Operadores na Divulgação da Carga',
+        description: 'Agora é possível selecionar um ou mais operadores do sistema como embarcadores no disparador inteligente, inserindo automaticamente o nome e telefone formatados na divulgação (ex: 📲 *Murilo* - *64 9609-5538*), com edição rápida de telefone inline e prévia em tempo real.'
+      },
+      {
+        category: 'improvement',
+        title: 'Aproveitamento Vertical Máximo da Janela (Portal em Tela Ampla)',
+        description: 'A janela de Motoristas Indicados agora abre em largura e altura máximas (96% da tela) fora da redução de zoom da página, exibindo muito mais motoristas ranqueados e todo o painel do disparador simultaneamente.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_23_v2_127_0',
     version: 'v2.127.0',
     date: '23/12/2026',

@@ -558,6 +558,8 @@ const OperationalLoadsPage: React.FC<OperationalLoadsPageProps> = ({
         vehicles={vehicles}
         products={products}
         clients={clients}
+        users={users}
+        currentUser={currentUser}
       />
       {selectedShipment && (
         <AttachmentModal

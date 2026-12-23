@@ -821,13 +821,74 @@ export function buildCargoBroadcastMessage(
   return lines.join('\n');
 }
 
+export interface BroadcastShipperContact {
+  id: string;
+  name: string;
+  phone: string;
+}
+
+export function formatShipperPhoneForBroadcast(rawPhone?: string): string {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+  if (local.length === 11) {
+    return `${local.slice(0, 2)} ${local.slice(2, 7)}-${local.slice(7)}`;
+  }
+  if (local.length === 10) {
+    return `${local.slice(0, 2)} ${local.slice(2, 6)}-${local.slice(6)}`;
+  }
+  return String(rawPhone || '').trim();
+}
+
+export function formatShipperDisplayName(fullName: string, allSelectedNames: string[] = []): string {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Operador';
+  const toTitle = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  const first = toTitle(parts[0]);
+  if (parts.length === 1) return first;
+
+  // Se houver outro operador selecionado com o mesmo primeiro nome, inclui o segundo nome
+  const sameFirstCount = allSelectedNames.filter(n => {
+    const p = String(n || '').trim().split(/\s+/)[0] || '';
+    return p.toLowerCase() === parts[0].toLowerCase();
+  }).length;
+
+  if (sameFirstCount > 1) {
+    const second = parts.find((p, idx) => idx > 0 && p.length > 2) || parts[1];
+    return `${first} ${toTitle(second)}`;
+  }
+  return first;
+}
+
+export function formatShippersContactBlock(shippers: BroadcastShipperContact[]): string {
+  const valid = shippers.filter(s => s.name.trim() && s.phone.replace(/\D/g, '').length >= 8);
+  if (valid.length === 0) return '';
+
+  const allNames = valid.map(s => s.name);
+  const lines = valid.map(s => {
+    const shortName = formatShipperDisplayName(s.name, allNames);
+    const formattedPhone = formatShipperPhoneForBroadcast(s.phone);
+    return `📲 *${shortName}* - *${formattedPhone}*`;
+  });
+
+  const title = valid.length === 1 ? '👤 *Embarcador / Contato:*' : '👥 *Embarcadores / Contatos:*';
+  return `${title}\n${lines.join('\n')}`;
+}
+
 export function personalizeBroadcastMessageForDriver(
   templateText: string,
   driverName?: string,
-  includeAppFooter = true
+  includeAppFooter = true,
+  shippers: BroadcastShipperContact[] = []
 ): string {
   const firstName = (driverName || 'Motorista').trim().split(/\s+/)[0] || 'Motorista';
   const formattedFirst = firstName.charAt(0).toUpperCase() + firstName.slice(1).toLowerCase();
-  const body = templateText.replace(/\{nome\}/gi, formattedFirst);
+  let body = templateText.replace(/\{nome\}/gi, formattedFirst).trim();
+
+  const shippersBlock = formatShippersContactBlock(shippers);
+  if (shippersBlock) {
+    body = `${body}\n\n${shippersBlock}`;
+  }
+
   return includeAppFooter ? appendTranscunhaAppFooter(body) : body;
 }
