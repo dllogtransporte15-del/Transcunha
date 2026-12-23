@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import type { BankAccount } from '../../types';
+import type { BankAccount, FinancialTransaction, User } from '../../types';
 import {
   Landmark,
   Plus,
@@ -9,6 +9,7 @@ import {
   Building2,
   Pencil,
   Trash2,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   fetchTreasuryConfig,
@@ -21,11 +22,19 @@ import {
   type TreasuryBankAccountItem,
 } from '../../services/treasuryManagementService';
 import { BankStatementSyncCard } from './BankStatementSyncCard';
+import { OfxReconciliationTab } from './OfxReconciliationTab';
 
 interface ControlBankingTabProps {
   accounts: BankAccount[];
   onAddAccount: (acc: Omit<BankAccount, 'id' | 'createdAt'>) => void;
   onUpdateAccountBalance: (id: string, newBalance: number) => void;
+  initialSubTab?: 'accounts' | 'ofx';
+  canAccessOfx?: boolean;
+  transactions?: FinancialTransaction[];
+  currentUser?: User | null;
+  onUpdateTransaction?: (id: string, updates: Partial<FinancialTransaction>) => void;
+  onAddTransaction?: (t: Omit<FinancialTransaction, 'id' | 'createdAt'>) => void;
+  onReconcileTransaction?: (ofxId: string) => void;
 }
 
 const fmtDateBr = (ymd?: string) => {
@@ -40,7 +49,26 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
   accounts,
   onAddAccount,
   onUpdateAccountBalance,
+  initialSubTab = 'accounts',
+  canAccessOfx = true,
+  transactions = [],
+  currentUser,
+  onUpdateTransaction,
+  onAddTransaction,
+  onReconcileTransaction,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<'accounts' | 'ofx'>(
+    initialSubTab === 'ofx' && canAccessOfx ? 'ofx' : 'accounts'
+  );
+
+  useEffect(() => {
+    if (initialSubTab === 'ofx' && canAccessOfx) {
+      setActiveSubTab('ofx');
+    } else if (initialSubTab === 'accounts') {
+      setActiveSubTab('accounts');
+    }
+  }, [initialSubTab, canAccessOfx]);
+
   const [treasuryConfig, setTreasuryConfig] = useState<TreasuryManagementConfig>(() =>
     getLocalTreasuryConfig()
   );
@@ -160,6 +188,63 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Seletor Interno da Controladoria Bancária: Contas & Saldos | Conciliação Bancária OFX */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div className="flex items-center gap-1.5 overflow-x-auto p-1">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('accounts')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeSubTab === 'accounts'
+                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <Landmark className="w-4 h-4" />
+            <span>Contas, Extratos &amp; Saldos</span>
+          </button>
+
+          {canAccessOfx && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('ofx')}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
+                activeSubTab === 'ofx'
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Conciliação Bancária OFX</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                  activeSubTab === 'ofx'
+                    ? 'bg-white/20 text-white border-white/30'
+                    : 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-400/30'
+                }`}
+              >
+                OFX
+              </span>
+            </button>
+          )}
+        </div>
+
+        <span className="text-[11px] font-semibold text-slate-400 px-2 hidden sm:inline">
+          Controladoria Bancária Unificada
+        </span>
+      </div>
+
+      {activeSubTab === 'ofx' && canAccessOfx ? (
+        <OfxReconciliationTab
+          transactions={transactions}
+          bankAccounts={accounts}
+          currentUser={currentUser}
+          onUpdateTransaction={onUpdateTransaction || (() => {})}
+          onAddTransaction={onAddTransaction || (() => {})}
+          onReconcileTransaction={onReconcileTransaction || (() => {})}
+        />
+      ) : (
+        <>
       {/* Top Banner */}
       <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -518,6 +603,8 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

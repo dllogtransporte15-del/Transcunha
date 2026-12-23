@@ -23,7 +23,6 @@ import { useToast } from '../hooks/useToast';
 
 import { AccountsPayableTab } from '../components/financial/AccountsPayableTab';
 import { AccountsReceivableTab } from '../components/financial/AccountsReceivableTab';
-import { OfxReconciliationTab } from '../components/financial/OfxReconciliationTab';
 import { FirstResultTab } from '../components/financial/FirstResultTab';
 import { SecondResultTab } from '../components/financial/SecondResultTab';
 import { ThirdResultTab } from '../components/financial/ThirdResultTab';
@@ -815,23 +814,34 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
   }, [effectiveShipments, effectiveCargos, effectiveClients]);
 
   // Tab definitions filtered by granular user/profile permissions
+  // Conciliação Bancária OFX foi unificada dentro de Controladoria Bancária
   const allTabsConfig: { id: FinancialTab; label: string; icon: React.ElementType; badge?: string; group?: string }[] = [
     { id: 'payables', label: 'Contas a Pagar', icon: ArrowDownCircle },
     { id: 'receivables', label: 'Contas a Receber', icon: ArrowUpCircle },
-    { id: 'ofx', label: 'Conciliação Bancária OFX', icon: FileSpreadsheet, badge: 'OFX' },
     { id: 'result-1', label: '1º Resultado', icon: PieChart },
     { id: 'result-2', label: '2º Resultado', icon: Layers },
     { id: 'result-3', label: '3º Resultado', icon: TrendingUp },
     { id: 'control-shipments', label: 'Planilha Embarque', icon: FileSpreadsheet, group: 'Controladoria' },
     { id: 'control-fiscal', label: 'Controladoria Fiscal', icon: ShieldCheck, badge: 'Apólices & Docs', group: 'Controladoria' },
-    { id: 'control-banking', label: 'Controladoria Bancária', icon: Landmark, group: 'Controladoria' }
+    { id: 'control-banking', label: 'Controladoria Bancária', icon: Landmark, badge: 'OFX', group: 'Controladoria' }
   ];
+
+  const canAccessOfx = useMemo(() => {
+    if (!_currentUser) return true;
+    return (
+      can('read', _currentUser, 'financial-ofx', profilePermissions) ||
+      can('read', _currentUser, 'financial-control-banking', profilePermissions)
+    );
+  }, [_currentUser, profilePermissions]);
 
   const tabsConfig = useMemo(() => {
     if (!_currentUser) return allTabsConfig;
     return allTabsConfig.filter(tab => {
       const pageKey = `financial-${tab.id}` as Page;
       if (can('read', _currentUser, pageKey, profilePermissions)) return true;
+      if (tab.id === 'control-banking' && can('read', _currentUser, 'financial-ofx', profilePermissions)) {
+        return true;
+      }
       if (tab.id === 'treasury') {
         return (
           can('read', _currentUser, 'financial-payables', profilePermissions) ||
@@ -844,10 +854,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
   useEffect(() => {
     if (activeTab === 'treasury') return;
+    // Links legados ?tab=ofx continuam abrindo Controladoria Bancária direto na sub-aba OFX
+    if (activeTab === 'ofx' && canAccessOfx) return;
     if (tabsConfig.length > 0 && !tabsConfig.some(t => t.id === activeTab)) {
       handleTabChange(tabsConfig[0].id);
     }
-  }, [tabsConfig, activeTab]);
+  }, [tabsConfig, activeTab, canAccessOfx]);
 
   // Janela totalmente independente para Gestão Financeira / Tesouraria (sem o banner e sem a barra de subjanelas do Financeiro)
   if (activeTab === 'treasury') {
@@ -1005,7 +1017,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         <div className="mt-8 pt-5 border-t border-slate-700/60 flex items-center justify-start overflow-x-auto gap-2 scrollbar-none pb-1">
           {tabsConfig.map((tab) => {
             const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
+            const isActive = activeTab === tab.id || (tab.id === 'control-banking' && activeTab === 'ofx');
             return (
               <button
                 key={tab.id}
@@ -1096,19 +1108,6 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           />
         )}
 
-        {activeTab === 'ofx' && (
-          <OfxReconciliationTab
-            transactions={effectiveTransactions}
-            bankAccounts={effectiveBankAccounts}
-            currentUser={_currentUser}
-            onUpdateTransaction={handleUpdateTransaction}
-            onAddTransaction={handleAddTransaction}
-            onReconcileTransaction={(ofxId) => {
-              console.log('Reconciled OFX trn:', ofxId);
-            }}
-          />
-        )}
-
         {activeTab === 'result-1' && (
           <FirstResultTab
             data={firstLevelResult}
@@ -1195,11 +1194,20 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           />
         )}
 
-        {activeTab === 'control-banking' && (
+        {(activeTab === 'control-banking' || activeTab === 'ofx') && (
           <ControlBankingTab
             accounts={effectiveBankAccounts}
             onAddAccount={handleAddBankAccount}
             onUpdateAccountBalance={handleUpdateAccountBalance}
+            initialSubTab={activeTab === 'ofx' ? 'ofx' : 'accounts'}
+            canAccessOfx={canAccessOfx}
+            transactions={effectiveTransactions}
+            currentUser={_currentUser}
+            onUpdateTransaction={handleUpdateTransaction}
+            onAddTransaction={handleAddTransaction}
+            onReconcileTransaction={(ofxId) => {
+              console.log('Reconciled OFX trn:', ofxId);
+            }}
           />
         )}
       </div>

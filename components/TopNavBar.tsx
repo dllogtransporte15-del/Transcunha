@@ -101,7 +101,6 @@ const navItems: NavItem[] = [
       { id: 'financial?tab=payables', label: 'Contas a Pagar', icon: ArrowDownCircle },
       { id: 'financial?tab=receivables', label: 'Contas a Receber', icon: ArrowUpCircle },
       { id: 'financial?tab=invoices', label: 'Notas Fiscais', icon: FileText },
-      { id: 'financial?tab=ofx', label: 'Conciliação Bancária OFX', icon: FileSpreadsheet },
       { id: 'financial?tab=result-1', label: '1º Resultado Financeiro', icon: PieChart },
       { id: 'financial?tab=result-2', label: '2º Resultado Financeiro', icon: Layers },
       { id: 'financial?tab=result-3', label: '3º Resultado Financeiro', icon: TrendingUp },
@@ -111,7 +110,7 @@ const navItems: NavItem[] = [
         icon: Building2,
         children: [
           { id: 'financial?tab=control-shipments', label: 'Planilha Embarque', icon: FileSpreadsheet },
-          { id: 'financial?tab=control-banking', label: 'Controladoria Bancária', icon: Landmark }
+          { id: 'financial?tab=control-banking', label: 'Controladoria Bancária (Saldos & OFX)', icon: Landmark }
         ]
       },
       { id: 'financial?tab=treasury', label: 'Gestão Financeira / Tesouraria', icon: Wallet }
