@@ -8,7 +8,7 @@ import ShipmentHistoryModal from '../components/ShipmentHistoryModal';
 import AtuaDriversImportModal from '../components/AtuaDriversImportModal';
 import type { Cargo, Client, Driver, Owner, Product, ProfilePermissions, Shipment, User, Vehicle } from '../types';
 import { DriverClassification } from '../types';
-import { can } from '../auth';
+import { can, isAdminUser } from '../auth';
 import { FileSpreadsheet, ShieldCheck } from 'lucide-react';
 import { RdoNacionalModal } from '../components/RdoNacionalModal';
 import { SigaGrModal } from '../components/SigaGrModal';
@@ -81,6 +81,7 @@ const DriversPage: React.FC<DriversPageProps> = ({
   const canCreate = can('create', currentUser, 'drivers', profilePermissions);
   const canUpdate = can('update', currentUser, 'drivers', profilePermissions);
   const canDelete = can('delete', currentUser, 'drivers', profilePermissions);
+  const canImportAtuaDrivers = isAdminUser(currentUser);
 
   const filteredDrivers = useMemo(() => {
     const cpfFilterDigits = filters.cpf.replace(/\D/g, '');
@@ -414,15 +415,17 @@ const DriversPage: React.FC<DriversPageProps> = ({
           <ShieldCheck className="w-4 h-4" />
           SIGA GR
         </button>
+        {canImportAtuaDrivers && (
+          <button
+            onClick={() => setIsAtuaImportOpen(true)}
+            className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Importar Relatório Atua
+          </button>
+        )}
         {canCreate && (
           <>
-            <button
-              onClick={() => setIsAtuaImportOpen(true)}
-              className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 font-bold flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              Importar Relatório Atua
-            </button>
             <button onClick={handleExport} className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600">
               Exportar
             </button>
@@ -455,15 +458,17 @@ const DriversPage: React.FC<DriversPageProps> = ({
         />
       </div>
 
-      <AtuaDriversImportModal
-        isOpen={isAtuaImportOpen}
-        onClose={() => setIsAtuaImportOpen(false)}
-        existingDrivers={drivers}
-        existingVehicles={vehicles}
-        existingOwners={owners}
-        shipments={shipments}
-        onSyncComplete={handleAtuaSyncComplete}
-      />
+      {canImportAtuaDrivers && (
+        <AtuaDriversImportModal
+          isOpen={isAtuaImportOpen}
+          onClose={() => setIsAtuaImportOpen(false)}
+          existingDrivers={drivers}
+          existingVehicles={vehicles}
+          existingOwners={owners}
+          shipments={shipments}
+          onSyncComplete={handleAtuaSyncComplete}
+        />
+      )}
 
       <RegistrationHistoryModal
         isOpen={Boolean(actionHistoryTarget)}
