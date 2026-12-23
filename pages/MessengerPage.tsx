@@ -9,7 +9,8 @@ import {
   Server,
   SlidersHorizontal,
   MessageSquare,
-  AlertTriangle
+  AlertTriangle,
+  Users
 } from 'lucide-react';
 import {
   getWhatsAppInstance,
@@ -41,6 +42,7 @@ import { WhatsAppConnectionCard } from '../components/whatsapp/WhatsAppConnectio
 import { WhatsAppAutomationRulesPanel } from '../components/whatsapp/WhatsAppAutomationRulesPanel';
 import { WhatsAppTemplateEditor } from '../components/whatsapp/WhatsAppTemplateEditor';
 import { WhatsAppLogsTable } from '../components/whatsapp/WhatsAppLogsTable';
+import { WhatsAppDriverHistoryPanel } from '../components/whatsapp/WhatsAppDriverHistoryPanel';
 import { WhatsAppLiveTestModal } from '../components/whatsapp/WhatsAppLiveTestModal';
 
 interface MessengerPageProps {
@@ -64,7 +66,7 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
   currentUser
 }) => {
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState<'connection' | 'rules' | 'send' | 'templates' | 'history'>('connection');
+  const [activeTab, setActiveTab] = useState<'connection' | 'rules' | 'send' | 'templates' | 'drivers_history' | 'history'>('connection');
 
   // Instance, Rules, Queue & Templates
   const [instance, setInstance] = useState<WhatsAppInstance | null>(null);
@@ -256,6 +258,20 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
 
   const activeRulesCount = useMemo(() => rules.filter(r => r.is_active).length, [rules]);
 
+  const uniqueDriversHistoryCount = useMemo(() => {
+    const keys = new Set<string>();
+    for (const q of queue) {
+      if (q.driver_id) {
+        keys.add(`drv:${q.driver_id}`);
+      } else {
+        const digits = String(q.recipient_phone || q.phone_number || '').replace(/\D/g, '');
+        const tail = digits.length >= 8 ? digits.slice(-8) : digits;
+        keys.add(tail ? `tel:${tail}` : `id:${q.id}`);
+      }
+    }
+    return keys.size;
+  }, [queue]);
+
   return (
     <div className="space-y-6">
       {/* BANNER SUPERIOR DO MENSAGEIRO */}
@@ -396,6 +412,19 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
           >
             <FileText className="w-4 h-4" />
             <span>Modelos ({templates.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('drivers_history')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
+              activeTab === 'drivers_history'
+                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
+                : 'bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Histórico por Motorista ({uniqueDriversHistoryCount})</span>
           </button>
 
           <button
@@ -667,7 +696,20 @@ export const MessengerPage: React.FC<MessengerPageProps> = ({
         />
       )}
 
-      {/* ABA 5: FILA & LOGS REAIS COM REENVIO */}
+      {/* ABA 5: HISTÓRICO SEPARADO POR MOTORISTA (1 JANELA POR MOTORISTA) */}
+      {activeTab === 'drivers_history' && (
+        <WhatsAppDriverHistoryPanel
+          queue={queue}
+          drivers={drivers}
+          shipments={shipments}
+          cargos={cargos}
+          isConnected={isConnected}
+          connectedPhoneDisplay={connectedPhoneDisplay}
+          onReload={loadData}
+        />
+      )}
+
+      {/* ABA 6: FILA & LOGS REAIS COM REENVIO */}
       {activeTab === 'history' && (
         <WhatsAppLogsTable
           queue={queue}

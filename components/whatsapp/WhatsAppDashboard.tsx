@@ -11,7 +11,8 @@ import {
   Zap, 
   ShieldCheck,
   RefreshCw,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Users
 } from 'lucide-react';
 import type { WhatsAppInstance, WhatsAppTemplate, WhatsAppQueueItem, WhatsAppAutomationRule } from '../../types/whatsapp';
 import { 
@@ -31,6 +32,7 @@ import type { User } from '../../types';
 import { WhatsAppConnectionCard } from './WhatsAppConnectionCard';
 import { WhatsAppTemplateEditor } from './WhatsAppTemplateEditor';
 import { WhatsAppLogsTable } from './WhatsAppLogsTable';
+import { WhatsAppDriverHistoryPanel } from './WhatsAppDriverHistoryPanel';
 import { WhatsAppLiveTestModal } from './WhatsAppLiveTestModal';
 import { WhatsAppChatPanel } from './WhatsAppChatPanel';
 import { WhatsAppAutomationRulesPanel } from './WhatsAppAutomationRulesPanel';
@@ -40,7 +42,7 @@ interface WhatsAppDashboardProps {
 }
 
 export const WhatsAppDashboard: React.FC<WhatsAppDashboardProps> = ({ currentUser }) => {
-  const [activeTab, setActiveTab] = useState<'chats' | 'rules' | 'templates' | 'connection' | 'logs'>('connection');
+  const [activeTab, setActiveTab] = useState<'chats' | 'rules' | 'templates' | 'connection' | 'drivers_history' | 'logs'>('connection');
   const [instance, setInstance] = useState<WhatsAppInstance | null>(null);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [rules, setRules] = useState<WhatsAppAutomationRule[]>([]);
@@ -249,6 +251,19 @@ export const WhatsAppDashboard: React.FC<WhatsAppDashboardProps> = ({ currentUse
 
         <button
           type="button"
+          onClick={() => setActiveTab('drivers_history')}
+          className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+            activeTab === 'drivers_history'
+              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/30'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Histórico por Motorista</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('logs')}
           className={`px-4 py-2.5 rounded-2xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'logs'
@@ -308,6 +323,14 @@ export const WhatsAppDashboard: React.FC<WhatsAppDashboardProps> = ({ currentUse
           instance={instance}
           currentUser={currentUser}
           onInstanceUpdated={(updated) => setInstance(updated)}
+        />
+      )}
+
+      {activeTab === 'drivers_history' && (
+        <WhatsAppDriverHistoryPanel
+          queue={queue}
+          isConnected={instance?.status === 'connected'}
+          onReload={loadAllData}
         />
       )}
 

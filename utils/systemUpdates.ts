@@ -27,6 +27,25 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_23_v2_128_0',
+    version: 'v2.128.0',
+    date: '23/12/2026',
+    title: 'Mensageiro WhatsApp: Histórico de Disparos Separado por Motorista (1 Janela por Motorista)',
+    summary: 'Nova aba "Histórico por Motorista" no Mensageiro WhatsApp agrupando todos os envios automáticos, manuais e divulgações de cargas em janelas individuais por motorista, com linha do tempo por data, filtros rápidos, reenvio de falhas e resposta direta na mesma janela.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Histórico por Motorista (Uma Janela Individual por Motorista)',
+        description: 'Na tela Mensageiro WhatsApp, a nova aba "Histórico por Motorista" organiza todos os disparos do sistema em uma janela exclusiva para cada motorista, mostrando nome, telefone, placa/cidade, separadores de data (Hoje/Ontem/Data), etiqueta de origem (Divulgação de Carga, Automático ou Disparo Manual), status de entrega e botão de reenvio imediato em caso de falha.'
+      },
+      {
+        category: 'feature',
+        title: 'Filtros Inteligentes e Envio Rápido na Própria Janela',
+        description: 'Busque por motorista, telefone, placa ou texto da mensagem, filtre por Hoje, Divulgação de Cargas, Automáticos ou Falhas, e envie novas mensagens de acompanhamento diretamente pela caixa de envio na base da janela do motorista.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_23_v2_127_1',
     version: 'v2.127.1',
     date: '23/12/2026',
