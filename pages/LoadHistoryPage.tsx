@@ -1,26 +1,33 @@
 import React, { useState, useMemo } from 'react';
 import Header from '../components/Header';
 import LoadTable from '../components/LoadTable';
+import LoadFormModal from '../components/LoadFormModal';
 import { LoadHistoryInlineFilters, type LoadFilters } from '../components/LoadHistoryFilter';
 import HistoryModal from '../components/HistoryModal';
 import CargoDetailsModal from '../components/CargoDetailsModal';
-import type { Cargo, Client, Product, User, Shipment } from '../types';
+import type { Cargo, Client, Product, User, Shipment, Branch, ProfilePermissions, ExpedidorRecebedor } from '../types';
 import { UserProfile } from '../types';
-import { isDemoUser } from '../auth';
+import { can, isDemoUser } from '../auth';
 
 interface LoadHistoryPageProps {
   loads: Cargo[];
+  allLoads?: Cargo[];
   clients: Client[];
   products: Product[];
   users: User[];
   currentUser: User;
   shipments: Shipment[];
+  branches?: Branch[];
+  locations?: ExpedidorRecebedor[];
+  profilePermissions?: ProfilePermissions;
+  onSaveLoad?: (loadData: Cargo | Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'>) => void;
   onDeleteLoad: (cargoId: string) => void;
   onReactivateLoad?: (cargo: Cargo) => void;
 }
 
-const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({ loads, clients, products, users, currentUser, shipments, onDeleteLoad, onReactivateLoad }) => {
+const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({ loads, allLoads, clients, products, users, currentUser, shipments, branches = [], locations, profilePermissions, onSaveLoad, onDeleteLoad, onReactivateLoad }) => {
   const isDemo = isDemoUser(currentUser);
+  const canDuplicate = !isDemo && Boolean(onSaveLoad) && (profilePermissions ? can('create', currentUser, 'loads', profilePermissions) : currentUser.profile !== UserProfile.Motorista && currentUser.profile !== UserProfile.Cliente);
   const [filters, setFilters] = useState<LoadFilters>({
     startDate: '',
     endDate: '',
@@ -35,6 +42,8 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({ loads, clients, produ
   const [selectedLoadForHistory, setSelectedLoadForHistory] = useState<Cargo | null>(null);
   const [detailsModalCargo, setDetailsModalCargo] = useState<Cargo | null>(null);
   const [dailyBalanceDate, setDailyBalanceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
+  const [loadToDuplicate, setLoadToDuplicate] = useState<Cargo | null>(null);
 
   const filteredLoads = useMemo(() => {
     return loads.filter(load => {
@@ -63,6 +72,17 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({ loads, clients, produ
     setDetailsModalCargo(cargo);
   };
 
+  const handleDuplicateLoad = (load: Cargo) => {
+    setLoadToDuplicate(load);
+    setIsDuplicateModalOpen(true);
+  };
+
+  const handleSaveDuplicatedLoad = (loadData: Cargo | Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'>) => {
+    onSaveLoad?.(loadData);
+    setIsDuplicateModalOpen(false);
+    setLoadToDuplicate(null);
+  };
+
   return (
     <>
       <Header title="Histórico de Cargas" />
@@ -74,6 +94,7 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({ loads, clients, produ
         shipments={shipments}
         dailyBalanceDate={dailyBalanceDate}
         onDailyBalanceDateChange={setDailyBalanceDate}
+        onDuplicate={canDuplicate ? handleDuplicateLoad : undefined}
         onShowHistory={handleShowHistory}
         onReactivate={(!isDemo && currentUser.profile !== UserProfile.Embarcador) ? onReactivateLoad : undefined}
         onShowDetails={handleShowDetails}
@@ -86,6 +107,27 @@ const LoadHistoryPage: React.FC<LoadHistoryPageProps> = ({ loads, clients, produ
           />
         }
       />
+
+      {onSaveLoad && (
+        <LoadFormModal
+          isOpen={isDuplicateModalOpen}
+          onClose={() => {
+            setIsDuplicateModalOpen(false);
+            setLoadToDuplicate(null);
+          }}
+          onSave={handleSaveDuplicatedLoad}
+          loadToEdit={null}
+          loadToDuplicate={loadToDuplicate}
+          clients={clients}
+          products={products}
+          currentUser={currentUser}
+          users={users}
+          loads={allLoads || loads}
+          branches={branches}
+          locations={locations}
+          initialStep={1}
+        />
+      )}
 
       {selectedLoadForHistory && (
         <HistoryModal

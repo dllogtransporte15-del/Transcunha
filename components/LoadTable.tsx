@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { Cargo, Client, Product, Shipment, User } from '../types';
 import { DailyScheduleType, CargoStatus, UserProfile, ShipmentStatus } from '../types';
 import VolumeBar from './VolumeBar';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Copy } from 'lucide-react';
 import { PlusIcon } from './icons/PlusIcon';
 import { HistoryIcon } from './icons/HistoryIcon';
 import { Search, Filter, X, ChevronLeft, ChevronRight, ArrowUpDown, AlertCircle, AlertTriangle, MapPin, ExternalLink } from 'lucide-react';
@@ -14,6 +14,7 @@ import { TicketStatus } from '../types';
 import { isDemoUser, isDeveloperUser } from '../auth';
 import { getCargoMapUrl } from '../utils';
 import { calculateCargoBalance } from '../utils/cargoBalance';
+import { evaluateCargoInactivity, CARGO_INACTIVITY_LIMIT_DAYS } from '../utils/cargoInactivity';
 
 interface LoadTableProps {
   loads: Cargo[];
@@ -27,6 +28,7 @@ interface LoadTableProps {
   onReactivate?: (load: Cargo) => void;
   onFinalize?: (load: Cargo) => void;
   onEdit?: (load: Cargo) => void;
+  onDuplicate?: (load: Cargo) => void;
   onClose?: (load: Cargo) => void;
   onShowHistory?: (load: Cargo) => void;
   onShowDetails?: (load: Cargo) => void;
@@ -43,7 +45,7 @@ interface LoadTableProps {
   extraToolbarFilters?: React.ReactNode;
 }
 
-const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipments, dailyBalanceDate, onDailyBalanceDateChange, onCreateShipment, onSuspend, onReactivate, onFinalize, onEdit, onClose, onShowHistory, onShowDetails, onEditSchedule, onShowShipments, onRecommendDrivers, onDelete, onRequestLoadOrder, onSaveLoad, currentUser, stays = [], tickets = [], onFilteredLoadsChange, extraToolbarFilters }) => {
+const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipments, dailyBalanceDate, onDailyBalanceDateChange, onCreateShipment, onSuspend, onReactivate, onFinalize, onEdit, onDuplicate, onClose, onShowHistory, onShowDetails, onEditSchedule, onShowShipments, onRecommendDrivers, onDelete, onRequestLoadOrder, onSaveLoad, currentUser, stays = [], tickets = [], onFilteredLoadsChange, extraToolbarFilters }) => {
   const isDemo = isDemoUser(currentUser);
   const [openActionMenu, setOpenActionMenu] = useState<string | null>(null);
 
@@ -514,7 +516,28 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
                         
                       const toShow = upcoming.slice(0, 3);
                       if (upcoming.length === 0) {
-                         return <span className={`text-[11px] text-gray-400 font-medium italic mt-1 pb-1 ${onEditSchedule ? 'group-hover:text-gray-500 dark:group-hover:text-gray-300' : ''}`}>Sem lançamentos</span>;
+                         const inactivity = evaluateCargoInactivity(load);
+                         return (
+                           <div className="flex flex-col items-start gap-1 mt-0.5 pb-0.5">
+                             <span className={`text-[11px] text-gray-400 font-medium italic ${onEditSchedule ? 'group-hover:text-gray-500 dark:group-hover:text-gray-300' : ''}`}>Sem lançamentos</span>
+                             {inactivity.isNearExpiration && (
+                               <span
+                                 className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-200 dark:border-amber-700/60"
+                                 title={`Inativa há ${inactivity.daysWithoutSchedule} dia(s) sem adição de programação (última referência: ${inactivity.lastActivityLabel}). Será finalizada automaticamente em ${inactivity.daysRemaining} dia(s).`}
+                               >
+                                 ⏳ {inactivity.daysWithoutSchedule}/{CARGO_INACTIVITY_LIMIT_DAYS}d s/ prog.
+                               </span>
+                             )}
+                             {load.status === CargoStatus.Fechada && inactivity.autoClosedByInactivityLog && (
+                               <span
+                                 className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600"
+                                 title={inactivity.autoClosedByInactivityLog.description}
+                               >
+                                 Auto-finalizada (30d)
+                               </span>
+                             )}
+                           </div>
+                         );
                       }
 
                       return (
@@ -749,6 +772,11 @@ const LoadTable: React.FC<LoadTableProps> = ({ loads, clients, products, shipmen
                           {onEditSchedule && (
                             <button onClick={() => { onEditSchedule(load); setOpenActionMenu(null); }} className="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700">
                               Editar Programação
+                            </button>
+                          )}
+                          {onDuplicate && (
+                            <button onClick={() => { onDuplicate(load); setOpenActionMenu(null); }} className="w-full text-left px-4 py-2 text-sm text-emerald-700 dark:text-emerald-400 font-medium hover:bg-emerald-50 dark:hover:bg-emerald-900/30 flex items-center gap-2">
+                              <Copy className="h-4 w-4" /> Duplicar Carga
                             </button>
                           )}
                           {onCreateShipment && load.status === CargoStatus.EmAndamento && (

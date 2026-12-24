@@ -1,6 +1,7 @@
 import {
   FreightCalculationType,
   ShipmentStatus,
+  normalizeVehicleSetType,
   type Cargo,
   type Driver,
   type Product,
@@ -160,7 +161,8 @@ function evaluateVehicleCompatibility(
       .toUpperCase()
       .trim();
 
-  const dSet = norm(driverSet);
+  const canonicalDriverSet = normalizeVehicleSetType(driverSet);
+  const dSet = norm(canonicalDriverSet || driverSet);
   const dBody = norm(driverBody);
 
   let setMatched = false;
@@ -168,16 +170,21 @@ function evaluateVehicleCompatibility(
   let fullMatched = false;
 
   for (const allowed of cargoAllowed) {
-    const aSet = norm(allowed.setType);
+    const canonicalAllowedSet = normalizeVehicleSetType(allowed.setType);
+    const aSet = norm(canonicalAllowedSet || allowed.setType);
     const sOk =
       Boolean(dSet) &&
       (dSet === aSet ||
+        (canonicalDriverSet && canonicalAllowedSet && canonicalDriverSet === canonicalAllowedSet) ||
         (dSet.includes('RODOTREM') && aSet.includes('RODOTREM')) ||
         (dSet.includes('BITREM') && aSet.includes('BITREM')) ||
         (dSet.includes('VANDERLEIA') && aSet.includes('VANDERLEIA')) ||
+        (dSet.includes('CAVALO 4E') && aSet.includes('CAVALO 4E')) ||
+        (dSet.includes('CARRETA 4E') && aSet.includes('CARRETA 4E')) ||
         (dSet.includes('TRUCADA') && aSet.includes('TRUCADA')) ||
         (dSet.includes('LS') && aSet.includes('LS') && !aSet.includes('BITREM')) ||
-        (dSet.includes('BITRUCK') && aSet.includes('BITRUCK')));
+        (dSet.includes('BITRUCK') && aSet.includes('BITRUCK')) ||
+        (dSet.includes('TRUCK') && !dSet.includes('BITRUCK') && aSet.includes('TRUCK') && !aSet.includes('BITRUCK')));
 
     const bOk =
       Boolean(dBody) &&

@@ -102,6 +102,51 @@ export default defineConfig({
       }
     },
     {
+      name: 'maps-distance-endpoint',
+      configureServer(server) {
+        server.middlewares.use('/api/maps-distance', async (req, res) => {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 200;
+            res.end();
+            return;
+          }
+          const chunks: Buffer[] = [];
+          req.on('data', chunk => chunks.push(Buffer.from(chunk)));
+          req.on('end', async () => {
+            try {
+              const mod = await server.ssrLoadModule('/api/maps-distance.ts');
+              const rawBody = Buffer.concat(chunks).toString('utf8');
+              const fakeReq = {
+                method: req.method,
+                body: rawBody ? JSON.parse(rawBody) : {},
+              };
+              const fakeRes = {
+                setHeader: (k: string, v: string) => res.setHeader(k, v),
+                status: (code: number) => {
+                  res.statusCode = code;
+                  return {
+                    json: (payload: any) => {
+                      res.setHeader('Content-Type', 'application/json');
+                      res.end(JSON.stringify(payload));
+                    },
+                    end: () => res.end(),
+                  };
+                },
+              };
+              await mod.default(fakeReq, fakeRes);
+            } catch (err: any) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: err?.message || 'Erro no cálculo de distância' }));
+            }
+          });
+        });
+      }
+    },
+    {
       name: 'rdo-nacional-proxy-endpoint',
       configureServer(server) {
         server.middlewares.use('/api/rdo-nacional/solicitacoes', async (req, res) => {

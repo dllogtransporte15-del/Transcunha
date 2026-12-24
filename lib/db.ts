@@ -5,7 +5,8 @@ import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isDriverFreightP
 import type {
   Client, ClientBranchCnpj, Owner, Driver, Vehicle, Product, Cargo, Shipment, User, Ticket, ProfilePermissions, ShipmentLock, Branch, FreightOffer, RiskQueryOption, LoadingOrderModel, RdoRequestRecord, RdoConfig, SigaConfig, SigaRequestRecord
 } from '../types';
-import { DEFAULT_RISK_QUERY_OPTIONS, FreightCalculationType, DEFAULT_LOADING_ORDER_MODELS, TicketStatus } from '../types';
+import { DEFAULT_RISK_QUERY_OPTIONS, FreightCalculationType, DEFAULT_LOADING_ORDER_MODELS, TicketStatus, normalizeVehicleSetType, normalizeAllowedVehicleTypes } from '../types';
+import type { VehicleSetType } from '../types';
 import { broadcastShipmentChange, broadcastCargoChange, broadcastTicketChange, broadcastRdoChange, broadcastSigaChange } from '../services/realtimeOperationsHub';
 import {
   fetchDriverExtendedProfiles,
@@ -297,7 +298,7 @@ export const toDriver = (row: any): Driver => ({
   vehicleModel: row.vehicle_model || undefined,
   vehicleAxles: row.vehicle_axles !== undefined && row.vehicle_axles !== null ? Number(row.vehicle_axles) : undefined,
   vehicleTypeLabel: row.vehicle_type_label || undefined,
-  vehicleSetType: row.vehicle_set_type || undefined,
+  vehicleSetType: row.vehicle_set_type ? (normalizeVehicleSetType(row.vehicle_set_type) || row.vehicle_set_type) : undefined,
   vehicleBodyType: row.vehicle_body_type || undefined,
   ownerName: row.owner_name || undefined,
   ownerAtuaCode: row.owner_atua_code || undefined,
@@ -327,7 +328,7 @@ export const fromDriver = (d: Driver | Omit<Driver, 'id'>) => ({
 export const toVehicle = (row: any): Vehicle => ({
   id: row.id,
   plate: row.plate,
-  setType: row.set_type,
+  setType: (normalizeVehicleSetType(row.set_type) || row.set_type) as VehicleSetType,
   bodyType: row.body_type,
   classification: row.classification,
   driverId: row.driver_id,
@@ -407,7 +408,7 @@ export const toCargo = (row: any): Cargo => ({
     return Array.isArray(raw) ? raw.filter((h: any) => !String(h?.id || '').startsWith('meta_')) : [];
   })(),
   loadingDeadline: row.loading_deadline,
-  allowedVehicleTypes: safeParseJson(row.allowed_vehicle_types, undefined),
+  allowedVehicleTypes: normalizeAllowedVehicleTypes(safeParseJson(row.allowed_vehicle_types, undefined)),
   freightLegs: safeParseJson(row.freight_legs, undefined),
   dailySchedule: safeParseJson(row.daily_schedule, undefined),
   observations: row.observations,
@@ -904,7 +905,7 @@ export const toShipment = (row: any): Shipment => {
     isBreakageWaived: row.is_breakage_waived !== null && row.is_breakage_waived !== undefined ? Boolean(row.is_breakage_waived) : (docs.is_breakage_waived !== undefined ? Boolean(docs.is_breakage_waived) : undefined),
     netBalanceValue: row.net_balance_value !== null ? Number(row.net_balance_value) : undefined,
     unloadedTonnage: row.unloaded_tonnage !== null ? Number(row.unloaded_tonnage) : undefined,
-    vehicleSetType: row.vehicle_set_type,
+    vehicleSetType: row.vehicle_set_type ? (normalizeVehicleSetType(row.vehicle_set_type) || row.vehicle_set_type) : undefined,
     vehicleBodyType: row.vehicle_body_type,
     riskReleaseCode: row.risk_release_code || docs.risk_release_code || undefined,
     riskQueryType: row.risk_query_type || docs.risk_query_type || undefined,

@@ -27,6 +27,50 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_24_v2_129_0',
+    version: 'v2.129.0',
+    date: '24/12/2026',
+    title: 'Piso Mínimo ANTT (Portaria SUROC nº 22/2026), Duplicar Carga, Fechamento Automático 30d e Novos Conjuntos',
+    summary: 'Pacote de melhorias operacionais e de governança: validação em tempo real de Frete Estimado × Piso Mínimo ANTT na Solicitação de Embarque com bloqueio abaixo do piso, KM editável, soma de pedágio e atalhos (Maps e Calculadora Mais Frete); opção "Duplicar Carga"; finalização automática de cargas após 30 dias sem programação; nova padronização dos 11 Tipos de Conjunto + Prompt Fretebras + 8 conjuntos padrão em novas cargas; disparo automático do Comprovante de Adiantamento no WhatsApp e ajuste visual da janela de edição de carga.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Solicitação de Embarque: Validação de Piso Mínimo ANTT (Portaria SUROC nº 22/2026) com Bloqueio',
+        description: 'Ao selecionar o tipo de conjunto e informar a tonelagem do embarque, o sistema calcula em tempo real o Valor Estimado do Frete e o compara ao Piso Mínimo ANTT conforme a tabela oficial da Portaria SUROC nº 22 (30/09/2026) — aplicada também na Cotação de Frete. Caso o valor estimado fique inferior ao piso mínimo, o botão "Solicitar Embarque" é bloqueado automaticamente, orientando o operador a entrar em contato com a Diretoria.'
+      },
+      {
+        category: 'feature',
+        title: 'Roteirização por Coordenadas do Maps, KM Editável, Soma de Pedágio e Atalhos Rápidos',
+        description: 'A distância do roteiro prioriza automaticamente as coordenadas dos links do Google Maps da carga (incluindo links curtos) com seleção do menor percurso rodoviário, permite editar o KM real diretamente no card para recálculo instantâneo, exibe o campo de Valor do Pedágio (somado ao Piso Mínimo quando a carga não for Frete + Ped) e oferece atalhos diretos para o Google Maps e para a Calculadora Mais Frete.'
+      },
+      {
+        category: 'feature',
+        title: 'Duplicar Carga em 1 Clique (Cadastro, Operação e Histórico de Cargas)',
+        description: 'Nova opção "Duplicar Carga" no menu de ações (+) das cargas, abrindo o formulário imediatamente como uma Nova Carga já preenchida com cliente, rota, valores, veículos permitidos, regras e programação futura para edição rápida, sem alterar a carga original.'
+      },
+      {
+        category: 'feature',
+        title: 'Finalização Automática de Cargas com 30 Dias sem Programação',
+        description: 'Cargas em andamento ou suspensas que completarem 30 dias corridos sem adição de programação são finalizadas automaticamente (status "Fechada") com registro detalhado no histórico e transferência para o Histórico de Cargas, além de selo preventivo a partir de 20 dias sem programação.'
+      },
+      {
+        category: 'improvement',
+        title: 'Nova Ordem dos Tipos de Conjunto, Novo Padrão Prompt Fretebras e 8 Conjuntos Padrão',
+        description: 'Todos os 11 Tipos de Conjunto foram reorganizados com eixos e capacidades nominais (de TRUCK 3 Eixos - 14 TON até RODOTREM 9 Eixos - 50 TON) com retrocompatibilidade automática para registros antigos, o Prompt Fretebras foi atualizado para o novo padrão oficial e toda nova carga já nasce com os 8 conjuntos padrão pré-selecionados e editáveis.'
+      },
+      {
+        category: 'feature',
+        title: 'WhatsApp Automático no Comprovante de Adiantamento (Ag. Adiantamento)',
+        description: 'A etapa "Ag. Adiantamento" agora conta com disparo automático padronizado pelo Mensageiro WhatsApp, enviando a notificação e o comprovante de adiantamento em anexo no mesmo padrão das demais etapas.'
+      },
+      {
+        category: 'fix',
+        title: 'Correção de Exibição da Janela de Nova/Editar Carga',
+        description: 'Corrigido o posicionamento do modal de cadastro e edição de carga (renderizado acima do cabeçalho superior), eliminando cortes no topo da janela em diferentes resoluções.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_23_v2_128_0',
     version: 'v2.128.0',
     date: '23/12/2026',

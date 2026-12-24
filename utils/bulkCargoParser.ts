@@ -17,7 +17,8 @@ import {
   FreightLeg,
   Product,
   VehicleBodyType,
-  VehicleSetType
+  VehicleSetType,
+  createDefaultAllowedVehicleTypes
 } from '../types';
 import { GoogleGenAI } from '@google/genai';
 
@@ -129,32 +130,11 @@ export function extractLocationFromCityString(str: string): { cityText: string; 
 }
 
 /**
- * Retorna os conjuntos padrão mais comuns no transporte de grãos/fertilizantes:
- * LS Simples, Carreta 4º Eixo, Bitrem 7e, Bitrem 8e, Rodotrem (Graneleiro e Basculante).
+ * Retorna os 8 conjuntos padrão permitidos na criação de cargas:
+ * LS Trucada, Vanderléia, Bitrem 7e, Bitrem 8e, Cavalo 4e, Carreta 4e, Rodotrem (3x3) e Rodotrem.
  */
 export function getDefaultAllowedVehicles(): { setType: VehicleSetType; bodyTypes: VehicleBodyType[] }[] {
-  return [
-    {
-      setType: VehicleSetType.LSSimples,
-      bodyTypes: [VehicleBodyType.Graneleiro, VehicleBodyType.Basculante]
-    },
-    {
-      setType: VehicleSetType.Carreta4e,
-      bodyTypes: [VehicleBodyType.Graneleiro, VehicleBodyType.Basculante]
-    },
-    {
-      setType: VehicleSetType.Bitrem7e,
-      bodyTypes: [VehicleBodyType.Graneleiro, VehicleBodyType.Basculante]
-    },
-    {
-      setType: VehicleSetType.Bitrem8e,
-      bodyTypes: [VehicleBodyType.Graneleiro, VehicleBodyType.Basculante]
-    },
-    {
-      setType: VehicleSetType.Rodotrem,
-      bodyTypes: [VehicleBodyType.Graneleiro, VehicleBodyType.Basculante]
-    }
-  ];
+  return createDefaultAllowedVehicleTypes();
 }
 
 /**

@@ -1,3 +1,5 @@
+import { VehicleSetType, normalizeVehicleSetType } from '../types';
+
 export const formatCPF = (value: string): string => {
   const numeric = value.replace(/\D/g, '').slice(0, 11);
   return numeric.replace(/(\d{3})(\d{3})?(\d{3})?(\d{2})?/, (_, p1, p2, p3, p4) => {
@@ -96,26 +98,57 @@ export const autoFormatInput = (name: string, value: string): string => {
 };
 
 export const FRETEBRAS_VEHICLE_MAP: Record<string, string | null> = {
-  'LS Simples': null,
-  'Cavalo 4e': null,
-  'Bitrem 8e': null,
-  'Rodotrem (3x3)': 'Bitrem 9 eixos',
-  'Carreta 4e': 'Carreta 4º eixo',
-  'Bitrem 7e': 'Bitrem 7 eixos',
-  'LS Trucada': 'Carreta LS',
-  'Vanderleia': 'Vanderléia',
-  'Caminhão Truck': 'Truck',
+  // Padrão oficial atual
+  [VehicleSetType.Truck]: 'TRUCK',
+  [VehicleSetType.Bitruck]: 'BITRUCK',
+  [VehicleSetType.LSSimples]: 'CARRETA',
+  [VehicleSetType.LSTrucada]: 'CARRETA LS',
+  [VehicleSetType.Vanderleia]: 'VANDERLÉIA',
+  [VehicleSetType.Bitrem7e]: 'BITREM',
+  [VehicleSetType.Bitrem8e]: 'BITRENZÃO',
+  [VehicleSetType.Cavalo4e]: 'BITREM',
+  [VehicleSetType.Carreta4e]: 'CARRETA 4º EIXO',
+  [VehicleSetType.Rodotrem3x3]: 'BITRENZÃO',
+  [VehicleSetType.Rodotrem]: 'RODOTREM',
+  // Retrocompatibilidade com registros legados
+  'Caminhão Truck': 'TRUCK',
+  'TRUCK (3 EIXOS)': 'TRUCK',
+  'Bitruck': 'BITRUCK',
+  'BITRUCK (4 EIXOS)': 'BITRUCK',
+  'LS Simples': 'CARRETA',
+  'LS SIMPLES (5 EIXOS)': 'CARRETA',
+  'LS Trucada': 'CARRETA LS',
+  'LS TRUCADA (6 EIXOS)': 'CARRETA LS',
+  'Vanderleia': 'VANDERLÉIA',
+  'Vanderléia': 'VANDERLÉIA',
+  'VANDERLÉIA (6 EIXOS)': 'VANDERLÉIA',
+  'Bitrem 7e': 'BITREM',
+  'BITREM (7 EIXOS)': 'BITREM',
+  'Bitrem 8e': 'BITRENZÃO',
+  'BITREM (8 EIXOS)': 'BITRENZÃO',
+  'Cavalo 4e': 'BITREM',
+  'CAVALO 4E (7 EIXOS)': 'BITREM',
+  'Carreta 4e': 'CARRETA 4º EIXO',
+  'CARRETA 4E (7 EIXOS)': 'CARRETA 4º EIXO',
+  'Rodotrem (3x3)': 'BITRENZÃO',
+  'RODOTREM (3X3) (9 EIXOS)': 'BITRENZÃO',
+  'Rodotrem': 'RODOTREM',
+  'RODOTREM (9 EIXOS)': 'RODOTREM',
 };
 
 export const formatFretebrasVehicleTypes = (allowed?: { setType: string }[]): string => {
   if (!allowed || allowed.length === 0) return '';
   const mapped = allowed
     .map(t => {
-      const typeStr = t.setType;
-      if (Object.prototype.hasOwnProperty.call(FRETEBRAS_VEHICLE_MAP, typeStr)) {
-        return FRETEBRAS_VEHICLE_MAP[typeStr];
+      const normalized = normalizeVehicleSetType(t.setType);
+      const lookupKey = normalized || t.setType;
+      if (Object.prototype.hasOwnProperty.call(FRETEBRAS_VEHICLE_MAP, lookupKey)) {
+        return FRETEBRAS_VEHICLE_MAP[lookupKey];
       }
-      return typeStr;
+      if (Object.prototype.hasOwnProperty.call(FRETEBRAS_VEHICLE_MAP, t.setType)) {
+        return FRETEBRAS_VEHICLE_MAP[t.setType];
+      }
+      return t.setType;
     })
     .filter((t): t is string => t !== null && t !== undefined && t !== '');
 

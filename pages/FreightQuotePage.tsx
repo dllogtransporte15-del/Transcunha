@@ -21,6 +21,7 @@ import { findRouteHistorySuggestion, RouteHistorySuggestion } from '../utils/rou
 import { geocodeCity } from '../utils/geocoding';
 import { BRAZILIAN_CITIES } from '../brazilianCities';
 import { addPdfLogo } from '../utils/pdfGenerator';
+import { calculateAnttFloorByAxles } from '../utils/anttFloorCalculator';
 
 // Fix Leaflet icon issue by using CDN directly to prevent webpack/vite breaking the image paths
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -217,7 +218,7 @@ export default function FreightQuotePage({ currentUser, cargos = [] }: FreightQu
           });
 
           const eixos = parseInt(formData.axes) || 6;
-          const baseAnttEstimate = distanceKm * eixos * 1.458; // Base aproximada Mínimo ANTT
+          const baseAnttEstimate = calculateAnttFloorByAxles(eixos, distanceKm).minimumFloorValue;
           const baseTollEstimate = distanceKm * eixos * 0.198; // Base aproximada de pedágio
 
           setFormData(prev => ({
@@ -247,7 +248,7 @@ export default function FreightQuotePage({ currentUser, cargos = [] }: FreightQu
         const eixos = parseInt(formData.axes) || 6;
         setFormData(prev => ({
           ...prev,
-          anttValue: (estimatedRoadKm * eixos * 1.458).toFixed(2),
+          anttValue: calculateAnttFloorByAxles(eixos, estimatedRoadKm).minimumFloorValue.toFixed(2),
           tollValue: (estimatedRoadKm * eixos * 0.198).toFixed(2)
         }));
       }

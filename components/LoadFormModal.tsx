@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import type { Cargo, Client, Product, User, FreightLeg, DailyScheduleEntry, Branch, FreightOffer, ExpedidorRecebedor, Contract } from '../types';
-import { CargoStatus, CargoType, UserProfile, VehicleSetType, VehicleBodyType, DailyScheduleType, FreightCalculationType, INTERNAL_PROFILES } from '../types';
+import { CargoStatus, CargoType, UserProfile, VehicleSetType, VehicleBodyType, DailyScheduleType, FreightCalculationType, INTERNAL_PROFILES, createDefaultAllowedVehicleTypes, normalizeAllowedVehicleTypes } from '../types';
 import { isDeveloperUser, isDemoUser, filterVisibleUsers } from '../auth';
 
 const DEFAULT_CARGO_ALLOWED_PROFILES: UserProfile[] = INTERNAL_PROFILES.filter(p => p !== UserProfile.Desenvolvedor);
@@ -11,6 +12,7 @@ import { UserPlusIcon } from './icons/UserPlusIcon';
 import { Users, Search, Sparkles, History, Zap, Check, Loader2, Globe2, MapPin, Building2, Edit2, Landmark, BadgePercent, CircleDollarSign, Calendar, FileText, ChevronLeft, ChevronRight } from 'lucide-react';
 import { BRAZILIAN_CITIES } from '../brazilianCities';
 import { geocodeCity } from '../utils/geocoding';
+import { resolveCoordsFromMapsLink } from '../utils/mapsCoordsExtractor';
 import { useToast } from '../hooks/useToast';
 import { autoFormatInput } from '../utils/formatters';
 import { findRouteHistorySuggestion, RouteHistorySuggestion } from '../utils/routeHistorySuggester';
@@ -24,6 +26,7 @@ interface LoadFormModalProps {
   onClose: () => void;
   onSave: (load: Cargo | Omit<Cargo, 'id' | 'history' | 'createdAt' | 'createdById'>) => void;
   loadToEdit: Cargo | null;
+  loadToDuplicate?: Cargo | null;
   clients: Client[];
   products: Product[];
   currentUser: User;
@@ -47,34 +50,12 @@ const CALENDAR_WEEKDAYS_PT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const formatCalendarYMD = (year: number, monthIndex: number, day: number): string =>
   `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-const DEFAULT_ALLOWED_VEHICLE_TYPES: { setType: VehicleSetType; bodyTypes: VehicleBodyType[] }[] = [
-  {
-    setType: VehicleSetType.LSSimples,
-    bodyTypes: [VehicleBodyType.Basculante, VehicleBodyType.Graneleiro]
-  },
-  {
-    setType: VehicleSetType.LSTrucada,
-    bodyTypes: [VehicleBodyType.Basculante, VehicleBodyType.Graneleiro]
-  },
-  {
-    setType: VehicleSetType.Vanderleia,
-    bodyTypes: [VehicleBodyType.Basculante, VehicleBodyType.Graneleiro]
-  },
-  {
-    setType: VehicleSetType.Bitrem7e,
-    bodyTypes: [VehicleBodyType.Basculante, VehicleBodyType.Graneleiro]
-  },
-  {
-    setType: VehicleSetType.Rodotrem,
-    bodyTypes: [VehicleBodyType.Basculante, VehicleBodyType.Graneleiro]
-  }
-];
-
 const LoadFormModal: React.FC<LoadFormModalProps> = ({ 
   isOpen, 
   onClose, 
   onSave, 
   loadToEdit, 
+  loadToDuplicate = null,
   clients, 
   products, 
   currentUser,
@@ -119,7 +100,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
         type: CargoType.Spot,
         status: CargoStatus.EmAndamento,
         loadingDeadline: '',
-        allowedVehicleTypes: DEFAULT_ALLOWED_VEHICLE_TYPES,
+        allowedVehicleTypes: createDefaultAllowedVehicleTypes(),
         freightLegs: [
           { companyFreightValuePerTon: companyVal, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: offerToConvert.hasIcms ?? false, icmsPercentage: offerToConvert.icmsPercentage ?? 0, freightCalculationType: FreightCalculationType.PerTon, icmsValue: 0 },
           { companyFreightValuePerTon: 0, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: false, icmsPercentage: 0, freightCalculationType: FreightCalculationType.PerTon, icmsValue: 0 }
@@ -178,7 +159,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
       type: CargoType.Spot,
       status: CargoStatus.EmAndamento,
       loadingDeadline: '',
-      allowedVehicleTypes: [],
+      allowedVehicleTypes: createDefaultAllowedVehicleTypes(),
       freightLegs: [
         { companyFreightValuePerTon: 0, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: false, icmsPercentage: 0, freightCalculationType: FreightCalculationType.PerTon, icmsValue: 0 },
         { companyFreightValuePerTon: 0, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: false, icmsPercentage: 0, freightCalculationType: FreightCalculationType.PerTon, icmsValue: 0 }
@@ -228,7 +209,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   
   // State for allowed vehicle types rules UI
-  const [currentSetType, setCurrentSetType] = useState<VehicleSetType>(VehicleSetType.LSSimples);
+  const [currentSetType, setCurrentSetType] = useState<VehicleSetType>(VehicleSetType.Truck);
   const [currentBodyTypes, setCurrentBodyTypes] = useState<VehicleBodyType[]>([]);
   const [userSearchTerm, setUserSearchTerm] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -334,7 +315,15 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
         setSelectedScheduleDates([]);
         setIsScheduleCalendarOpen(false);
         setLastClickedScheduleDate(null);
-        const refSchedule = loadToEdit?.dailySchedule;
+
+        const sourceLoad = loadToEdit || loadToDuplicate;
+        const isDuplicating = !loadToEdit && Boolean(loadToDuplicate);
+        const todayStr = new Date().toISOString().split('T')[0];
+
+        const refSchedule = isDuplicating
+            ? (sourceLoad?.dailySchedule || []).filter(ds => ds.date >= todayStr)
+            : sourceLoad?.dailySchedule;
+
         if (refSchedule && refSchedule.length > 0) {
             const sortedDates = [...refSchedule].map(e => e.date).sort();
             const latest = sortedDates[sortedDates.length - 1];
@@ -346,8 +335,9 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
             const now = new Date();
             setCalendarViewDate({ year: now.getFullYear(), month: now.getMonth() });
         }
-        if (loadToEdit) {
-            const { history, createdAt, id, scheduledVolume, loadedVolume, ...editableLoad } = loadToEdit;
+        if (sourceLoad) {
+            const { history, createdAt, id, scheduledVolume, loadedVolume, ...editableLoad } = sourceLoad;
+            const newSequenceId = loads.length > 0 ? Math.max(...loads.map(c => c.sequenceId)) + 1 : 101;
             const calcType = editableLoad.freightCalculationType || editableLoad.freightLegs?.[0]?.freightCalculationType || FreightCalculationType.PerTon;
             const legs = editableLoad.freightLegs && editableLoad.freightLegs.length > 0
                 ? editableLoad.freightLegs.map(l => ({
@@ -380,28 +370,42 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
             while (legs.length < 2) {
                 legs.push({ companyFreightValuePerTon: 0, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: false, icmsPercentage: 0, freightCalculationType: calcType, icmsValue: 0 });
             }
+
+            const normalizedAllowed = normalizeAllowedVehicleTypes(editableLoad.allowedVehicleTypes);
+            const resolvedAllowed = (normalizedAllowed && normalizedAllowed.length > 0)
+                ? normalizedAllowed.map(v => ({ setType: v.setType, bodyTypes: [...v.bodyTypes] }))
+                : (isDuplicating ? createDefaultAllowedVehicleTypes() : []);
+
+            const resolvedSchedule = isDuplicating
+                ? (editableLoad.dailySchedule || []).filter(ds => ds.date >= todayStr).map(ds => ({ ...ds }))
+                : (editableLoad.dailySchedule || []).map(ds => ({ ...ds }));
             
             setLoad({ 
                 ...editableLoad, 
+                sequenceId: isDuplicating ? newSequenceId : editableLoad.sequenceId,
+                status: isDuplicating ? CargoStatus.EmAndamento : editableLoad.status,
+                createdById: isDuplicating ? currentUser.id : editableLoad.createdById,
                 freightCalculationType: calcType,
                 icmsValue: editableLoad.icmsValue || 0,
                 freightLegs: legs, 
-                dailySchedule: editableLoad.dailySchedule || [],
+                dailySchedule: resolvedSchedule,
                 observations: editableLoad.observations || '',
-                attachments: editableLoad.attachments || [],
-                allowedVehicleTypes: editableLoad.allowedVehicleTypes || [],
+                attachments: [...(editableLoad.attachments || [])],
+                allowedVehicleTypes: resolvedAllowed,
                 salespersonName: editableLoad.salespersonName || '',
                 salespersonCommissionPerTon: editableLoad.salespersonCommissionPerTon || 0,
                 originLocation: editableLoad.originLocation || '',
                 destinationLocation: editableLoad.destinationLocation || '',
+                originCoords: editableLoad.originCoords ? { ...editableLoad.originCoords } : undefined,
+                destinationCoords: editableLoad.destinationCoords ? { ...editableLoad.destinationCoords } : undefined,
                 branchId: editableLoad.branchId,
                 billingBranchKey: editableLoad.billingBranchKey,
                 schedulingSystemUrl: editableLoad.schedulingSystemUrl || '',
                 schedulingUser: editableLoad.schedulingUser || '',
                 schedulingPassword: editableLoad.schedulingPassword || '',
                 allowedProfiles: (editableLoad.allowedProfiles && editableLoad.allowedProfiles.length > 0) ? editableLoad.allowedProfiles.filter(p => p !== UserProfile.Desenvolvedor) : [...DEFAULT_CARGO_ALLOWED_PROFILES],
-                allowedUserIds: (editableLoad.allowedUserIds && editableLoad.allowedUserIds.length > 0) ? editableLoad.allowedUserIds : internalUsers.map(u => u.id),
-                tmsLoteNumber: editableLoad.tmsLoteNumber || '',
+                allowedUserIds: (editableLoad.allowedUserIds && editableLoad.allowedUserIds.length > 0) ? [...editableLoad.allowedUserIds] : internalUsers.map(u => u.id),
+                tmsLoteNumber: isDuplicating ? '' : (editableLoad.tmsLoteNumber || ''),
                 clientCnpj: editableLoad.clientCnpj || '',
                 clientBranchId: editableLoad.clientBranchId || '',
                 isExport: editableLoad.isExport !== undefined ? editableLoad.isExport : undefined,
@@ -440,7 +444,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
         }
     }
     prevIsOpen.current = isOpen;
-  }, [isOpen, initialStep, currentUser, internalUsers]);
+  }, [isOpen, initialStep, currentUser, internalUsers, loadToEdit, loadToDuplicate]);
 
   // Busca sugestão de valores com base no histórico de cargas ou cotações no raio de 150km
   useEffect(() => {
@@ -764,10 +768,14 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
         ? activeLegs.reduce((sum, leg) => sum + ((leg.companyFreightValuePerTon || 0) * ((leg.icmsPercentage || 0) / 100) * (load.totalVolume || 1)), 0)
         : activeLegs.reduce((sum, leg) => sum + (leg.icmsValue || 0), 0);
 
-      // Geocode origin and destination
+      // Prioriza coordenadas exatas dos links do Google Maps (quando informados), com fallback para geocodificação da cidade
+      const [originMapsCoords, destMapsCoords] = await Promise.all([
+          resolveCoordsFromMapsLink(load.originMapLink),
+          resolveCoordsFromMapsLink(load.destinationMapLink),
+      ]);
       const [originCoords, destinationCoords] = await Promise.all([
-          geocodeCity(load.origin),
-          geocodeCity(load.destination)
+          originMapsCoords ? Promise.resolve(originMapsCoords) : geocodeCity(load.origin),
+          destMapsCoords ? Promise.resolve(destMapsCoords) : geocodeCity(load.destination),
       ]);
 
       const finalLoadData = {
@@ -1045,6 +1053,38 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
       }));
   };
 
+  const handleToggleAllowedRowBodyType = (setType: VehicleSetType, bt: VehicleBodyType) => {
+      setLoad(prev => ({
+          ...prev,
+          allowedVehicleTypes: (prev.allowedVehicleTypes || []).map(avt => {
+              if (avt.setType !== setType) return avt;
+              const exists = avt.bodyTypes.includes(bt);
+              if (exists && avt.bodyTypes.length === 1) {
+                  showToast('Mantenha ao menos uma carroceria ou remova o conjunto.', 'warning');
+                  return avt;
+              }
+              return {
+                  ...avt,
+                  bodyTypes: exists ? avt.bodyTypes.filter(b => b !== bt) : [...avt.bodyTypes, bt],
+              };
+          }),
+      }));
+  };
+
+  const handleRestoreDefaultAllowedTypes = () => {
+      setLoad(prev => ({
+          ...prev,
+          allowedVehicleTypes: createDefaultAllowedVehicleTypes(),
+      }));
+  };
+
+  const handleClearAllAllowedTypes = () => {
+      setLoad(prev => ({
+          ...prev,
+          allowedVehicleTypes: [],
+      }));
+  };
+
   const nextStep = () => {
     if (step === 1 && billingBranchCheck.requiresSelection && !load.billingBranchKey) {
       showToast(
@@ -1062,15 +1102,32 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   const leg1 = load.freightLegs?.[0] || { companyFreightValuePerTon: 0, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: false, icmsPercentage: 0 };
   const leg2 = load.freightLegs?.[1] || { companyFreightValuePerTon: 0, companyFreightHasToll: false, driverFreightValuePerTon: 0, driverFreightHasToll: false, driverFreightValuePerTonPf: 0, driverFreightPfHasToll: false, disablePfFreight: false, hasIcms: false, icmsPercentage: 0 };
 
-  return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex justify-center items-center p-2 sm:p-4 overscroll-contain">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl px-4 py-3 sm:px-5 sm:py-3.5 max-w-[1680px] w-full h-full max-h-full flex flex-col border border-gray-100 dark:border-gray-700 transition-all overscroll-contain">
+  const modalContent = (
+    <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[90] flex justify-center items-center p-2 sm:p-3.5 overscroll-contain">
+      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl px-4 py-3 sm:px-5 sm:py-3.5 max-w-[1680px] w-full h-[94dvh] max-h-[94dvh] flex flex-col overflow-hidden border border-gray-100 dark:border-gray-700 transition-all overscroll-contain">
         
-        {/* Compact Header: Title + Stepper */}
+        {/* Compact Header: Title + Stepper + Close */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-2.5 mb-3 border-b dark:border-gray-700 shrink-0">
-          <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white shrink-0 lg:mr-6">
-            {loadToEdit ? 'Editar Carga' : 'Nova Carga'}
-          </h2>
+          <div className="flex items-center justify-between lg:justify-start gap-2.5 shrink-0 lg:mr-6">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-white shrink-0">
+                {loadToEdit ? 'Editar Carga' : loadToDuplicate ? 'Duplicar Carga' : 'Nova Carga'}
+              </h2>
+              {!loadToEdit && loadToDuplicate && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700 whitespace-nowrap">
+                  Cópia da #{loadToDuplicate.sequenceId} · Nova Carga
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="lg:hidden p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer"
+              title="Fechar"
+            >
+              <XIcon className="w-5 h-5" />
+            </button>
+          </div>
 
           {/* Stepper Header */}
           <div className="flex items-center justify-between flex-1 max-w-3xl">
@@ -1102,6 +1159,15 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                 );
               })}
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="hidden lg:inline-flex p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer shrink-0 ml-4"
+            title="Fechar"
+          >
+            <XIcon className="w-5 h-5" />
+          </button>
         </div>
         
         {/* Form */}
@@ -2919,7 +2985,34 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
 
                 {/* Tipos de Veículos Permitidos */}
                 <div className="border-t dark:border-gray-700 pt-4 space-y-3">
-                    <h3 className="text-sm font-bold text-gray-800 dark:text-gray-200">Tipos de Veículos Permitidos</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-gray-800 dark:text-gray-200">
+                            Tipos de Veículos Permitidos
+                            {load.allowedVehicleTypes && load.allowedVehicleTypes.length > 0 && (
+                                <span className="ml-2 text-xs font-semibold text-blue-600 dark:text-blue-400">
+                                    ({load.allowedVehicleTypes.length})
+                                </span>
+                            )}
+                        </h3>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={handleRestoreDefaultAllowedTypes}
+                                className="px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 rounded-lg transition-colors cursor-pointer"
+                            >
+                                Restaurar Padrão (8)
+                            </button>
+                            {load.allowedVehicleTypes && load.allowedVehicleTypes.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleClearAllAllowedTypes}
+                                    className="px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-900/40 border border-red-200 dark:border-red-800/60 rounded-lg transition-colors cursor-pointer"
+                                >
+                                    Limpar Todos
+                                </button>
+                            )}
+                        </div>
+                    </div>
                     
                     <div className="p-3.5 border border-gray-200 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-900/40 shadow-xs space-y-3">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
@@ -2953,7 +3046,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                         <button 
                           type="button" 
                           onClick={handleAddAllowedType} 
-                          className="w-full py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200 font-bold rounded-lg transition-all text-xs"
+                          className="w-full py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200 font-bold rounded-lg transition-all text-xs cursor-pointer"
                         >
                           Adicionar Regra
                         </button>
@@ -2965,15 +3058,38 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                             {load.allowedVehicleTypes.map(avt => (
                                 <div 
                                   key={avt.setType} 
-                                  className="flex justify-between items-center p-2.5 bg-blue-50/80 dark:bg-blue-900/30 border border-blue-100 dark:border-blue-800/50 rounded-lg shadow-2xs"
+                                  className="flex flex-wrap justify-between items-center gap-2 p-2.5 bg-blue-50/80 dark:bg-blue-900/30 border border-blue-100 dark:border-blue-800/50 rounded-lg shadow-2xs"
                                 >
-                                    <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">
-                                        <span className="font-bold">{avt.setType}:</span> {avt.bodyTypes.join(', ')}
-                                    </p>
+                                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                        <span className="text-xs font-bold text-gray-900 dark:text-gray-100">
+                                            {avt.setType}:
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {Object.values(VehicleBodyType).map(bt => {
+                                                const active = avt.bodyTypes.includes(bt);
+                                                return (
+                                                    <button
+                                                        key={bt}
+                                                        type="button"
+                                                        onClick={() => handleToggleAllowedRowBodyType(avt.setType, bt)}
+                                                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer border ${
+                                                            active
+                                                                ? 'bg-blue-600 text-white border-blue-600'
+                                                                : 'bg-white/70 dark:bg-gray-800/70 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-700 hover:border-blue-400'
+                                                        }`}
+                                                        title={active ? `Remover ${bt}` : `Adicionar ${bt}`}
+                                                    >
+                                                        {bt}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
                                     <button 
                                       type="button" 
                                       onClick={() => handleRemoveAllowedType(avt.setType)} 
-                                      className="p-1 text-red-500 hover:text-red-700"
+                                      className="p-1 text-red-500 hover:text-red-700 cursor-pointer shrink-0"
+                                      title="Remover conjunto"
                                     >
                                       <XIcon className="w-3.5 h-3.5"/>
                                     </button>
@@ -3102,7 +3218,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                       disabled={isSubmitting}
                       className="py-1.5 px-5 bg-[#0F5132] hover:bg-[#0B3C21] text-white text-sm font-bold rounded-xl shadow-lg shadow-emerald-950/20 transition-all active:scale-95 disabled:opacity-50"
                     >
-                      {isSubmitting ? 'Salvando...' : 'Salvar Carga'}
+                      {isSubmitting ? 'Salvando...' : (!loadToEdit && loadToDuplicate ? 'Salvar Nova Carga' : 'Salvar Carga')}
                     </button>
                   )}
               </div>
@@ -3121,6 +3237,11 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 };
 
 export default LoadFormModal;

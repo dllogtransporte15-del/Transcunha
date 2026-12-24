@@ -12,6 +12,7 @@ import { autoFormatInput } from '../utils/formatters';
 import { geocodeCity } from '../utils/geocoding';
 import { BRAZILIAN_CITIES } from '../brazilianCities';
 import { addPdfLogo } from '../utils/pdfGenerator';
+import { calculateAnttFloorByAxles } from '../utils/anttFloorCalculator';
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -163,20 +164,10 @@ export default function FreightQuote({ companyId }: FreightQuoteProps) {
         bounds
       });
 
-      // Cálculo aproximado do Pedágio e Piso Mínimo ANTT
+      // Cálculo do Pedágio aproximado e Piso Mínimo ANTT (Portaria SUROC nº 22, de 28/09/2026)
       const axesNum = parseInt(formData.axes || '6', 10);
       const mockToll = distanceKm * 0.16 * axesNum; // Média de R$ 0.16 por KM por eixo
-      
-      let cargoMultiplier = 1.0;
-      if (formData.cargoType === 'Frigorificada') cargoMultiplier = 1.25;
-      if (formData.cargoType === 'Perigosa') cargoMultiplier = 1.30;
-      if (formData.cargoType === 'Granel') cargoMultiplier = 0.95;
-      if (formData.cargoType === 'Container') cargoMultiplier = 1.15;
-      
-      const baseCostPerKm = 5.20; // R$/km base para 6 eixos (aproximado Tabela ANTT Lotação Carga Geral)
-      const costPerKm = (baseCostPerKm / 6) * axesNum * cargoMultiplier;
-      const loadUnloadCost = 350 * (axesNum / 6); // Taxa de Carga e Descarga
-      const mockAntt = (distanceKm * costPerKm) + loadUnloadCost;
+      const mockAntt = calculateAnttFloorByAxles(axesNum, distanceKm).minimumFloorValue;
 
       setFormData(prev => ({
         ...prev,

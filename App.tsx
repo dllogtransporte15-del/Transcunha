@@ -11,6 +11,7 @@ import { calculateAdvanceAndBalance, ADVANCE_ELIGIBLE_STATUSES, isShipment100Per
 import { INITIAL_PERMISSIONS, can, isDemoUser, isDeveloperUser, isAdminUser, filterVisibleUsers } from './auth';
 import { useToast } from './hooks/useToast';
 import { getExpedidoresRecebedores, saveExpedidorRecebedor, deleteExpedidorRecebedor, syncLocationsFromCargos, upsertLocationFromCteParty } from './utils/locationStorage';
+import { findCargosExpiredByInactivity, CARGO_INACTIVITY_LIMIT_DAYS } from './utils/cargoInactivity';
 import { getContracts, fetchRemoteContracts, saveContract, deleteContract, validateContractLimitsForShipment } from './utils/contractStorage';
 import { createDemoTestContract, createDemoTestCargo, createDemoTestShipment } from './utils/demoSandbox';
 import { DemoSandboxBar } from './components/DemoSandboxBar';
@@ -72,6 +73,7 @@ import CargoSyncShipmentsModal, { CargoChangedField } from './components/CargoSy
 import { shouldShowUpdateModal } from './utils/systemUpdates';
 import {
   dispatchShipmentStatusTransitionWhatsApp,
+  dispatchShipmentWhatsAppTrigger,
   SHIPMENT_TRIGGER_TEMPLATES
 } from './services/shipmentWhatsAppAutomation';
 import { reconcileCargoWithShipments, calculateCargoBalance } from './utils/cargoBalance';
@@ -597,6 +599,87 @@ const App: React.FC = () => {
       setLocations(synced);
     }
   }, [cargos]);
+
+  // Regra automática: finalizar cargas que completarem 30 dias sem adição de programação
+  const autoClosingCargoIdsRef = useRef<Set<string>>(new Set());
+  const cargosRef = useRef<Cargo[]>(cargos);
+  useEffect(() => {
+    cargosRef.current = cargos;
+  }, [cargos]);
+
+  const checkAndAutoCloseInactiveCargos = useCallback(async () => {
+    if (!currentUser || isDemoUser(currentUser)) return;
+    if (currentUser.profile === UserProfile.Motorista || currentUser.profile === UserProfile.Cliente) return;
+
+    const currentCargos = cargosRef.current;
+    if (!currentCargos || currentCargos.length === 0) return;
+
+    const expiredList = findCargosExpiredByInactivity(currentCargos).filter(
+      ({ cargo }) => !autoClosingCargoIdsRef.current.has(cargo.id)
+    );
+    if (expiredList.length === 0) return;
+
+    expiredList.forEach(({ cargo }) => autoClosingCargoIdsRef.current.add(cargo.id));
+
+    const updatedMap = new Map<string, Cargo>();
+    for (const { cargo, info } of expiredList) {
+      const autoCloseLog: HistoryLog = {
+        id: `log_autoclose_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        userId: currentUser.id,
+        timestamp: new Date().toISOString(),
+        description: `Carga finalizada automaticamente por inatividade (${info.daysWithoutSchedule} dias sem adição de programação; limite de ${CARGO_INACTIVITY_LIMIT_DAYS} dias; última referência em ${info.lastActivityLabel}).`,
+      };
+      updatedMap.set(cargo.id, {
+        ...cargo,
+        status: CargoStatus.Fechada,
+        history: [...(cargo.history || []), autoCloseLog],
+      });
+    }
+
+    // Atualiza estado local imediatamente
+    setCargos(prev => prev.map(c => updatedMap.get(c.id) || c));
+
+    // Persiste no Supabase em lotes pequenos para evitar sobrecarga
+    const updatedArray = Array.from(updatedMap.values());
+    const BATCH_SIZE = 5;
+    let persistedCount = 0;
+    for (let i = 0; i < updatedArray.length; i += BATCH_SIZE) {
+      const chunk = updatedArray.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        chunk.map(async (updatedCargo) => {
+          try {
+            await upsertCargo(updatedCargo);
+            persistedCount += 1;
+          } catch (err) {
+            console.error(`[AutoCloseInactivity] Erro ao finalizar carga ${updatedCargo.id}:`, err);
+            autoClosingCargoIdsRef.current.delete(updatedCargo.id);
+          }
+        })
+      );
+    }
+
+    if (persistedCount > 0) {
+      showToast(
+        persistedCount === 1
+          ? `1 carga finalizada automaticamente por completar ${CARGO_INACTIVITY_LIMIT_DAYS} dias sem programação.`
+          : `${persistedCount} cargas finalizadas automaticamente por completar ${CARGO_INACTIVITY_LIMIT_DAYS} dias sem programação.`,
+        'info'
+      );
+    }
+  }, [currentUser, showToast]);
+
+  useEffect(() => {
+    if (!currentUser || isDemoUser(currentUser) || cargos.length === 0) return;
+    void checkAndAutoCloseInactiveCargos();
+  }, [cargos, currentUser, checkAndAutoCloseInactiveCargos]);
+
+  useEffect(() => {
+    if (!currentUser || isDemoUser(currentUser)) return;
+    const intervalId = window.setInterval(() => {
+      void checkAndAutoCloseInactiveCargos();
+    }, 30 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [currentUser, checkAndAutoCloseInactiveCargos]);
 
   const handleSaveLocation = async (locData: ExpedidorRecebedor | Omit<ExpedidorRecebedor, 'id' | 'createdAt'>) => {
     if (isDemoUser(currentUser)) {
@@ -2748,10 +2831,11 @@ const App: React.FC = () => {
     cargo?: Cargo | null;
     driver?: Driver | null;
     driversList?: Driver[];
+    newUploadedDocuments?: Record<string, string[]>;
     silentToast?: boolean;
   }) {
     try {
-      const { shipment, previousStatus, targetStatus } = params;
+      const { shipment, previousStatus, targetStatus, newUploadedDocuments } = params;
       if (previousStatus && previousStatus === targetStatus) return;
       if (targetStatus === ShipmentStatus.Cancelado) return;
 
@@ -2771,7 +2855,8 @@ const App: React.FC = () => {
         drivers: activeDrivers,
         user: currentUser,
         previousStatus,
-        targetStatus
+        targetStatus,
+        newUploadedDocuments
       }).then(res => {
         if (res.succeeded.length > 0) {
           const names = res.succeeded.map(t => SHIPMENT_TRIGGER_TEMPLATES[t]?.name || t).join(' + ');
@@ -3228,6 +3313,7 @@ const App: React.FC = () => {
     }
 
     const updatedDocuments = { ...(originalShipment.documents || {}), ...latestDbDocs };
+    const newlyUploadedDocsMap: Record<string, string[]> = {};
     const attachedFileNames: string[] = [];
 
     try {
@@ -3235,13 +3321,14 @@ const App: React.FC = () => {
         const files = filesToAttach[docType];
         if (!Array.isArray(files) || files.length === 0) continue;
         
-        const newDocUrls = [];
+        const newDocUrls: string[] = [];
         for (const file of files) {
           const path = await uploadShipmentAttachment(shipmentId, docType, file);
           const url = getShipmentAttachmentUrl(path);
           newDocUrls.push(url);
           attachedFileNames.push(file.name);
         }
+        newlyUploadedDocsMap[docType] = newDocUrls;
         const existingDocs = updatedDocuments[docType] || [];
         updatedDocuments[docType] = Array.from(new Set([...existingDocs, ...newDocUrls]));
       }
@@ -3822,8 +3909,37 @@ const App: React.FC = () => {
         triggerAutoWhatsAppForTransition({
           shipment: updatedShipment,
           previousStatus: originalShipment.status,
-          targetStatus: nextStatus
+          targetStatus: nextStatus,
+          newUploadedDocuments: newlyUploadedDocsMap
         });
+      } else if (
+        originalShipment.status === ShipmentStatus.AguardandoAdiantamento &&
+        Object.keys(newlyUploadedDocsMap).some(k => k.toLowerCase().includes('adiantamento'))
+      ) {
+        // Caso o comprovante de adiantamento tenha sido anexado mantendo o status atual, dispara imediatamente com o anexo
+        const resolvedCargo = cargos.find(c => c.id === updatedShipment.cargoId);
+        const resolvedClient = clients.find(c => c.id === resolvedCargo?.clientId);
+        const matchedDriver = drivers.find(
+          d => (d.cpf && updatedShipment.driverCpf && d.cpf.replace(/\D/g, '') === updatedShipment.driverCpf.replace(/\D/g, '')) ||
+               d.name === updatedShipment.driverName
+        );
+        dispatchShipmentWhatsAppTrigger('advance_paid', {
+          shipment: updatedShipment,
+          cargo: resolvedCargo,
+          client: resolvedClient,
+          driver: matchedDriver,
+          drivers,
+          user: currentUser,
+          previousStatus: originalShipment.status,
+          targetStatus: nextStatus,
+          newUploadedDocuments: newlyUploadedDocsMap
+        }).then(res => {
+          if (res.success) {
+            showToast(res.message || `Comprovante de Adiantamento enviado via WhatsApp para ${updatedShipment.driverName}!`, 'success');
+          } else if (res.error && !res.skipped) {
+            showToast(`Aviso WhatsApp automático: ${res.error}`, 'warning');
+          }
+        }).catch(() => null);
       }
     } catch(err: any) { 
       console.error('Erro ao salvar no Supabase:', err);
@@ -5718,6 +5834,8 @@ const App: React.FC = () => {
       showToast('Usuário em modo demonstração possui acesso apenas de visualização.', 'warning');
       return;
     }
+
+    autoClosingCargoIdsRef.current.delete(cargoToReactivate.id);
     
     const updatedCargo: Cargo = {
       ...cargoToReactivate,
@@ -5796,7 +5914,7 @@ const App: React.FC = () => {
           <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onThemeModeChange={handleThemeModeChange} users={visibleUsers} />} />
           <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} users={visibleUsers} branches={branches} />} />
           <Route path="/shipment-history" element={<ShipmentHistoryPage shipments={visibleShipments} cargos={cargos} drivers={drivers} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} vehicles={vehicles} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onUpdateAttachment={handleUpdateShipmentAttachment} stays={stays} riskQueryOptions={riskQueryOptions} onCreateShipment={handleCreateShipment} />} />
-          <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} clients={clients} products={products} users={visibleUsers} currentUser={currentUser} shipments={shipments} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
+          <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} allLoads={cargos} clients={clients} products={products} users={visibleUsers} currentUser={currentUser} shipments={shipments} branches={branches} locations={locations} profilePermissions={profilePermissions} onSaveLoad={handleSaveLoad} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/freight-quote" element={<FreightQuotePage currentUser={currentUser} cargos={cargos} />} />
           <Route path="/atua-reconciliation" element={!can('read', currentUser, 'atua-reconciliation', profilePermissions) ? <Navigate to="/" replace /> : <AtuaReconciliationPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} drivers={drivers} vehicles={vehicles} users={visibleUsers} branches={branches} stays={stays} companyLogo={companyLogo} />} />

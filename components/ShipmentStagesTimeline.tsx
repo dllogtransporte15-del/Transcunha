@@ -13,6 +13,7 @@ import { isShipment100PercentAdvance, isShipment0PercentAdvance } from '../utils
 import { useToast } from '../hooks/useToast';
 import { 
   dispatchShipmentWhatsAppTrigger, 
+  resolveTriggerAttachments,
   STAGE_TRIGGER_MAP,
   SHIPMENT_TRIGGER_TEMPLATES 
 } from '../services/shipmentWhatsAppAutomation';
@@ -1100,20 +1101,44 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                   )}
 
                   {/* Bloco Operacional de Notificação WhatsApp */}
-                  {STAGE_TRIGGER_MAP[stage.status] && (
+                  {STAGE_TRIGGER_MAP[stage.status] && (() => {
+                    const stageTrigger = STAGE_TRIGGER_MAP[stage.status]!;
+                    const stageAttachments = resolveTriggerAttachments(stageTrigger, { shipment, cargo });
+                    const isAdvanceStage = stage.status === ShipmentStatus.AguardandoAdiantamento;
+                    const isAttachmentStage =
+                      isAdvanceStage ||
+                      stage.status === ShipmentStatus.AguardandoFiscal ||
+                      stage.status === ShipmentStatus.Finalizado;
+
+                    return (
                     <div className="pt-3 border-t border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3 p-3 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-xl border border-emerald-200/80 dark:border-emerald-800/40">
                       <div className="flex items-center gap-2.5">
                         <div className="p-2 rounded-lg bg-emerald-600 text-white shadow-xs">
                           <MessageCircle className="w-4 h-4" />
                         </div>
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-black text-emerald-950 dark:text-emerald-100">
-                              WhatsApp Automático: {SHIPMENT_TRIGGER_TEMPLATES[STAGE_TRIGGER_MAP[stage.status]!].name}
+                              WhatsApp Automático: {SHIPMENT_TRIGGER_TEMPLATES[stageTrigger].name}
                             </span>
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                              Disparo Automático
+                              {isAdvanceStage ? 'Disparo Automático + Comprovante' : 'Disparo Automático'}
                             </span>
+                            {isAttachmentStage && (
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                  stageAttachments.length > 0
+                                    ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 border-sky-300 dark:border-sky-700'
+                                    : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+                                }`}
+                              >
+                                {stageAttachments.length > 0
+                                  ? `📎 ${stageAttachments.length} anexo(s) pronto(s) p/ envio`
+                                  : isAdvanceStage
+                                  ? '📎 Comprovante será enviado ao anexar'
+                                  : 'Sem anexo vinculado'}
+                              </span>
+                            )}
                           </div>
                           <span className="text-[11px] text-gray-600 dark:text-gray-300 block">
                             Motorista: <strong>{shipment.driverName}</strong> • {shipment.driverContact ? formatDisplayPhone(shipment.driverContact) : 'Telefone não cadastrado'}
@@ -1126,7 +1151,11 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                         disabled={isSendingWa === stage.status || !shipment.driverContact}
                         onClick={() => handleSendStageWhatsApp(stage.status)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                        title="Reenviar manualmente a mensagem oficial desta etapa para o WhatsApp do motorista"
+                        title={
+                          isAdvanceStage
+                            ? 'Enviar/reenviar mensagem oficial e o Comprovante de Adiantamento anexado para o WhatsApp do motorista'
+                            : 'Reenviar manualmente a mensagem oficial desta etapa para o WhatsApp do motorista'
+                        }
                       >
                         {isSendingWa === stage.status ? (
                           <>
@@ -1136,12 +1165,13 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                         ) : (
                           <>
                             <Send className="w-3.5 h-3.5" />
-                            <span>Reenviar WhatsApp</span>
+                            <span>{isAdvanceStage ? 'Enviar Comprovante WhatsApp' : 'Reenviar WhatsApp'}</span>
                           </>
                         )}
                       </button>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               )}
             </div>

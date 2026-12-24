@@ -373,37 +373,44 @@ export function resolveUserOperationBranch(
 
 /**
  * Determina a quantidade de eixos do veículo do embarque conforme a regra operacional da Transcunha:
- * - Rodotrem / Rodotrem (3x3): Basculante - 9 eixos
- * - LS Simples: Basculante - 5 eixos
- * - LS Trucada: Basculante - 6 eixos
- * - Vanderleia: Basculante - 6 eixos
- * - Bitrem 7e: Basculante - 7 eixos
- * - Bitrem 8e: Basculante - 8 eixos
- * - Cavalo 4e: Basculante - 7 eixos
- * - Carreta 4e: Basculante - 7 eixos
- * - Caminhão Truck: Basculante - 3 eixos
- * - Bitruck: Basculante - 4 eixos
+ * - TRUCK (3 EIXOS - 14 TON): 3 eixos
+ * - BITRUCK (4 EIXOS - 20 TON): 4 eixos
+ * - LS SIMPLES (5 EIXOS - 26,5 TON): 5 eixos
+ * - LS TRUCADA (6 EIXOS - 32 TON) / VANDERLÉIA (6 EIXOS - 34 TON): 6 eixos
+ * - BITREM (7 EIXOS - 38 TON) / CAVALO 4E (7 EIXOS - 38 TON) / CARRETA 4E (7 EIXOS - 40 TON): 7 eixos
+ * - BITREM (8 EIXOS - 44 TON): 8 eixos
+ * - RODOTREM (3X3) (9 EIXOS - 50 TON) / RODOTREM (9 EIXOS - 50 TON): 9 eixos
  */
 export function getVehicleAxlesCount(setType?: string | null): string {
   if (!setType) return '7 eixos';
-  const norm = setType.toLowerCase().trim();
+  const norm = setType
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  // Extrai diretamente quando a nomenclatura já traz "(X eixos ...)"
+  const explicitMatch = norm.match(/(\d+)\s*eixos?/);
+  if (explicitMatch && explicitMatch[1]) {
+    return `${explicitMatch[1]} eixos`;
+  }
 
   // Rodotrem / Rodotrem (3x3): 9 eixos
   if (norm.includes('rodotrem')) return '9 eixos';
 
   // Bitrem 8e: 8 eixos
-  if (norm.includes('bitrem 8') || norm.includes('bitrem 8e')) return '8 eixos';
+  if (norm.includes('bitrem 8') || norm.includes('bitrem (8')) return '8 eixos';
 
   // Bitrem 7e / Cavalo 4e / Carreta 4e: 7 eixos
-  if (norm.includes('bitrem 7') || norm.includes('bitrem 7e') || 
-      norm.includes('cavalo 4') || norm.includes('cavalo 4e') || 
-      norm.includes('carreta 4') || norm.includes('carreta 4e')) {
+  if (norm.includes('bitrem 7') || norm.includes('bitrem (7') ||
+      norm.includes('cavalo 4') ||
+      norm.includes('carreta 4')) {
     return '7 eixos';
   }
 
-  // LS Trucada / Vanderleia: 6 eixos
-  if (norm.includes('ls trucada') || norm.includes('trucada') || 
-      norm.includes('vanderleia') || norm.includes('vanderléia')) {
+  // LS Trucada / Vanderléia: 6 eixos
+  if (norm.includes('ls trucada') || norm.includes('trucada') ||
+      norm.includes('vanderleia')) {
     return '6 eixos';
   }
 

@@ -55,14 +55,14 @@ export function mapVehicleTypeToSiga(vehicleType?: string): SigaVehicleType {
 
   if (v.includes('rodotrem') || v.includes('rodo-trem') || v.includes('9 eixos')) return 'Rodotrem';
   if (v.includes('bi-caçamba') || v.includes('bicaçamba') || v.includes('bi caçamba')) return 'BI-Caçamba';
-  if (v.includes('bitrem') || v.includes('bi-trem') || v.includes('7 eixos')) return 'BI-Trem';
+  if (v.includes('bitrem') || v.includes('bi-trem')) return 'BI-Trem';
   if (v.includes('vanderleia') || v.includes('vanderléia')) return 'Vanderléia';
   if (v.includes('sider')) return 'Sider';
   if (v.includes('container') || v.includes('porta container')) return 'Container';
   if (v.includes('tanque')) return 'Tanque';
-  if (v.includes('ls') || v.includes('carreta ls') || v.includes('cavalo')) return 'LS';
+  if (v.includes('ls') || v.includes('carreta') || v.includes('cavalo')) return 'LS';
   if (v.includes('baú') || v.includes('bau')) return 'Baú';
-  if (v.includes('truck') || v.includes('trucado') || v.includes('toco') || v.includes('3/4')) return 'Truck';
+  if (v.includes('bitruck') || v.includes('truck') || v.includes('trucado') || v.includes('toco') || v.includes('3/4')) return 'Truck';
 
   return 'LS';
 }

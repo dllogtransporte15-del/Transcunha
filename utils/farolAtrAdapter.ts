@@ -92,13 +92,19 @@ function splitCityUf(raw?: string | null): { city: string; uf: string } {
 }
 
 function inferAxles(setType?: VehicleSetType | string): string {
-  const s = String(setType || '').toLowerCase();
+  const s = String(setType || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
   if (!s) return '';
+  const explicitMatch = s.match(/(\d+)\s*eixos?/);
+  if (explicitMatch && explicitMatch[1]) return explicitMatch[1];
   if (s.includes('rodotrem') || s.includes('3x3')) return '9';
-  if (s.includes('bitrem 8e') || s.includes('8e')) return '8';
-  if (s.includes('bitrem') || s.includes('7e')) return '7';
-  if (s.includes('vanderleia') || s.includes('ls trucada') || s.includes('carreta 4e')) return '6';
-  if (s.includes('ls simples') || s.includes('cavalo 4e')) return '5';
+  if (s.includes('bitrem 8') || s.includes('bitrem (8') || s.includes('8e')) return '8';
+  if (s.includes('bitrem') || s.includes('7e') || s.includes('cavalo 4') || s.includes('carreta 4')) return '7';
+  if (s.includes('vanderleia') || s.includes('ls trucada')) return '6';
+  if (s.includes('ls simples')) return '5';
   if (s.includes('bitruck')) return '4';
   if (s.includes('truck')) return '3';
   return '';

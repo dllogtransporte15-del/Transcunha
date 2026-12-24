@@ -1239,7 +1239,7 @@ export const BulkCargoImportModal: React.FC<BulkCargoImportModalProps> = ({
                             onClick={() => handleApplyStandardVehicles(cargo.tempId)}
                             className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
                           >
-                            ⚡ Adicionar Padrão (LS, 4º Eixo, Bitrem)
+                            ⚡ Restaurar Padrão (8 conjuntos)
                           </button>
                         </div>
 
@@ -1272,7 +1272,7 @@ export const BulkCargoImportModal: React.FC<BulkCargoImportModalProps> = ({
                         <div className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-slate-900/40 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
                           <select
                             id={`select-set-${cargo.tempId}`}
-                            defaultValue={VehicleSetType.LSSimples}
+                            defaultValue={VehicleSetType.Truck}
                             className="p-1.5 border rounded bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 font-medium"
                           >
                             {Object.values(VehicleSetType).map((st) => (

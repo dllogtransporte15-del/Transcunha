@@ -182,14 +182,20 @@ Seguem em anexo todos os documentos oficiais da sua viagem:
 Por favor, baixe e confira os arquivos anexados acima. O processo de pagamento do seu adiantamento já está em andamento no setor financeiro.`
   },
   advance_paid: {
-    name: 'Gatilho 4 - Comprovante de Adiantamento de Frete',
+    name: 'Gatilho 4 - Comprovante de Adiantamento',
     triggerEvent: 'shipment.advance_paid',
     bodyText: 
-`Adiantamento realizado com sucesso, {{nome_motorista}}! 💵✨
+`Adiantamento realizado com sucesso, {{nome_motorista}}! 💵✅
 
-O valor referente ao adiantamento do frete já foi creditado na sua conta. O comprovante de pagamento segue em anexo nesta mensagem.
+O pagamento referente ao adiantamento do seu frete já foi efetuado e o comprovante segue em anexo nesta mensagem.
 
-Seu embarque agora está atualizado e pronto para seguir viagem. Dirija com cuidado e mantenha a equipe informada sobre seu trajeto!`
+📋 Dados do Adiantamento:
+• Embarque: #{{numero_carga}}
+• Rota: {{origem}} → {{destino}}
+• Veículo: {{placa_veiculo}}
+• Valor do Adiantamento: R$ {{valor_adiantamento}}
+
+Seu embarque agora está atualizado e pronto para seguir viagem. Dirija com cuidado e nos mantenha informados sobre o seu trajeto!`
   },
   in_transit: {
     name: 'Gatilho 5A - Em Trânsito / Agendamento / Troca de NF-e',
@@ -331,6 +337,21 @@ function extractDocUrls(val: any): string[] {
   return [];
 }
 
+function detectAttachmentExtension(url: string): string {
+  const lower = String(url || '').toLowerCase();
+  if (lower.startsWith('data:application/pdf')) return 'pdf';
+  if (lower.startsWith('data:image/jpeg') || lower.startsWith('data:image/jpg')) return 'jpg';
+  if (lower.startsWith('data:image/png')) return 'png';
+  if (lower.startsWith('data:image/webp')) return 'webp';
+  const cleanPath = lower.split('?')[0].split('#')[0];
+  if (cleanPath.endsWith('.pdf')) return 'pdf';
+  if (cleanPath.endsWith('.jpeg')) return 'jpeg';
+  if (cleanPath.endsWith('.jpg')) return 'jpg';
+  if (cleanPath.endsWith('.png')) return 'png';
+  if (cleanPath.endsWith('.webp')) return 'webp';
+  return 'pdf';
+}
+
 /**
  * Localiza os arquivos anexados correspondentes a cada gatilho
  */
@@ -420,14 +441,25 @@ export function resolveTriggerAttachments(
       });
     }
   } else if (trigger === 'advance_paid') {
-    // Comprovante de Pagamento de Adiantamento
-    const advUrls = findUrlsByKeys(['comprovante de adiantamento', 'adiantamento', 'comprovante_adiantamento']);
+    // Comprovante de Pagamento de Adiantamento (prioriza chaves exatas do comprovante)
+    const exactAdvUrls = findUrlsByKeys([
+      'comprovante de adiantamento',
+      'comprovante_adiantamento',
+      'comprovante adiantamento',
+      'comprovante de pagamento de adiantamento'
+    ]);
+    const directAdvUrl = extractDocUrls((shipment as any).advancePaymentReceiptUrl);
+    const fallbackAdvUrls = exactAdvUrls.length === 0 && directAdvUrl.length === 0
+      ? findUrlsByKeys(['adiantamento'])
+      : [];
+    const advUrls = Array.from(new Set([...exactAdvUrls, ...directAdvUrl, ...fallbackAdvUrls]));
+
     if (advUrls.length > 0) {
       advUrls.forEach((url, i) => {
-        const isPdf = url.toLowerCase().includes('.pdf');
+        const ext = detectAttachmentExtension(url);
         attachments.push({
           url,
-          filename: `Comprovante_Adiantamento_${shipment.id}${i > 0 ? `_${i + 1}` : ''}.${isPdf ? 'pdf' : 'png'}`,
+          filename: `Comprovante_Adiantamento_${shipment.id}${i > 0 ? `_${i + 1}` : ''}.${ext}`,
           label: 'Comprovante de Adiantamento',
           documentType: 'Comprovante de Adiantamento'
         });
@@ -438,10 +470,10 @@ export function resolveTriggerAttachments(
     const balanceUrls = findUrlsByKeys(['comprovante de pagamento de saldo', 'comprovante de saldo', 'saldo', 'comprovante_saldo']);
     if (balanceUrls.length > 0) {
       balanceUrls.forEach((url, i) => {
-        const isPdf = url.toLowerCase().includes('.pdf');
+        const ext = detectAttachmentExtension(url);
         attachments.push({
           url,
-          filename: `Comprovante_Saldo_${shipment.id}${i > 0 ? `_${i + 1}` : ''}.${isPdf ? 'pdf' : 'png'}`,
+          filename: `Comprovante_Saldo_${shipment.id}${i > 0 ? `_${i + 1}` : ''}.${ext}`,
           label: 'Comprovante de Pagamento de Saldo',
           documentType: 'Comprovante de Pagamento de Saldo'
         });
@@ -503,9 +535,13 @@ export function buildInterpolatedMessage(
     destinatario: destinatario,
     status_atual: statusAtual,
     numero_carga: shipment.id,
-    placa_veiculo: shipment.horsePlate || '',
+    cte_numero: shipment.cteNumber || '',
+    placa_veiculo: shipment.horsePlate || 'Não informada',
     valor_frete: shipment.driverFreightValue ? shipment.driverFreightValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00',
-    valor_adiantamento: shipment.advanceValue ? shipment.advanceValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00',
+    valor_adiantamento: (() => {
+      const adv = Number(shipment.advanceValue ?? (shipment.documents as any)?.advance_value ?? 0);
+      return Number.isFinite(adv) && adv > 0 ? adv.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00';
+    })(),
     valor_saldo: shipment.netBalanceValue ? shipment.netBalanceValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '0,00',
     link_app: TRANSCUNHA_APP_DOWNLOAD_URL
   };
@@ -699,22 +735,26 @@ export async function dispatchShipmentWhatsAppTrigger(
     dispatchedCount++;
 
     // 7. Se houver anexos (CT-e, MDF-e, NF-e, Comprovantes de Adiantamento/Saldo), envia individualmente
+    let sentAttachmentsCount = 0;
+    const failedAttachments: string[] = [];
     if (attachments.length > 0) {
       for (let i = 0; i < attachments.length; i++) {
         const att = attachments[i];
         await new Promise(r => setTimeout(r, delayMs));
 
         try {
+          const isImgAtt = /\.(png|jpe?g|webp|gif)$/i.test(att.filename) || att.url.startsWith('data:image');
+          const attCaption = `📎 ${att.label} · Embarque #${shipment.id}`;
           const attRes = await enqueueAndDispatchMessage({
             phone: cleanPhone,
             recipientName: driverName,
-            renderedBody: `📎 ${att.label} - Embarque #${shipment.id}`,
+            renderedBody: attCaption,
             driverId: shipment.driverCpf || shipment.driverName,
             shipmentId: shipment.id,
             ruleId: matchedRule?.id,
             instanceKey: targetInstanceKey,
             idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:att:${i}:${att.filename}${idempotencySuffix}`,
-            mediaType: 'document',
+            mediaType: isImgAtt ? 'image' : 'document',
             mediaUrl: att.url,
             mediaFilename: att.filename,
             metadata: {
@@ -727,18 +767,30 @@ export async function dispatchShipmentWhatsAppTrigger(
           });
           if (attRes.status !== 'failed') {
             dispatchedCount++;
+            sentAttachmentsCount++;
+          } else {
+            failedAttachments.push(att.label);
+            console.warn(`[WhatsApp Automation] Falha no gateway ao enviar anexo ${att.filename}:`, attRes.error_message);
           }
         } catch (attErr) {
+          failedAttachments.push(att.label);
           console.warn(`[WhatsApp Automation] Falha ao enviar anexo ${att.filename}:`, attErr);
         }
       }
     }
 
+    const attachmentSummary =
+      sentAttachmentsCount > 0
+        ? ` + ${sentAttachmentsCount} anexo${sentAttachmentsCount > 1 ? 's' : ''}`
+        : failedAttachments.length > 0
+        ? ` (aviso: falha ao enviar anexo ${failedAttachments.join(', ')})`
+        : '';
+
     return {
       success: true,
       phone: cleanPhone,
       dispatchedItems: dispatchedCount,
-      message: `WhatsApp enviado com sucesso para ${driverName} (${dispatchedCount} envio${dispatchedCount > 1 ? 's' : ''}).`
+      message: `WhatsApp enviado com sucesso para ${driverName} (mensagem${attachmentSummary}).`
     };
   } catch (err: any) {
     console.error(`[WhatsApp Automation] Erro no gatilho ${trigger}:`, err);

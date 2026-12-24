@@ -529,10 +529,14 @@ export const DEFAULT_WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
     id: 'tpl_gate_4_advance_paid',
     name: 'Gatilho 4 - Comprovante de Adiantamento',
     trigger_event: 'shipment.advance_paid',
-    description: 'Disparado quando o adiantamento é efetuado e o operador avança a etapa anexando o comprovante.',
-    body_text: 'Adiantamento realizado com sucesso, {{nome_motorista}}! 💵✨\n\nO valor referente ao adiantamento do frete já foi creditado na sua conta. O comprovante de pagamento segue em anexo nesta mensagem.\n\nSeu embarque agora está atualizado e pronto para seguir viagem. Dirija com cuidado e mantenha a equipe informada sobre seu trajeto!',
+    description: 'Disparado na etapa Ag. Adiantamento ao anexar o comprovante e avançar, enviando o comprovante em anexo para o motorista.',
+    body_text: 'Adiantamento realizado com sucesso, {{nome_motorista}}! 💵✅\n\nO pagamento referente ao adiantamento do seu frete já foi efetuado e o comprovante segue em anexo nesta mensagem.\n\n📋 Dados do Adiantamento:\n• Embarque: #{{numero_carga}}\n• Rota: {{origem}} → {{destino}}\n• Veículo: {{placa_veiculo}}\n• Valor do Adiantamento: R$ {{valor_adiantamento}}\n\nSeu embarque agora está atualizado e pronto para seguir viagem. Dirija com cuidado e nos mantenha informados sobre o seu trajeto!',
     available_tags: [
       { tag: '{{nome_motorista}}', label: 'Nome do Motorista', example: 'Carlos', description: 'Primeiro nome do motorista' },
+      { tag: '{{numero_carga}}', label: 'Nº Embarque', example: 'SHP-1042', description: 'Código do embarque' },
+      { tag: '{{origem}}', label: 'Origem', example: 'Rio Verde, GO', description: 'Cidade de coleta' },
+      { tag: '{{destino}}', label: 'Destino', example: 'Uberlândia, MG', description: 'Cidade de entrega' },
+      { tag: '{{placa_veiculo}}', label: 'Placa do Veículo', example: 'ABC1D23', description: 'Placa do cavalo' },
       { tag: '{{valor_adiantamento}}', label: 'Valor Adiantamento', example: '3.500,00', description: 'Valor em R$ pago' }
     ],
     attachment_type: 'dynamic_voucher',
@@ -813,7 +817,7 @@ async function prepareMediaForEvolution(mediaUrl: string, filename?: string): Pr
         : 'document';
 
   let mimetype = isImage
-    ? 'image/png'
+    ? (/\.jpe?g(\?|$)/i.test(lowerName) ? 'image/jpeg' : /\.webp(\?|$)/i.test(lowerName) ? 'image/webp' : 'image/png')
     : isVideo
       ? 'video/mp4'
       : isAudio
@@ -1767,9 +1771,23 @@ export function sanitizeWhatsAppLocalContact(text: string): string {
     .trim();
 }
 
+const LEGACY_ADVANCE_TEMPLATE_BODY =
+  'Adiantamento realizado com sucesso, {{nome_motorista}}! 💵✨\n\nO valor referente ao adiantamento do frete já foi creditado na sua conta. O comprovante de pagamento segue em anexo nesta mensagem.\n\nSeu embarque agora está atualizado e pronto para seguir viagem. Dirija com cuidado e mantenha a equipe informada sobre seu trajeto!';
+
 function sanitizeTemplateLocalContact(tpl: WhatsAppTemplate): WhatsAppTemplate {
   if (!tpl?.body_text) return tpl;
-  const cleanedBody = sanitizeWhatsAppLocalContact(tpl.body_text);
+  let body = tpl.body_text;
+  // Atualiza automaticamente o texto legado padrão do Gatilho 4 (Ag. Adiantamento) para o novo padrão estruturado
+  if (
+    tpl.trigger_event === 'shipment.advance_paid' &&
+    body.trim() === LEGACY_ADVANCE_TEMPLATE_BODY
+  ) {
+    const updatedDefault = DEFAULT_WHATSAPP_TEMPLATES.find(d => d.trigger_event === 'shipment.advance_paid');
+    if (updatedDefault) {
+      body = updatedDefault.body_text;
+    }
+  }
+  const cleanedBody = sanitizeWhatsAppLocalContact(body);
   const cleanedTags = Array.isArray(tpl.available_tags)
     ? tpl.available_tags.filter(t => t.tag !== '{{contato_embarcador}}' && t.tag !== '{{contato_coleta}}')
     : tpl.available_tags;

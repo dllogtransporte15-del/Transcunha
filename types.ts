@@ -352,17 +352,17 @@ export interface DriverLocation {
 }
 
 export enum VehicleSetType {
-  LSSimples = "LS Simples",
-  LSTrucada = "LS Trucada",
-  Vanderleia = "Vanderleia",
-  Bitrem7e = "Bitrem 7e",
-  Bitrem8e = "Bitrem 8e",
-  Cavalo4e = "Cavalo 4e",
-  Carreta4e = "Carreta 4e",
-  Rodotrem3x3 = "Rodotrem (3x3)",
-  Rodotrem = "Rodotrem",
-  Truck = "Caminhão Truck",
-  Bitruck = "Bitruck",
+  Truck = "TRUCK (3 EIXOS - 14 TON)",
+  Bitruck = "BITRUCK (4 EIXOS - 20 TON)",
+  LSSimples = "LS SIMPLES (5 EIXOS - 26,5 TON)",
+  LSTrucada = "LS TRUCADA (6 EIXOS - 32 TON)",
+  Vanderleia = "VANDERLÉIA (6 EIXOS - 34 TON)",
+  Bitrem7e = "BITREM (7 EIXOS - 38 TON)",
+  Bitrem8e = "BITREM (8 EIXOS - 44 TON)",
+  Cavalo4e = "CAVALO 4E (7 EIXOS - 38 TON)",
+  Carreta4e = "CARRETA 4E (7 EIXOS - 40 TON)",
+  Rodotrem3x3 = "RODOTREM (3X3) (9 EIXOS - 50 TON)",
+  Rodotrem = "RODOTREM (9 EIXOS - 50 TON)",
 }
 
 export enum VehicleBodyType {
@@ -372,6 +372,94 @@ export enum VehicleBodyType {
   GradeBaixa = "Grade baixa",
   Tanque = "Tanque",
 }
+
+export const DEFAULT_ALLOWED_VEHICLE_SET_TYPES: VehicleSetType[] = [
+  VehicleSetType.LSTrucada,
+  VehicleSetType.Vanderleia,
+  VehicleSetType.Bitrem7e,
+  VehicleSetType.Bitrem8e,
+  VehicleSetType.Cavalo4e,
+  VehicleSetType.Carreta4e,
+  VehicleSetType.Rodotrem3x3,
+  VehicleSetType.Rodotrem,
+];
+
+export const createDefaultAllowedVehicleTypes = (): { setType: VehicleSetType; bodyTypes: VehicleBodyType[] }[] =>
+  DEFAULT_ALLOWED_VEHICLE_SET_TYPES.map(setType => ({
+    setType,
+    bodyTypes: [VehicleBodyType.Basculante, VehicleBodyType.Graneleiro],
+  }));
+
+const VEHICLE_SET_NORMALIZATION_MAP: Record<string, VehicleSetType> = {
+  'caminhao truck': VehicleSetType.Truck,
+  'truck': VehicleSetType.Truck,
+  'truck (3 eixos)': VehicleSetType.Truck,
+  'truck (3 eixos - 14 ton)': VehicleSetType.Truck,
+  'bitruck': VehicleSetType.Bitruck,
+  'bitruck (4 eixos)': VehicleSetType.Bitruck,
+  'bitruck (4 eixos - 20 ton)': VehicleSetType.Bitruck,
+  'ls simples': VehicleSetType.LSSimples,
+  'ls simples (5 eixos)': VehicleSetType.LSSimples,
+  'ls simples (5 eixos - 26,5 ton)': VehicleSetType.LSSimples,
+  'ls trucada': VehicleSetType.LSTrucada,
+  'ls trucada (6 eixos)': VehicleSetType.LSTrucada,
+  'ls trucada (6 eixos - 32 ton)': VehicleSetType.LSTrucada,
+  'vanderleia': VehicleSetType.Vanderleia,
+  'vanderleia (6 eixos)': VehicleSetType.Vanderleia,
+  'vanderleia (6 eixos - 34 ton)': VehicleSetType.Vanderleia,
+  'bitrem 7e': VehicleSetType.Bitrem7e,
+  'bitrem 7 eixos': VehicleSetType.Bitrem7e,
+  'bitrem (7 eixos)': VehicleSetType.Bitrem7e,
+  'bitrem (7 eixos - 38 ton)': VehicleSetType.Bitrem7e,
+  'bitrem 8e': VehicleSetType.Bitrem8e,
+  'bitrem 8 eixos': VehicleSetType.Bitrem8e,
+  'bitrem (8 eixos)': VehicleSetType.Bitrem8e,
+  'bitrem (8 eixos - 44 ton)': VehicleSetType.Bitrem8e,
+  'cavalo 4e': VehicleSetType.Cavalo4e,
+  'cavalo 4e (7 eixos)': VehicleSetType.Cavalo4e,
+  'cavalo 4e (7 eixos - 38 ton)': VehicleSetType.Cavalo4e,
+  'carreta 4e': VehicleSetType.Carreta4e,
+  'carreta 4e (7 eixos)': VehicleSetType.Carreta4e,
+  'carreta 4e (7 eixos - 40 ton)': VehicleSetType.Carreta4e,
+  'rodotrem (3x3)': VehicleSetType.Rodotrem3x3,
+  'rodotrem 3x3': VehicleSetType.Rodotrem3x3,
+  'rodotrem (3x3) (9 eixos)': VehicleSetType.Rodotrem3x3,
+  'rodotrem (3x3) (9 eixos - 50 ton)': VehicleSetType.Rodotrem3x3,
+  'rodotrem': VehicleSetType.Rodotrem,
+  'rodotrem (9 eixos)': VehicleSetType.Rodotrem,
+  'rodotrem (9 eixos - 50 ton)': VehicleSetType.Rodotrem,
+};
+
+export const normalizeVehicleSetType = (value?: string | null): VehicleSetType | undefined => {
+  if (!value) return undefined;
+  const trimmed = String(value).trim();
+  if (!trimmed) return undefined;
+  if ((Object.values(VehicleSetType) as string[]).includes(trimmed)) {
+    return trimmed as VehicleSetType;
+  }
+  const normalizedKey = trimmed
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  return VEHICLE_SET_NORMALIZATION_MAP[normalizedKey];
+};
+
+export const normalizeAllowedVehicleTypes = (
+  allowed?: { setType: string; bodyTypes: VehicleBodyType[] }[] | null
+): { setType: VehicleSetType; bodyTypes: VehicleBodyType[] }[] | undefined => {
+  if (!Array.isArray(allowed)) return undefined;
+  const merged = new Map<VehicleSetType, VehicleBodyType[]>();
+  for (const item of allowed) {
+    if (!item || !item.setType) continue;
+    const normalizedSet = (normalizeVehicleSetType(item.setType) || item.setType) as VehicleSetType;
+    const currentBodies = merged.get(normalizedSet) || [];
+    const incomingBodies = Array.isArray(item.bodyTypes) ? item.bodyTypes : [];
+    merged.set(normalizedSet, Array.from(new Set([...currentBodies, ...incomingBodies])));
+  }
+  return Array.from(merged.entries()).map(([setType, bodyTypes]) => ({ setType, bodyTypes }));
+};
 
 export interface Vehicle {
   id: string;
