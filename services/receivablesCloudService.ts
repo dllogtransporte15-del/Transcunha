@@ -385,47 +385,211 @@ export function isGroupedAtuaReceivable(record?: ReceivableInvoiceRecord | null)
 }
 
 /**
+ * Contexto opcional do embarque/cliente para validação estrita de vínculo (evita colisão de CT-e entre clientes/filiais diferentes)
+ */
+export interface ReceivableMatchContext {
+  clientName?: string;
+  clientCnpj?: string;
+  expectedAmount?: number;
+}
+
+const GENERIC_COMPANY_STOPWORDS = new Set([
+  'LTDA', 'SA', 'ME', 'EPP', 'EIRELI', 'CIA', 'IND', 'COM',
+  'COMERCIO', 'INDUSTRIA', 'TRANSPORTES', 'TRANSP', 'LOGISTICA',
+  'SERVICOS', 'SERVICO', 'DO', 'DA', 'DE', 'DOS', 'DAS', 'E', 'EM',
+  'FILIAL', 'MATRIZ', 'BRASIL', 'BRASILEIRA', 'GERAL', 'CLIENTE',
+  'ALIMENTOS', 'AGRO', 'AGRONEGOCIOS', 'AGRONEGOCIO', 'FERTILIZANTES', 'FER',
+  'PRODUTOS', 'DISTRIBUIDORA', 'IMPORTADORA', 'EXPORTADORA', 'GRUPO',
+  'SP', 'MG', 'GO', 'PR', 'RS', 'SC', 'MT', 'MS', 'BA', 'RJ', 'ES', 'TO', 'PA', 'DF',
+  'NAO', 'IDENTIFICADO', 'TOMADOR', 'PAGADOR', 'EMPRESA', 'ATUA'
+]);
+
+const MINIMAL_COMPANY_STOPWORDS = new Set([
+  'LTDA', 'SA', 'ME', 'EPP', 'EIRELI', 'DO', 'DA', 'DE', 'DOS', 'DAS', 'E', 'CLIENTE', 'GERAL', 'NAO', 'IDENTIFICADO', 'TOMADOR'
+]);
+
+function normalizeCnpjDigits(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length === 14 ? digits : '';
+}
+
+function extractDistinctivePartyTokens(name?: string | null): string[] {
+  const clean = String(name || '')
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/S\/A/g, ' SA ')
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!clean) return [];
+
+  const allTokens = clean.split(' ').filter(t => t.length >= 2);
+  const strictTokens = allTokens.filter(t => t.length >= 3 && !GENERIC_COMPANY_STOPWORDS.has(t));
+  if (strictTokens.length > 0) return strictTokens;
+
+  return allTokens.filter(t => t.length >= 3 && !MINIMAL_COMPANY_STOPWORDS.has(t));
+}
+
+/**
+ * Valida se duas partes (Cliente/Sacado de uma Fatura/Boleto vs Cliente Tomador de um Embarque/CT-e)
+ * são compatíveis por CNPJ (raiz 8 dígitos) ou tokens distintivos da Razão Social / Nome Fantasia.
+ * Impede vazamento de boleto/fatura entre clientes distintos (ex.: Avivar Alimentos × Organics).
+ */
+export function areReceivablePartiesCompatible(
+  aName?: string | null,
+  aCnpj?: string | null,
+  bName?: string | null,
+  bCnpj?: string | null
+): boolean {
+  const cnpjA = normalizeCnpjDigits(aCnpj);
+  const cnpjB = normalizeCnpjDigits(bCnpj);
+
+  // 1. Se ambos possuem CNPJ válido de 14 dígitos, compara a raiz (8 primeiros dígitos = mesma empresa/grupo)
+  if (cnpjA && cnpjB) {
+    return cnpjA.slice(0, 8) === cnpjB.slice(0, 8);
+  }
+
+  // 2. Compara tokens distintivos da Razão Social / Nome Fantasia
+  const tokensA = extractDistinctivePartyTokens(aName);
+  const tokensB = extractDistinctivePartyTokens(bName);
+
+  // Se um dos lados não possui identificação de cliente (ex.: legado sem clientName), não bloqueia
+  if (tokensA.length === 0 || tokensB.length === 0) {
+    return true;
+  }
+
+  // Match exato de token distintivo (ex.: "AVIVAR" == "AVIVAR", "ORGANICS" == "ORGANICS", "SUDOESTE" == "SUDOESTE")
+  const hasTokenMatch = tokensA.some(tA =>
+    tokensB.some(tB => {
+      if (tA === tB) return true;
+      // Suporta abreviação/truncamento de relatórios do Atua (ex.: "ORGANICS" vs "ORGAN" >= 5 chars)
+      if (tA.length >= 5 && tB.length >= 5 && (tA.startsWith(tB) || tB.startsWith(tA))) {
+        return true;
+      }
+      return false;
+    })
+  );
+
+  return hasTokenMatch;
+}
+
+/**
+ * Verifica se um registro de Fatura/Boleto pertence ao cliente informado no contexto.
+ */
+export function doesReceivableMatchClient(
+  record?: ReceivableInvoiceRecord | null,
+  context?: ReceivableMatchContext
+): boolean {
+  if (!record || !context) return true;
+  if (!context.clientName && !context.clientCnpj) return true;
+  if (!record.clientName && !record.clientCnpj) return true;
+  return areReceivablePartiesCompatible(
+    record.clientName,
+    record.clientCnpj,
+    context.clientName,
+    context.clientCnpj
+  );
+}
+
+/**
  * Encontra a entrada `{ key, record }` de Fatura/Boleto associada a um embarque ou CT-e,
- * suportando tanto registros 1:1 quanto títulos agrupados 1:N (`ctes[]` e `shipmentIds[]`).
+ * suportando tanto registros 1:1 quanto títulos agrupados 1:N (`ctes[]` e `shipmentIds[]`),
+ * com validação estrita de Cliente/CNPJ + número exato de CT-e + consistência de valor.
  */
 export function findReceivableEntry(
   invoicesMap: Record<string, ReceivableInvoiceRecord>,
   shipmentId?: string,
-  cteNumber?: string
+  cteNumber?: string,
+  context?: ReceivableMatchContext
 ): { key: string; record: ReceivableInvoiceRecord } | undefined {
   if (!invoicesMap || typeof invoicesMap !== 'object') return undefined;
 
+  const targetCtes = extractNormalizedCtes(cteNumber);
+
+  // 0ª passagem: registro 1:1 salvo diretamente na chave do shipmentId (prioridade máxima se cliente compatível)
   if (shipmentId) {
+    const directCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
     if (invoicesMap[shipmentId]) {
-      return { key: shipmentId, record: invoicesMap[shipmentId] };
+      directCandidates.push({ key: shipmentId, record: invoicesMap[shipmentId] });
     }
     const cteKey = `cte_${shipmentId}`;
     if (invoicesMap[cteKey]) {
-      return { key: cteKey, record: invoicesMap[cteKey] };
+      directCandidates.push({ key: cteKey, record: invoicesMap[cteKey] });
+    }
+    const validDirect = directCandidates.find(c => doesReceivableMatchClient(c.record, context));
+    if (validDirect) {
+      return validDirect;
     }
   }
 
-  const targetCtes = extractNormalizedCtes(cteNumber);
+  // Pontua candidatos para escolher o vínculo mais confiável em caso de múltiplos matches válidos
+  const scoreCandidate = (inv: ReceivableInvoiceRecord): number => {
+    let score = 0;
+    const isGrouped = isGroupedAtuaReceivable(inv);
+    const invCtes = getReceivableRecordCtes(inv);
+    if (shipmentId && inv.shipmentId === shipmentId && !isGrouped) score += 1000;
+    if (shipmentId && Array.isArray(inv.shipmentIds) && inv.shipmentIds.includes(shipmentId)) score += 300;
+    if (targetCtes.length > 0 && targetCtes.some(t => invCtes.includes(t))) score += 200;
 
-  // 1ª passagem: match direto por shipmentId ou shipmentIds[]
+    // Consistência de valor (muito forte em faturas individuais 1:1)
+    if (context?.expectedAmount && context.expectedAmount > 0 && invCtes.length <= 1) {
+      const invAmt = Number(inv.balanceAmount && inv.balanceAmount > 0 ? inv.balanceAmount : inv.amount) || 0;
+      if (invAmt > 0) {
+        const diff = Math.abs(invAmt - context.expectedAmount);
+        if (diff <= 1.0) score += 250;
+        else if (diff <= context.expectedAmount * 0.05) score += 80;
+      }
+    }
+
+    const docs = resolveReceivableDocs(inv);
+    if (docs.faturaPdfUrl && docs.boletoPdfUrl) score += 40;
+    else if (docs.faturaPdfUrl || docs.boletoPdfUrl) score += 20;
+
+    if (!isGrouped) score += 15;
+    return score;
+  };
+
+  // 1ª passagem: match direto por shipmentId ou shipmentIds[] COM validação estrita de cliente
+  const shipmentCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
   if (shipmentId) {
     for (const [key, inv] of Object.entries(invoicesMap)) {
       if (!inv) continue;
-      if (inv.shipmentId === shipmentId || (Array.isArray(inv.shipmentIds) && inv.shipmentIds.includes(shipmentId))) {
-        return { key, record: inv };
+      const matchesShip =
+        inv.shipmentId === shipmentId ||
+        (Array.isArray(inv.shipmentIds) && inv.shipmentIds.includes(shipmentId));
+      if (!matchesShip) continue;
+      if (!doesReceivableMatchClient(inv, context)) continue;
+
+      // Proteção extra: se o registro possui lista de CT-es e o embarque possui CT-e emitido, exige correspondência exata do CT-e
+      const invCtes = getReceivableRecordCtes(inv);
+      if (targetCtes.length > 0 && invCtes.length > 0 && !targetCtes.some(t => invCtes.includes(t))) {
+        continue;
       }
+
+      shipmentCandidates.push({ key, record: inv });
     }
   }
+  if (shipmentCandidates.length > 0) {
+    shipmentCandidates.sort((a, b) => scoreCandidate(b.record) - scoreCandidate(a.record));
+    return shipmentCandidates[0];
+  }
 
-  // 2ª passagem: match 1:N por número de CT-e normalizado em `ctes[]` ou `cteNumber`
+  // 2ª passagem: match 1:N por número EXATO de CT-e normalizado em `ctes[]` ou `cteNumber` + validação estrita de cliente
   if (targetCtes.length > 0) {
+    const cteCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
     for (const [key, inv] of Object.entries(invoicesMap)) {
       if (!inv) continue;
       const invCtes = getReceivableRecordCtes(inv);
       if (invCtes.length === 0) continue;
-      if (targetCtes.some(t => invCtes.includes(t))) {
-        return { key, record: inv };
-      }
+      if (!targetCtes.some(t => invCtes.includes(t))) continue;
+      if (!doesReceivableMatchClient(inv, context)) continue;
+      cteCandidates.push({ key, record: inv });
+    }
+    if (cteCandidates.length > 0) {
+      cteCandidates.sort((a, b) => scoreCandidate(b.record) - scoreCandidate(a.record));
+      return cteCandidates[0];
     }
   }
 
@@ -438,9 +602,10 @@ export function findReceivableEntry(
 export function findReceivableRecord(
   invoicesMap: Record<string, ReceivableInvoiceRecord>,
   shipmentId?: string,
-  cteNumber?: string
+  cteNumber?: string,
+  context?: ReceivableMatchContext
 ): ReceivableInvoiceRecord | undefined {
-  return findReceivableEntry(invoicesMap, shipmentId, cteNumber)?.record;
+  return findReceivableEntry(invoicesMap, shipmentId, cteNumber, context)?.record;
 }
 
 /**
@@ -490,6 +655,7 @@ export function upsertAtuaReceivablesBatch(params: {
   currentInvoicesMap: Record<string, ReceivableInvoiceRecord>;
   titles: AtuaReceivableUpsertItem[];
   cteToShipmentIds: Map<string, string[]>;
+  shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string }>;
 }): {
   nextInvoicesMap: Record<string, ReceivableInvoiceRecord>;
   deletedKeys: string[];
@@ -497,7 +663,7 @@ export function upsertAtuaReceivablesBatch(params: {
   updatedCount: number;
   linkedShipmentsCount: number;
 } {
-  const { currentInvoicesMap, titles, cteToShipmentIds } = params;
+  const { currentInvoicesMap, titles, cteToShipmentIds, shipmentMetaMap } = params;
   const nextInvoicesMap: Record<string, ReceivableInvoiceRecord> = { ...currentInvoicesMap };
   const deletedKeys: string[] = [];
   const nowIso = new Date().toISOString();
@@ -517,23 +683,33 @@ export function upsertAtuaReceivablesBatch(params: {
   let updatedCount = 0;
   const linkedShipmentSet = new Set<string>();
 
+  const isShipmentCompatibleWithTitle = (sid: string, titleClientName?: string): boolean => {
+    if (!shipmentMetaMap || !titleClientName) return true;
+    const meta = shipmentMetaMap.get(sid);
+    if (!meta) return true;
+    return areReceivablePartiesCompatible(titleClientName, undefined, meta.clientName, meta.clientCnpj);
+  };
+
   for (const title of titles) {
     const lookupKey = title.canonicalKey || normalizeInvoiceLookupKey(title.invoiceDisplayNumber, title.installment);
     const canonicalMapKey = `atua_fat_${lookupKey}`;
 
-    // Resolve todos os shipmentIds correspondentes aos CT-es da fatura (vínculo 1:N)
+    // Resolve apenas shipmentIds correspondentes aos CT-es da fatura CUJO CLIENTE seja compatível com o Sacado/Pagador do título
     const matchedShipmentIds = new Set<string>();
     const normalizedCtes = Array.from(new Set((title.ctes || []).map(c => c.trim()).filter(Boolean)));
     for (const cte of normalizedCtes) {
       const ids = cteToShipmentIds.get(cte) || [];
       ids.forEach(id => {
+        if (!isShipmentCompatibleWithTitle(id, title.clientName)) return;
         matchedShipmentIds.add(id);
         linkedShipmentSet.add(id);
       });
     }
 
-    // Procura registros existentes com a mesma Nr. Fatura (+ parcela)
-    const existingMatches = existingByInvoiceKey.get(lookupKey) || [];
+    // Procura registros existentes com a mesma Nr. Fatura (+ parcela) e cliente compatível
+    const existingMatches = (existingByInvoiceKey.get(lookupKey) || []).filter(m =>
+      areReceivablePartiesCompatible(title.clientName, undefined, m.record.clientName, m.record.clientCnpj)
+    );
     const primaryExisting =
       existingMatches.find(m => m.key === canonicalMapKey) ||
       existingMatches[0];
@@ -558,9 +734,14 @@ export function upsertAtuaReceivablesBatch(params: {
           : title.modality;
 
       const mergedCtes = Array.from(new Set([...getReceivableRecordCtes(prev), ...normalizedCtes]));
-      const mergedShipmentIds = Array.from(new Set([
+      // Filtra eventuais shipmentIds legados de clientes incompatíveis (limpeza automática de vínculos cruzados)
+      const sanitizedPrevShipmentIds = [
         ...(prev.shipmentIds || []),
         ...(prev.shipmentId ? [prev.shipmentId] : []),
+      ].filter(sid => isShipmentCompatibleWithTitle(sid, title.clientName || prev.clientName));
+
+      const mergedShipmentIds = Array.from(new Set([
+        ...sanitizedPrevShipmentIds,
         ...Array.from(matchedShipmentIds),
       ]));
 

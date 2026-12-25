@@ -10,6 +10,7 @@ export interface TranscunhaSpreadsheetRow {
   cteHoras: string;
   dataHoraEmissao?: string;
   jaFaturado: string;
+  numeroFatura?: string;
   dataVencimento: string;
   formaPagamento: string;
   dataPagamento: string;

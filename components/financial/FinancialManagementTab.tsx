@@ -502,8 +502,19 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         refLucroOperacionalEtapa2 += Number((exp.netProfit || 0).toFixed(2));
       }
 
-      // Verifica fatura/boleto vinculado no Contas a Receber (base unificada 1:1 e 1:N)
-      const recRecord = findReceivableRecord(receivablesMap, s.id, cteVal);
+      const clientObj = cargo?.clientId ? clientMap.get(cargo.clientId) : undefined;
+      const shipmentClientName =
+        (s.documents as any)?.cte_tomador ||
+        clientObj?.nomeFantasia ||
+        clientObj?.razaoSocial ||
+        'Cliente Tomador';
+
+      // Verifica fatura/boleto vinculado no Contas a Receber (base unificada 1:1 e 1:N com validação estrita de cliente)
+      const recRecord = findReceivableRecord(receivablesMap, s.id, cteVal, {
+        clientName: shipmentClientName,
+        clientCnpj: clientObj?.cnpj,
+        expectedAmount: grossRev,
+      });
       const isGroupedParent = isGroupedAtuaReceivable(recRecord);
       if (isGroupedParent && recRecord) {
         const grpId = recRecord.id || recRecord.invoiceNumber;
@@ -531,13 +542,7 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         ? Number(recRecord.balanceAmount)
         : (recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : 0);
       const amount = recEffectiveAmount > 0 ? recEffectiveAmount : grossRev;
-      const clientObj = cargo?.clientId ? clientMap.get(cargo.clientId) : undefined;
-      const clientName =
-        (isGroupedParent && recRecord?.clientName) ||
-        (s.documents as any)?.cte_tomador ||
-        clientObj?.nomeFantasia ||
-        clientObj?.razaoSocial ||
-        'Cliente Tomador';
+      const clientName = (isGroupedParent && recRecord?.clientName) || shipmentClientName;
 
       // Classifica com precisão Boleto vs Fatura/Depósito conforme os documentos/modalidade sincronizados
       const clientMethodUpper = String(clientObj?.paymentMethod || 'BOLETO').toUpperCase();

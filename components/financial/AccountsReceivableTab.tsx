@@ -53,6 +53,7 @@ import {
   extractDataFromInvoiceFile,
 } from '../../utils/invoiceExtractionService';
 import {
+  areReceivablePartiesCompatible,
   fetchRemoteReceivablesState,
   saveRemoteReceivablesState,
   uploadReceivableInvoiceAttachment,
@@ -218,6 +219,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     cteAmount?: number;
     modality?: ReceivableBillingModality;
     amountMatches?: boolean;
+    clientMismatchWarning?: string;
     message: string;
   } | null>(null);
   const [formInvoiceNotes, setFormInvoiceNotes] = useState('');
@@ -355,9 +357,9 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return { currentMonthPrefix: curPrefix, lastMonthPrefix: lastPrefix };
   }, []);
 
-  // Índice rápido de CT-e -> Embarques (para exibição e links rápidos em títulos 1:N)
+  // Índice rápido de CT-e -> Embarques (com cliente e CNPJ para validação estrita em títulos 1:N)
   const shipmentsByNormCte = useMemo(() => {
-    const map = new Map<string, Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string }>>();
+    const map = new Map<string, Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string; clientCnpj?: string }>>();
     const cargosMap = new Map((cargos || []).map(c => [c.id, c]));
     const clientsMap = new Map((clients || []).map(cl => [cl.id, cl]));
     for (const s of shipments || []) {
@@ -366,12 +368,16 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       if (norms.length === 0) continue;
       const cargo = s.cargoId ? cargosMap.get(s.cargoId) : undefined;
       const client = cargo?.clientId ? clientsMap.get(cargo.clientId) : undefined;
-      const cName = client?.nomeFantasia || client?.razaoSocial || 'Cliente';
+      const cName =
+        (s.documents as any)?.cte_tomador ||
+        client?.nomeFantasia ||
+        client?.razaoSocial ||
+        'Cliente';
       const url = getShipmentCteFileUrl(s);
       for (const n of norms) {
         const list = map.get(n) || [];
         if (!list.some(item => item.shipmentId === s.id)) {
-          list.push({ shipmentId: s.id, cteNumber: cteRaw, cteUrl: url, clientName: cName });
+          list.push({ shipmentId: s.id, cteNumber: cteRaw, cteUrl: url, clientName: cName, clientCnpj: client?.cnpj });
         }
         map.set(n, list);
       }
@@ -394,7 +400,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       receivableAmount: number;
       status: 'Pendente' | 'Recebido' | 'Atrasado';
       ctes: string[];
-      linkedShipments: Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string }>;
+      linkedShipments: Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string; clientCnpj?: string }>;
       bankNumber?: string;
       installment?: string;
       portador?: string;
@@ -407,10 +413,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       seenIds.add(dedupId);
 
       const ctes = getReceivableRecordCtes(inv);
-      const linkedShipmentsMap = new Map<string, { shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string }>();
+      const linkedShipmentsMap = new Map<string, { shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string; clientCnpj?: string }>();
       for (const cte of ctes) {
         const matches = shipmentsByNormCte.get(cte) || [];
-        matches.forEach(m => linkedShipmentsMap.set(m.shipmentId, m));
+        matches
+          .filter(m => areReceivablePartiesCompatible(inv.clientName, inv.clientCnpj, m.clientName, m.clientCnpj))
+          .forEach(m => linkedShipmentsMap.set(m.shipmentId, m));
       }
 
       const effectiveDue = normalizeDateToYmd(inv.dueDate) || todayStr;
@@ -445,16 +453,21 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return results.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
   }, [invoicesMap, cteStatusOverrides, paymentDates, shipmentsByNormCte, todayStr]);
 
-  // Conjunto de embarques/CT-es já cobertos por títulos 1:N (evita dupla contagem na visão consolidada "Todos")
+  // Conjunto de embarques/CT-es já cobertos por títulos 1:N (com filtro estrito por cliente para evitar ocultar CT-e homônimo de outro cliente)
   const coveredByAtuaGroup = useMemo(() => {
     const shipmentIds = new Set<string>();
-    const ctes = new Set<string>();
+    const cteClientPairs: Array<{ cte: string; clientName?: string; clientCnpj?: string }> = [];
     for (const grp of atuaGroupReceivables) {
-      grp.ctes.forEach(c => ctes.add(c));
+      grp.ctes.forEach(c =>
+        cteClientPairs.push({
+          cte: c,
+          clientName: grp.invoice.clientName || grp.clientName,
+          clientCnpj: grp.invoice.clientCnpj,
+        })
+      );
       grp.linkedShipments.forEach(ls => shipmentIds.add(ls.shipmentId));
-      (grp.invoice.shipmentIds || []).forEach(sid => shipmentIds.add(sid));
     }
-    return { shipmentIds, ctes };
+    return { shipmentIds, cteClientPairs };
   }, [atuaGroupReceivables]);
 
   // 1. Processar CT-es como Contas a Receber por Cliente
@@ -474,7 +487,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         const client = cargo?.clientId ? clientsMap.get(cargo.clientId) : undefined;
         const cteFile = getShipmentCteFileUrl(s);
         const cteNum = s.cteNumber || 'S/N';
-        const clientDisplayName = client?.nomeFantasia || client?.razaoSocial || 'Cliente não identificado';
+        const clientDisplayName =
+          (s.documents as any)?.cte_tomador ||
+          client?.nomeFantasia ||
+          client?.razaoSocial ||
+          'Cliente não identificado';
         const clientId = client?.id || cargo?.clientId || '';
 
         const ton = Number(s.shipmentTonnage) || 0;
@@ -486,7 +503,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         const dateVal = normalizeDateToYmd(getShipmentEffectiveDate(s)) || normalizeDateToYmd(s.scheduledDate) || normalizeDateToYmd(s.createdAt) || todayStr;
         const rawEmission = getShipmentCteEmissionDate(s);
         const emissionDate = normalizeDateToYmd(rawEmission) || dateVal;
-        const linkedEntry = findReceivableEntry(invoicesMap, s.id, cteNum);
+        const linkedEntry = findReceivableEntry(invoicesMap, s.id, cteNum, {
+          clientName: clientDisplayName,
+          clientCnpj: client?.cnpj,
+          expectedAmount: companyFreightTotal,
+        });
         const linkedInv = linkedEntry?.record;
         const normalizedInvDue = normalizeDateToYmd(linkedInv?.dueDate);
         const effectiveDueDate = normalizedInvDue || dateVal;
@@ -564,14 +585,15 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     const updatedPaymentDates = { ...paymentDates };
     const deletedPayKeys: string[] = [];
 
-    // Reúne todas as chaves afetadas (título pai 1:N + todos os embarques vinculados)
+    // Reúne todas as chaves afetadas (título pai 1:N + embarques vinculados do MESMO cliente)
     const affectedKeys = new Set<string>([targetKey]);
     if (linkedRecord) {
       if (linkedRecord.id) affectedKeys.add(linkedRecord.id);
       if (linkedRecord.shipmentId) affectedKeys.add(linkedRecord.shipmentId);
-      (linkedRecord.shipmentIds || []).forEach(sid => affectedKeys.add(sid));
       for (const cte of getReceivableRecordCtes(linkedRecord)) {
-        (shipmentsByNormCte.get(cte) || []).forEach(m => affectedKeys.add(m.shipmentId));
+        (shipmentsByNormCte.get(cte) || [])
+          .filter(m => areReceivablePartiesCompatible(linkedRecord.clientName, linkedRecord.clientCnpj, m.clientName, m.clientCnpj))
+          .forEach(m => affectedKeys.add(m.shipmentId));
       }
     }
 
@@ -611,10 +633,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
   };
 
-  // Confirmar Importação do Relatório Analítico do Atua (Upsert inteligente 1:N)
+  // Confirmar Importação do Relatório Analítico do Atua (Upsert inteligente 1:N com validação estrita de cliente)
   const handleConfirmAtuaImport = async (
     selectedTitles: AtuaReceivableTitle[],
-    cteToShipmentIds: Map<string, string[]>
+    cteToShipmentIds: Map<string, string[]>,
+    shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string }>
   ) => {
     setIsImportingAtua(true);
     setCloudSyncError(null);
@@ -623,6 +646,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         currentInvoicesMap: invoicesMap,
         titles: selectedTitles,
         cteToShipmentIds,
+        shipmentMetaMap,
       });
 
       if (!isDemoUser(currentUser)) {
@@ -828,16 +852,26 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
     if (activeSection === 'all' || activeSection === 'cte') {
       filteredCtes.forEach(cte => {
-        // Na visão consolidada "Todos", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N do Atua
+        // Na visão consolidada "Todos", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N do MESMO cliente
         if (activeSection === 'all') {
           const normCtes = extractNormalizedCtes(cte.cteNumber);
           const isCovered =
             coveredByAtuaGroup.shipmentIds.has(cte.shipmentId) ||
-            normCtes.some(n => coveredByAtuaGroup.ctes.has(n));
+            normCtes.some(n =>
+              coveredByAtuaGroup.cteClientPairs.some(
+                pair =>
+                  pair.cte === n &&
+                  areReceivablePartiesCompatible(pair.clientName, pair.clientCnpj, cte.clientName, cte.clientCnpj)
+              )
+            );
           if (isCovered) return;
         }
 
-        const inv = cte.linkedInvoice || findReceivableRecord(invoicesMap, cte.shipmentId, cte.cteNumber);
+        const inv = cte.linkedInvoice || findReceivableRecord(invoicesMap, cte.shipmentId, cte.cteNumber, {
+          clientName: cte.clientName,
+          clientCnpj: cte.clientCnpj,
+          expectedAmount: cte.receivableAmount,
+        });
         list.push({
           id: cte.id,
           kind: 'cte',
@@ -1060,14 +1094,17 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     setFormBillingModality(nextModality);
     setFormPaymentMethod(nextModality);
 
-    // Leitura automática do PDF/Imagem (Vencimento, Valor, Linha Digitável)
+    // Leitura automática do PDF/Imagem (Nº Fatura, Vencimento, Valor, Linha Digitável, Pagador)
     setIsExtractingDoc(kind);
     try {
       let extractedDue: string | undefined;
       let extractedAmount: number | undefined;
       let extractedIssue: string | undefined;
       let extractedBarcode: string | undefined;
+      let extractedFaturaNum: string | undefined;
       let extractedDocNum: string | undefined;
+      let extractedPayerName: string | undefined;
+      let extractedPayerCnpj: string | undefined;
 
       if (kind === 'boleto') {
         const boletoData = await extractDataFromBoletoFile(file);
@@ -1075,15 +1112,23 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         extractedAmount = boletoData.payableAmount;
         extractedIssue = boletoData.issueDate;
         extractedBarcode = boletoData.digitableLine;
-        extractedDocNum = boletoData.documentNumber;
+        extractedFaturaNum = boletoData.faturaNumber;
+        extractedDocNum = boletoData.faturaNumber || boletoData.documentNumber;
+        extractedPayerName = boletoData.payerName;
+        extractedPayerCnpj = boletoData.payerCnpjCpf;
 
-        if (!extractedDue || extractedAmount === undefined) {
+        if (!extractedDue || extractedAmount === undefined || !extractedFaturaNum) {
           const invFallback = await extractDataFromInvoiceFile(file).catch(() => null);
           if (invFallback) {
             if (!extractedDue && invFallback.dueDate) extractedDue = invFallback.dueDate;
             if (extractedAmount === undefined) extractedAmount = invFallback.payableAmount ?? invFallback.totalAmount;
             if (!extractedIssue && invFallback.issueDate) extractedIssue = invFallback.issueDate;
-            if (!extractedDocNum && invFallback.invoiceNumber) extractedDocNum = invFallback.invoiceNumber;
+            if (!extractedFaturaNum && invFallback.faturaNumber) extractedFaturaNum = invFallback.faturaNumber;
+            if (!extractedDocNum && (invFallback.faturaNumber || invFallback.invoiceNumber)) {
+              extractedDocNum = invFallback.faturaNumber || invFallback.invoiceNumber;
+            }
+            if (!extractedPayerName && invFallback.payerName) extractedPayerName = invFallback.payerName;
+            if (!extractedPayerCnpj && invFallback.payerCnpjCpf) extractedPayerCnpj = invFallback.payerCnpjCpf;
           }
         }
       } else {
@@ -1091,7 +1136,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         extractedDue = invData?.dueDate;
         extractedAmount = invData?.payableAmount ?? invData?.totalAmount;
         extractedIssue = invData?.issueDate;
-        extractedDocNum = invData?.invoiceNumber;
+        extractedFaturaNum = invData?.faturaNumber;
+        extractedDocNum = invData?.faturaNumber || invData?.invoiceNumber;
+        extractedPayerName = invData?.payerName;
+        extractedPayerCnpj = invData?.payerCnpjCpf;
 
         // Muitas faturas de transporte trazem também vencimento/linha digitável no padrão boleto
         if (!extractedDue || extractedAmount === undefined) {
@@ -1103,7 +1151,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             }
             if (!extractedIssue && boletoComplement.issueDate) extractedIssue = boletoComplement.issueDate;
             if (!extractedBarcode && boletoComplement.digitableLine) extractedBarcode = boletoComplement.digitableLine;
-            if (!extractedDocNum && boletoComplement.documentNumber) extractedDocNum = boletoComplement.documentNumber;
+            if (!extractedFaturaNum && boletoComplement.faturaNumber) extractedFaturaNum = boletoComplement.faturaNumber;
+            if (!extractedDocNum && (boletoComplement.faturaNumber || boletoComplement.documentNumber)) {
+              extractedDocNum = boletoComplement.faturaNumber || boletoComplement.documentNumber;
+            }
+            if (!extractedPayerName && boletoComplement.payerName) extractedPayerName = boletoComplement.payerName;
+            if (!extractedPayerCnpj && boletoComplement.payerCnpjCpf) extractedPayerCnpj = boletoComplement.payerCnpjCpf;
           }
         }
       }
@@ -1117,8 +1170,29 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       if (extractedBarcode && !formBarcode) {
         setFormBarcode(extractedBarcode);
       }
-      if (extractedDocNum && !formInvoiceNumber.trim()) {
-        setFormInvoiceNumber(kind === 'fatura' && !/^fat/i.test(extractedDocNum) ? `FAT-${extractedDocNum}` : extractedDocNum);
+
+      // Quando o PDF traz explicitamente "Nº FATURA" (ex: 99), atualiza o Nº da Fatura corretamente
+      // (evita ficar preso a um número sugerido ou de fatura agrupada antiga)
+      const formattedExtractedFat = extractedFaturaNum
+        ? (/^fat/i.test(extractedFaturaNum) ? extractedFaturaNum : `FAT-${extractedFaturaNum}`)
+        : extractedDocNum
+        ? (kind === 'fatura' && !/^fat/i.test(extractedDocNum) ? `FAT-${extractedDocNum}` : extractedDocNum)
+        : undefined;
+
+      if (formattedExtractedFat) {
+        if (extractedFaturaNum || kind === 'fatura' || !formInvoiceNumber.trim()) {
+          setFormInvoiceNumber(formattedExtractedFat);
+        }
+      }
+
+      // Validação de compatibilidade de Cliente/Pagador lido no PDF vs lançamento atual
+      let clientMismatchWarning: string | undefined;
+      if ((extractedPayerName || extractedPayerCnpj) && invoiceTargetItem) {
+        const targetClientName = invoiceTargetItem.clientName;
+        const targetClientCnpj = invoiceTargetItem.originalItem?.clientCnpj;
+        if (!areReceivablePartiesCompatible(extractedPayerName, extractedPayerCnpj, targetClientName, targetClientCnpj)) {
+          clientMismatchWarning = `Divergência de Cliente/Pagador: o PDF indica "${extractedPayerName || extractedPayerCnpj}", mas este lançamento pertence a "${targetClientName}". Confira antes de salvar!`;
+        }
       }
 
       const cteAmt = Number(invoiceTargetItem?.receivableAmount || 0);
@@ -1131,6 +1205,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       }
 
       const parts: string[] = [];
+      if (formattedExtractedFat) parts.push(`Fatura: ${formattedExtractedFat}`);
       if (extractedDue) parts.push(`Vencimento: ${new Date(extractedDue + 'T00:00:00').toLocaleDateString('pt-BR')}`);
       if (extractedAmount !== undefined && extractedAmount > 0) parts.push(`Valor: ${formatBrl(extractedAmount)}`);
       parts.push(`Modalidade: ${nextModality}`);
@@ -1142,7 +1217,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         cteAmount: cteAmt > 0 ? cteAmt : undefined,
         modality: nextModality,
         amountMatches,
-        message: extractedDue || (extractedAmount && extractedAmount > 0)
+        clientMismatchWarning,
+        message: extractedDue || (extractedAmount && extractedAmount > 0) || formattedExtractedFat
           ? `Leitura automática (${kind === 'boleto' ? 'Boleto' : 'Fatura'}): ${parts.join(' • ')}`
           : `${kind === 'boleto' ? 'Boleto' : 'Fatura'} anexado (${nextModality}). Confira vencimento e valor manualmente.`,
       });
@@ -1165,9 +1241,22 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     try {
       const parsedAmt = parseBrazilianCurrency(formInvoiceAmount) || invoiceTargetItem.receivableAmount;
       const existingInv: CteInvoice | undefined = invoiceTargetItem.invoice;
+      const enteredInvNumNorm = formInvoiceNumber.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const existingInvNumNorm = String(existingInv?.invoiceNumber || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      // Se estamos editando um CT-e individual e o operador informou/extraiu um Nº de Fatura diferente
+      // de uma fatura agrupada Atua antiga (ex.: FAT-99 em vez de FAT-2156), grava como registro individual 1:1 do CT-e
+      const isDetachingToIndividualCte = Boolean(
+        invoiceTargetItem.kind === 'cte' &&
+        existingInv &&
+        isGroupedAtuaReceivable(existingInv) &&
+        enteredInvNumNorm &&
+        existingInvNumNorm &&
+        enteredInvNumNorm !== existingInvNumNorm
+      );
       const isEditingGroupedParent = Boolean(
-        invoiceTargetItem.kind === 'atua_group' ||
-        (existingInv && isGroupedAtuaReceivable(existingInv))
+        !isDetachingToIndividualCte &&
+        (invoiceTargetItem.kind === 'atua_group' ||
+          (existingInv && isGroupedAtuaReceivable(existingInv)))
       );
       const itemKey =
         invoiceTargetItem.kind === 'atua_group'
@@ -1256,22 +1345,28 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       );
 
       const newInvoice: CteInvoice = {
-        ...(existingInv || {}),
-        id: existingInv?.id || (isEditingGroupedParent ? String(itemKey) : `inv_${Date.now()}`),
+        ...(isDetachingToIndividualCte ? {} : (existingInv || {})),
+        id: isDetachingToIndividualCte
+          ? `inv_${Date.now()}`
+          : (existingInv?.id || (isEditingGroupedParent ? String(itemKey) : `inv_${Date.now()}`)),
         shipmentId: isEditingGroupedParent
           ? existingInv?.shipmentId
           : (invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.shipmentId : undefined),
         cteNumber: isEditingGroupedParent
           ? existingInv?.cteNumber
           : (invoiceTargetItem.kind === 'cte' ? invoiceTargetItem.originalItem.cteNumber : undefined),
-        ctes: existingInv?.ctes,
-        shipmentIds: existingInv?.shipmentIds,
-        bankNumber: existingInv?.bankNumber,
-        installment: existingInv?.installment,
-        portador: existingInv?.portador,
-        atuaReportType: existingInv?.atuaReportType,
-        atuaImportedAt: existingInv?.atuaImportedAt,
-        rawCtesObservation: existingInv?.rawCtesObservation,
+        ctes: isDetachingToIndividualCte
+          ? (invoiceTargetItem.originalItem?.cteNumber ? extractNormalizedCtes(invoiceTargetItem.originalItem.cteNumber) : undefined)
+          : existingInv?.ctes,
+        shipmentIds: isDetachingToIndividualCte
+          ? (invoiceTargetItem.originalItem?.shipmentId ? [invoiceTargetItem.originalItem.shipmentId] : undefined)
+          : existingInv?.shipmentIds,
+        bankNumber: isDetachingToIndividualCte ? undefined : existingInv?.bankNumber,
+        installment: isDetachingToIndividualCte ? '1/1' : existingInv?.installment,
+        portador: isDetachingToIndividualCte ? undefined : existingInv?.portador,
+        atuaReportType: isDetachingToIndividualCte ? 'manual' : existingInv?.atuaReportType,
+        atuaImportedAt: isDetachingToIndividualCte ? undefined : existingInv?.atuaImportedAt,
+        rawCtesObservation: isDetachingToIndividualCte ? undefined : existingInv?.rawCtesObservation,
         transactionId: invoiceTargetItem.kind === 'manual' ? invoiceTargetItem.originalItem.id : existingInv?.transactionId,
         invoiceNumber: formInvoiceNumber.trim() || `FAT-${Date.now().toString().slice(-4)}`,
         issueDate: formIssueDate || todayStr,
@@ -2523,21 +2618,30 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                   </div>
                 </div>
 
-                {/* Banner de resultado da leitura automática + validação com valor do CT-e */}
+                {/* Banner de resultado da leitura automática + validação com valor do CT-e e Cliente */}
                 {extractionFeedback && (
                   <div className={`p-2.5 rounded-xl border text-[11px] flex flex-col gap-1 ${
-                    extractionFeedback.amountMatches === false
+                    extractionFeedback.clientMismatchWarning
+                      ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-200'
+                      : extractionFeedback.amountMatches === false
                       ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
                       : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
                   }`}>
                     <div className="flex items-center gap-1.5 font-bold">
-                      {extractionFeedback.amountMatches === false ? (
+                      {extractionFeedback.clientMismatchWarning ? (
+                        <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      ) : extractionFeedback.amountMatches === false ? (
                         <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                       ) : (
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                       )}
                       <span>{extractionFeedback.message}</span>
                     </div>
+                    {extractionFeedback.clientMismatchWarning && (
+                      <span className="text-[10px] text-rose-800 dark:text-rose-300 font-bold">
+                        ⛔ {extractionFeedback.clientMismatchWarning}
+                      </span>
+                    )}
                     {extractionFeedback.amountMatches === true && extractionFeedback.cteAmount && (
                       <span className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
                         ✓ Valor conferido e compatível com o CT-e vinculado ({formatBrl(extractionFeedback.cteAmount)}).

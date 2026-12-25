@@ -10,11 +10,14 @@ if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions && !pdfjsLib.G
 
 export interface ExtractedInvoiceData {
   invoiceNumber?: string;
+  faturaNumber?: string; // Nº explícito do campo "Nº FATURA" / "FATURA Nº" (prioridade máxima em faturas de transporte)
   series?: string;
   totalAmount?: number;
   payableAmount?: number;
   supplierName?: string;
   supplierCnpjCpf?: string;
+  payerName?: string;
+  payerCnpjCpf?: string;
   issueDate?: string; // YYYY-MM-DD
   dueDate?: string;   // YYYY-MM-DD
   accessKey?: string;
@@ -287,11 +290,94 @@ export function detectInvoiceNature(
 }
 
 /**
+ * Extrai especificamente o número do campo "Nº FATURA" / "FATURA Nº" / "NÚMERO DA FATURA"
+ * de PDFs individuais de Fatura de Transporte ou Boletos (ex.: "Nº FATURA: 99" → "99").
+ * Evita capturar IDs de faturas agrupadas, números de endereço ou chaves de acesso de CT-es listados no corpo.
+ */
+export function extractExplicitFaturaNumber(text?: string | null): string | undefined {
+  if (!text) return undefined;
+  const normalized = text.replace(/\u00A0/g, ' ');
+
+  const faturaPatterns = [
+    // Padrões mais explícitos: "Nº FATURA: 99", "N° FATURA 99", "Nr. Fatura: 99", "N. FATURA 000099"
+    /(?:N[º°o\.]|NR\.?|N[ÚU]MERO)\s*(?:DA\s+)?FATURA\s*[:.\-#\s]*0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
+    // "FATURA Nº: 99", "FATURA DE TRANSPORTE Nº 99", "FATURA N. 99"
+    /\bFATURA(?:\s+DE\s+TRANSPORTE)?\s*(?:N[º°o\.]|NR\.?|N[ÚU]MERO)\s*[:.\-#\s]*0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
+    // Quebra de linha entre rótulo e valor: "Nº FATURA\n99" ou "FATURA Nº\n0099"
+    /(?:N[º°o\.]\s*(?:DA\s+)?FATURA|FATURA\s*N[º°o\.]|N[ÚU]MERO\s+DA\s+FATURA)[\s\r\n]+0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
+    // "FATURA / DUPLICATA Nº 99" ou "FATURA: 99" ou "FAT-99"
+    /\b(?:FATURA\s*\/\s*DUPLICATA|FATURA)\s*[:#\-]\s*0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
+    /\bFAT[-\s]?0*(\d{1,9})\b/i,
+  ];
+
+  for (const pattern of faturaPatterns) {
+    const m = normalized.match(pattern);
+    if (m && m[1]) {
+      const parsed = parseInt(m[1], 10);
+      if (!isNaN(parsed) && parsed > 0) {
+        return String(parsed);
+      }
+      return m[1].trim();
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Extrai nome e CNPJ/CPF do Pagador / Sacado / Cliente Tomador de PDFs de Fatura ou Boleto
+ */
+function extractPayerInfo(text?: string | null): { payerName?: string; payerCnpjCpf?: string } {
+  if (!text) return {};
+  const normalized = text.replace(/\u00A0/g, ' ');
+  const out: { payerName?: string; payerCnpjCpf?: string } = {};
+
+  const payerNamePatterns = [
+    /(?:Pagador|Sacado|Cliente\s*\/?\s*Sacado|Tomador\s+do\s+Servi[çc]o|Nome\s+do\s+Pagador|Raz[ãa]o\s+Social\s+do\s+Cliente)\s*[:.\-\s]+([A-ZÀ-Ú0-9][A-ZÀ-Úa-zà-ú0-9\s.,&\/'-]{3,80})/i,
+    /(?:Pagador|Sacado)[\s\r\n]+([A-ZÀ-Ú][A-ZÀ-Ú0-9\s.,&\/'-]{3,80})/i,
+  ];
+  for (const p of payerNamePatterns) {
+    const m = normalized.match(p);
+    if (m && m[1]) {
+      const cleaned = m[1]
+        .replace(/(?:CNPJ|CPF|CPF\/CNPJ|INSCR|ENDERE|CEP|MUNIC|CIDADE|UF|DATA|VENCIM|VALOR)[\s\S]*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleaned.length >= 3 && !/TRANSCUNHA/i.test(cleaned)) {
+        out.payerName = cleaned.slice(0, 80);
+        break;
+      }
+    }
+  }
+
+  const payerBlockMatch = normalized.match(/(?:Pagador|Sacado|Cliente|Tomador)[\s\S]{0,240}?(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2})/i);
+  if (payerBlockMatch && payerBlockMatch[1]) {
+    const formatted = formatCnpjCpf(payerBlockMatch[1]);
+    if (formatted && !formatted.startsWith('36.203.306')) {
+      out.payerCnpjCpf = formatted;
+    }
+  }
+
+  return out;
+}
+
+/**
  * Extração de dados via expressões regulares sobre o texto extraído de PDF/Documento
  */
 function parseTextInvoice(text: string): ExtractedInvoiceData {
   const res: ExtractedInvoiceData = {};
   if (!text) return res;
+
+  // 0. PRIORIDADE MÁXIMA: Campo explícito "Nº FATURA" / "FATURA Nº" (Faturas de Transporte individuais)
+  const explicitFatura = extractExplicitFaturaNumber(text);
+  if (explicitFatura) {
+    res.faturaNumber = explicitFatura;
+    res.invoiceNumber = explicitFatura;
+  }
+
+  // Extrai dados do Pagador/Sacado quando presentes
+  const payerInfo = extractPayerInfo(text);
+  if (payerInfo.payerName) res.payerName = payerInfo.payerName;
+  if (payerInfo.payerCnpjCpf) res.payerCnpjCpf = payerInfo.payerCnpjCpf;
 
   // 1. Chave de acesso de 44 dígitos (padrão NF-e / DANFE)
   const textNoSpaces = text.replace(/[\s.-]/g, '');
@@ -300,7 +386,10 @@ function parseTextInvoice(text: string): ExtractedInvoiceData {
     res.accessKey = match44[0];
     const meta = parseAccessKey44(res.accessKey);
     if (meta) {
-      res.invoiceNumber = meta.docNumber;
+      // Não sobrescreve o Nº FATURA explícito com o número de um CT-e listado na fatura
+      if (!res.invoiceNumber) {
+        res.invoiceNumber = meta.docNumber;
+      }
       res.series = meta.serie;
       res.supplierCnpjCpf = formatCnpjCpf(meta.cnpj);
     }
@@ -600,30 +689,36 @@ REGRAS ESSENCIAIS PARA O FORNECEDOR / EMITENTE:
 4. Extraia o CNPJ ou CPF do Emitente/Prestador formatado (XX.XXX.XXX/XXXX-XX).
 
 CAMPOS OBRIGATÓRIOS:
-1. "numeroNf": Número oficial da Nota Fiscal ou NFS-e (somente dígitos, sem zeros à esquerda, ex: "16", "89240").
-2. "serie": Série da nota (ex: "1", "U").
-3. "valorTotal": Valor total bruto da nota em formato decimal (ex: 1114.85).
-4. "valorAPagar": Valor líquido a pagar após deduções/retenções de impostos (PIS, COFINS, INSS, IR, ISS) ou igual ao valor total se não houver retenções.
-5. "fornecedor": Razão Social ou Nome Fantasia completo e limpo do Fornecedor / Prestador emitente.
-6. "cnpjCpfFornecedor": CNPJ ou CPF do Fornecedor / Prestador formatado.
-7. "dataEmissao": Data de Emissão em "AAAA-MM-DD" (ex: "2026-09-07").
-8. "dataVencimento": Data de Vencimento em "AAAA-MM-DD" (se presente em fatura, duplicata ou boleto).
-9. "formaPagamento": Sugestão entre "Boleto", "Pix", "Transferência", "Cartão", "Dinheiro" ou "Outro".
-10. "dadosPagamento": Linha digitável de boleto, chave Pix ou dados bancários se informados.
-11. "chaveAcesso": Chave de acesso oficial de 44 dígitos se for NF-e/DANFE.
-12. "descricao": Resumo conciso e claro do que foi adquirido ou dos serviços prestados (ex: "Prestação de serviços de tecnologia e rastreamento", "Abastecimento diesel S10").
-13. "natureza": Uma entre "servico", "produto", "bem", "outros".
+1. "numeroNf": Número oficial da Nota Fiscal, NFS-e ou Fatura (somente dígitos, sem zeros à esquerda, ex: "16", "99", "89240"). Se o documento for uma Fatura de Transporte com o campo explícito "Nº FATURA" / "FATURA Nº" (ex: "Nº FATURA: 99"), extraia EXATAMENTE esse número e NÃO o número de outro documento ou fatura agrupada.
+2. "numeroFatura": Quando o documento exibir explicitamente "Nº FATURA" / "FATURA Nº", repita aqui somente os dígitos sem zeros à esquerda (ex: "99"); caso contrário deixe "".
+3. "serie": Série da nota (ex: "1", "U").
+4. "valorTotal": Valor total bruto da nota/fatura em formato decimal (ex: 1114.85).
+5. "valorAPagar": Valor líquido a pagar após deduções/retenções de impostos (PIS, COFINS, INSS, IR, ISS) ou igual ao valor total se não houver retenções.
+6. "fornecedor": Razão Social ou Nome Fantasia completo e limpo do Fornecedor / Prestador emitente.
+7. "cnpjCpfFornecedor": CNPJ ou CPF do Fornecedor / Prestador formatado.
+8. "pagador": Razão Social ou Nome do Cliente / Pagador / Sacado (quando for uma Fatura de Transporte emitida pela Transcunha).
+9. "cnpjCpfPagador": CNPJ ou CPF do Cliente / Pagador / Sacado formatado (se visível).
+10. "dataEmissao": Data de Emissão em "AAAA-MM-DD" (ex: "2026-09-07").
+11. "dataVencimento": Data de Vencimento em "AAAA-MM-DD" (se presente em fatura, duplicata ou boleto).
+12. "formaPagamento": Sugestão entre "Boleto", "Pix", "Transferência", "Cartão", "Dinheiro" ou "Outro".
+13. "dadosPagamento": Linha digitável de boleto, chave Pix ou dados bancários se informados.
+14. "chaveAcesso": Chave de acesso oficial de 44 dígitos se for NF-e/DANFE.
+15. "descricao": Resumo conciso e claro do que foi adquirido ou dos serviços prestados (ex: "Prestação de serviços de tecnologia e rastreamento", "Abastecimento diesel S10").
+16. "natureza": Uma entre "servico", "produto", "bem", "outros".
 
 ${extractedText ? `Texto das camadas digitais do documento para auditoria cruzada:\n${extractedText.slice(0, 12000)}\n` : ''}
 
 Retorne ESTRITAMENTE um JSON válido no formato cru (sem blocos markdown \`\`\`json):
 {
   "numeroNf": "16",
+  "numeroFatura": "",
   "serie": "1",
   "valorTotal": 1114.85,
   "valorAPagar": 1114.85,
   "fornecedor": "Situa Tecnologia e Soluções Ltda",
   "cnpjCpfFornecedor": "12.345.678/0001-99",
+  "pagador": "",
+  "cnpjCpfPagador": "",
   "dataEmissao": "2026-09-07",
   "dataVencimento": "2026-09-20",
   "formaPagamento": "Boleto",
@@ -672,13 +767,19 @@ Retorne ESTRITAMENTE um JSON válido no formato cru (sem blocos markdown \`\`\`j
 
         const sanitizedSupplier = sanitizeSupplierName(parsed.fornecedor);
 
+        const rawFatNum = parsed.numeroFatura ? String(parsed.numeroFatura).replace(/\D/g, '') : '';
+        const cleanFatNum = rawFatNum ? String(parseInt(rawFatNum, 10) || rawFatNum) : undefined;
+
         return {
-          invoiceNumber: parsed.numeroNf ? String(parsed.numeroNf).trim() : undefined,
+          invoiceNumber: cleanFatNum || (parsed.numeroNf ? String(parsed.numeroNf).trim() : undefined),
+          faturaNumber: cleanFatNum,
           series: parsed.serie ? String(parsed.serie).trim() : undefined,
           totalAmount: typeof parsed.valorTotal === 'number' ? parsed.valorTotal : parseFloat(String(parsed.valorTotal || '').replace(',', '.')) || undefined,
           payableAmount: typeof parsed.valorAPagar === 'number' ? parsed.valorAPagar : parseFloat(String(parsed.valorAPagar || '').replace(',', '.')) || undefined,
           supplierName: sanitizedSupplier,
           supplierCnpjCpf: parsed.cnpjCpfFornecedor ? formatCnpjCpf(String(parsed.cnpjCpfFornecedor)) : undefined,
+          payerName: parsed.pagador ? String(parsed.pagador).trim() : undefined,
+          payerCnpjCpf: parsed.cnpjCpfPagador ? formatCnpjCpf(String(parsed.cnpjCpfPagador)) : undefined,
           issueDate: convertBrDateToIso(parsed.dataEmissao),
           dueDate: convertBrDateToIso(parsed.dataVencimento),
           paymentMethod: parsed.formaPagamento as any,
@@ -814,13 +915,19 @@ export async function extractDataFromInvoiceFile(
         ? geminiResult.payableAmount
         : localPdfResult?.payableAmount || mergedTotal;
 
+      // Se a camada de texto do PDF trouxe "Nº FATURA" explícito (ex: 99), tem prioridade absoluta
+      const resolvedFaturaNum = localPdfResult?.faturaNumber || geminiResult.faturaNumber;
+
       const merged: ExtractedInvoiceData = {
-        invoiceNumber: geminiResult.invoiceNumber || localPdfResult?.invoiceNumber,
+        invoiceNumber: resolvedFaturaNum || geminiResult.invoiceNumber || localPdfResult?.invoiceNumber,
+        faturaNumber: resolvedFaturaNum,
         series: geminiResult.series || localPdfResult?.series,
         totalAmount: mergedTotal,
         payableAmount: mergedPayable,
         supplierName: mergedSupplier,
         supplierCnpjCpf: geminiResult.supplierCnpjCpf || localPdfResult?.supplierCnpjCpf,
+        payerName: geminiResult.payerName || localPdfResult?.payerName,
+        payerCnpjCpf: geminiResult.payerCnpjCpf || localPdfResult?.payerCnpjCpf,
         issueDate: geminiResult.issueDate || localPdfResult?.issueDate,
         dueDate: geminiResult.dueDate || localPdfResult?.dueDate,
         paymentMethod: geminiResult.paymentMethod || localPdfResult?.paymentMethod,
@@ -987,9 +1094,12 @@ export interface ExtractedBoletoData {
   dueDate?: string; // YYYY-MM-DD
   issueDate?: string; // YYYY-MM-DD (Data do Documento / Emissão / Processamento)
   documentNumber?: string;
+  faturaNumber?: string;
   digitableLine?: string;
   beneficiaryName?: string;
   beneficiaryCnpjCpf?: string;
+  payerName?: string;
+  payerCnpjCpf?: string;
   bankName?: string;
   bankCode?: string;
   finePercent?: number;
@@ -1157,10 +1267,16 @@ function parseTextBoleto(text: string): ExtractedBoletoData {
     }
   }
 
-  // 4. Número do Documento / Seu Número / Nosso Número
+  // 4. Nº Fatura explícito e Número do Documento / Seu Número / Nosso Número
+  const explicitBoletoFatura = extractExplicitFaturaNumber(text);
+  if (explicitBoletoFatura) {
+    res.faturaNumber = explicitBoletoFatura;
+  }
+
   const docNumPatterns = [
-    /(?:N[úu]mero\s+(?:do\s+)?Documento|N[º°]\s+(?:do\s+)?Documento|No\s+Documento|Seu\s+N[úu]mero|Nosso\s+N[úu]mero)\s*[:.\s]*([A-Z0-9\/-]{3,30})/i,
-    /(?:N[úu]mero\s+do\s+Documento)[\s\r\n]+([A-Z0-9\/-]{3,30})/i
+    /(?:N[úu]mero\s+(?:do\s+)?Documento|N[º°]\s*(?:do\s+)?Documento|No\.?\s+Documento|Seu\s+N[úu]mero)\s*[:.\s]*([A-Z0-9\/-]{1,30})/i,
+    /(?:N[úu]mero\s+do\s+Documento)[\s\r\n]+([A-Z0-9\/-]{1,30})/i,
+    /(?:Nosso\s+N[úu]mero)\s*[:.\s]*([A-Z0-9\/-]{3,30})/i,
   ];
   for (const p of docNumPatterns) {
     const m = text.match(p);
@@ -1172,6 +1288,14 @@ function parseTextBoleto(text: string): ExtractedBoletoData {
       }
     }
   }
+  if (!res.documentNumber && res.faturaNumber) {
+    res.documentNumber = res.faturaNumber;
+  }
+
+  // Dados do Pagador / Sacado (para validar compatibilidade de cliente no Contas a Receber)
+  const boletoPayer = extractPayerInfo(text);
+  if (boletoPayer.payerName) res.payerName = boletoPayer.payerName;
+  if (boletoPayer.payerCnpjCpf) res.payerCnpjCpf = boletoPayer.payerCnpjCpf;
 
   // 5. Valor a Pagar explícito no texto
   const valPatterns = [
@@ -1509,14 +1633,23 @@ export async function extractDataFromBoletoFile(
           if (!localPdfResult.dueDate && invoiceComplement.dueDate) {
             localPdfResult.dueDate = invoiceComplement.dueDate;
           }
-          if (!localPdfResult.documentNumber && invoiceComplement.invoiceNumber) {
-            localPdfResult.documentNumber = invoiceComplement.invoiceNumber;
+          if (!localPdfResult.faturaNumber && invoiceComplement.faturaNumber) {
+            localPdfResult.faturaNumber = invoiceComplement.faturaNumber;
+          }
+          if (!localPdfResult.documentNumber && (invoiceComplement.faturaNumber || invoiceComplement.invoiceNumber)) {
+            localPdfResult.documentNumber = invoiceComplement.faturaNumber || invoiceComplement.invoiceNumber;
           }
           if (!localPdfResult.beneficiaryName && invoiceComplement.supplierName) {
             localPdfResult.beneficiaryName = invoiceComplement.supplierName;
           }
           if (!localPdfResult.beneficiaryCnpjCpf && invoiceComplement.supplierCnpjCpf) {
             localPdfResult.beneficiaryCnpjCpf = invoiceComplement.supplierCnpjCpf;
+          }
+          if (!localPdfResult.payerName && invoiceComplement.payerName) {
+            localPdfResult.payerName = invoiceComplement.payerName;
+          }
+          if (!localPdfResult.payerCnpjCpf && invoiceComplement.payerCnpjCpf) {
+            localPdfResult.payerCnpjCpf = invoiceComplement.payerCnpjCpf;
           }
         }
 
@@ -1575,10 +1708,13 @@ export async function extractDataFromBoletoFile(
         payableAmount: mergedPayable,
         dueDate: mergedDue,
         issueDate: geminiResult.issueDate || localPdfResult?.issueDate,
-        documentNumber: geminiResult.documentNumber || localPdfResult?.documentNumber,
+        documentNumber: localPdfResult?.faturaNumber || geminiResult.documentNumber || localPdfResult?.documentNumber,
+        faturaNumber: localPdfResult?.faturaNumber || geminiResult.faturaNumber,
         digitableLine: geminiResult.digitableLine || localPdfResult?.digitableLine,
         beneficiaryName: geminiResult.beneficiaryName || localPdfResult?.beneficiaryName,
         beneficiaryCnpjCpf: geminiResult.beneficiaryCnpjCpf || localPdfResult?.beneficiaryCnpjCpf,
+        payerName: geminiResult.payerName || localPdfResult?.payerName,
+        payerCnpjCpf: geminiResult.payerCnpjCpf || localPdfResult?.payerCnpjCpf,
         bankName: geminiResult.bankName || localPdfResult?.bankName,
         bankCode: geminiResult.bankCode || localPdfResult?.bankCode,
         finePercent: mergedFinePercent,

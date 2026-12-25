@@ -33,6 +33,7 @@ import {
   type AtuaReceivableTitle,
 } from '../../utils/atuaReceivablesReportParser';
 import {
+  areReceivablePartiesCompatible,
   extractNormalizedCtes,
   normalizeDateToYmd,
   normalizeInvoiceLookupKey,
@@ -50,7 +51,8 @@ interface AtuaReceivablesImportModalProps {
   isSyncing: boolean;
   onConfirmImport: (
     selectedTitles: AtuaReceivableTitle[],
-    cteToShipmentIds: Map<string, string[]>
+    cteToShipmentIds: Map<string, string[]>,
+    shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string }>
   ) => Promise<void>;
 }
 
@@ -60,6 +62,7 @@ interface ShipmentCteDetail {
   normCte: string;
   emissionDate: string;
   clientName: string;
+  clientCnpj?: string;
   driverName: string;
   horsePlate: string;
   origin: string;
@@ -94,26 +97,8 @@ interface EnrichedPreviewTitle extends AtuaReceivableTitle {
   hasMissingCtes: boolean;
 }
 
-function normalizePartyForCompare(str?: string | null): string {
-  return String(str || '')
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^A-Z0-9\s]/g, ' ')
-    .replace(/\b(LTDA|S\/A|SA|ME|EPP|EIRELI|COMERCIO|INDUSTRIA|TRANSPORTES|AGRO|AGRONEGOCIOS|ALIMENTOS|FERTILIZANTES|FER)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function areClientNamesCompatible(atuaName: string, systemName: string): boolean {
-  const a = normalizePartyForCompare(atuaName);
-  const b = normalizePartyForCompare(systemName);
-  if (!a || !b) return true;
-  if (a.includes(b) || b.includes(a)) return true;
-  const aTokens = a.split(' ').filter(t => t.length >= 3);
-  const bTokens = b.split(' ').filter(t => t.length >= 3);
-  if (aTokens.length === 0 || bTokens.length === 0) return true;
-  return aTokens.some(tok => bTokens.includes(tok));
+function areClientNamesCompatible(atuaName: string, systemName: string, systemCnpj?: string): boolean {
+  return areReceivablePartiesCompatible(atuaName, undefined, systemName, systemCnpj);
 }
 
 export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProps> = ({
@@ -143,11 +128,12 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Índice detalhado de todos os CT-es da Planilha de Embarques (com cliente, rota, peso, valor, placa, PDF)
-  const { knownCteSet, cteToShipmentIds, cteToDetails } = useMemo(() => {
+  // Índice detalhado de todos os CT-es da Planilha de Embarques (com cliente, CNPJ, rota, peso, valor, placa, PDF)
+  const { knownCteSet, cteToShipmentIds, cteToDetails, shipmentMetaMap } = useMemo(() => {
     const known = new Set<string>();
     const idMap = new Map<string, string[]>();
     const detailsMap = new Map<string, ShipmentCteDetail[]>();
+    const metaMap = new Map<string, { clientName?: string; clientCnpj?: string }>();
     const cargoMap = new Map((cargos || []).map(c => [c.id, c]));
     const clientMap = new Map((clients || []).map(cl => [cl.id, cl]));
 
@@ -163,6 +149,8 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
         client?.nomeFantasia ||
         client?.razaoSocial ||
         'Cliente não identificado';
+      const clientCnpj = client?.cnpj;
+      metaMap.set(s.id, { clientName, clientCnpj });
       const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
       const companyRate = s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0;
       const freightAmount =
@@ -191,6 +179,7 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
               normCte: norm,
               emissionDate,
               clientName,
+              clientCnpj,
               driverName: s.driverName || 'Motorista',
               horsePlate: s.horsePlate || '-',
               origin: cargo?.origin || '-',
@@ -205,7 +194,7 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
       }
     }
 
-    return { knownCteSet: known, cteToShipmentIds: idMap, cteToDetails: detailsMap };
+    return { knownCteSet: known, cteToShipmentIds: idMap, cteToDetails: detailsMap, shipmentMetaMap: metaMap };
   }, [shipments, cargos, clients]);
 
   // Índice de faturas já cadastradas (para NOVO vs ATUALIZAR e conflito de CT-e em outra fatura)
@@ -285,7 +274,11 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
         let matchedShipmentsFreightSum = 0;
 
         const cteDetails: CteReconciliationRow[] = t.ctes.map(cte => {
-          const ships = cteToDetails.get(cte) || [];
+          const allShips = cteToDetails.get(cte) || [];
+          // Filtra estritamente embarques cujo cliente seja compatível com o Sacado/Pagador do título (evita vincular CT-e homônimo de outro cliente)
+          const compatibleShips = allShips.filter(sh =>
+            areClientNamesCompatible(t.clientName, sh.clientName, sh.clientCnpj)
+          );
           const existingInvNum = cteToExistingInvoiceMap.get(cte);
           const existingOtherInvoice =
             existingInvNum &&
@@ -293,32 +286,30 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
               ? existingInvNum
               : undefined;
 
-          if (ships.length === 0) {
+          if (compatibleShips.length === 0) {
             unmatchedCtes.push(cte);
             return {
               cte,
               status: 'missing',
               matchedShipments: [],
-              clientMatchesAtua: true,
+              clientMatchesAtua: allShips.length === 0,
               wasAutoRepaired: repairedCteSet.has(cte),
               existingOtherInvoice,
             };
           }
 
           matchedCtes.push(cte);
-          ships.forEach(sh => shipmentSet.add(sh.shipmentId));
+          compatibleShips.forEach(sh => shipmentSet.add(sh.shipmentId));
 
-          // Se houver múltiplos embarques (homônimo em filiais diferentes), prioriza o de cliente compatível
-          const preferred =
-            ships.find(sh => areClientNamesCompatible(t.clientName, sh.clientName)) || ships[0];
+          const preferred = compatibleShips[0];
           matchedShipmentsFreightSum += preferred.freightAmount;
 
           return {
             cte,
-            status: ships.length > 1 ? 'multiple' : 'matched',
-            matchedShipments: ships,
+            status: compatibleShips.length > 1 ? 'multiple' : 'matched',
+            matchedShipments: compatibleShips,
             primaryShipment: preferred,
-            clientMatchesAtua: areClientNamesCompatible(t.clientName, preferred.clientName),
+            clientMatchesAtua: true,
             wasAutoRepaired: repairedCteSet.has(cte),
             existingOtherInvoice,
           };
@@ -573,7 +564,7 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
 
   const handleConfirm = async () => {
     if (selectedTitlesList.length === 0 || isSyncing) return;
-    await onConfirmImport(selectedTitlesList, cteToShipmentIds);
+    await onConfirmImport(selectedTitlesList, cteToShipmentIds, shipmentMetaMap);
     setAvencParsed(null);
     setVencimParsed(null);
     setSelectedKeys(new Set());
