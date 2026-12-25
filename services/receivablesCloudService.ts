@@ -31,6 +31,8 @@ export interface ReceivableInvoiceRecord {
   balanceAmount?: number;
   paymentMethod: string;
   billingModality?: ReceivableBillingModality;
+  /** Quando true, respeita explicitamente a forma de pagamento escolhida manualmente pelo operador */
+  isManualModality?: boolean;
   barcode?: string;
   pixKey?: string;
   // Campo legado (mantido para compatibilidade com registros antigos)
@@ -193,7 +195,7 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     }
   }
 
-  const methodUpper = `${record.billingModality || ''} ${record.paymentMethod || ''} ${record.portador || ''}`
+  const methodUpper = `${record.billingModality || ''} ${record.paymentMethod || ''} ${record.isManualModality ? '' : (record.portador || '')}`
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
@@ -204,7 +206,15 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     /\b(?:DEPOSIT|DEPOSITO|TRANSF|TRANSFERENCIA|12\/DEPOSIT)\b/.test(methodUpper);
 
   let modality: ReceivableBillingModality;
-  if (hasExplicitBoleto && hasExplicitFatura) {
+  if (
+    record.isManualModality &&
+    (record.billingModality === 'BOLETO' ||
+      record.billingModality === 'FATURA' ||
+      record.billingModality === 'BOLETO / FATURA' ||
+      record.billingModality === 'DEPÓSITO / TRANSFERÊNCIA')
+  ) {
+    modality = record.billingModality;
+  } else if (hasExplicitBoleto && hasExplicitFatura) {
     modality = 'BOLETO / FATURA';
   } else if (isDepositMethod && !hasExplicitBoleto) {
     modality = 'DEPÓSITO / TRANSFERÊNCIA';
@@ -520,6 +530,36 @@ export function findReceivableEntry(
     }
     const validDirect = directCandidates.find(c => doesReceivableMatchClient(c.record, context));
     if (validDirect) {
+      // Se existir também um título agrupado canônico com o MESMO Nº de Fatura e mesmo cliente
+      // (ex.: registro 1:1 antigo + título 1:N atua_fat_2197), unifica a modalidade/anexos para garantir
+      // que TODOS os CT-es da mesma fatura exibam exatamente a mesma Forma de Pagamento.
+      const directLookup = normalizeInvoiceLookupKey(validDirect.record.invoiceNumber, validDirect.record.installment);
+      if (directLookup) {
+        const canonicalGroupedEntry = Object.entries(invoicesMap).find(([k, inv]) => {
+          if (!inv || k === validDirect.key || !isGroupedAtuaReceivable(inv)) return false;
+          const invLookup = normalizeInvoiceLookupKey(inv.invoiceNumber, inv.installment);
+          if (!invLookup || invLookup !== directLookup) return false;
+          return doesReceivableMatchClient(inv, context);
+        });
+
+        if (canonicalGroupedEntry) {
+          const [grpKey, grpRec] = canonicalGroupedEntry;
+          const useDirectManual = Boolean(validDirect.record.isManualModality && !grpRec.isManualModality);
+          const unifiedRecord: ReceivableInvoiceRecord = {
+            ...grpRec,
+            billingModality: useDirectManual ? validDirect.record.billingModality : grpRec.billingModality,
+            paymentMethod: useDirectManual ? validDirect.record.paymentMethod : grpRec.paymentMethod,
+            isManualModality: useDirectManual ? true : grpRec.isManualModality,
+            faturaFileUrl: grpRec.faturaFileUrl || validDirect.record.faturaFileUrl,
+            faturaFileName: grpRec.faturaFileName || validDirect.record.faturaFileName,
+            faturaFileType: grpRec.faturaFileType || validDirect.record.faturaFileType,
+            boletoFileUrl: grpRec.boletoFileUrl || validDirect.record.boletoFileUrl,
+            boletoFileName: grpRec.boletoFileName || validDirect.record.boletoFileName,
+            boletoFileType: grpRec.boletoFileType || validDirect.record.boletoFileType,
+          };
+          return { key: grpKey, record: unifiedRecord };
+        }
+      }
       return validDirect;
     }
   }

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { Shipment, Cargo, Client, ClientBranchCnpj, ShipmentStatus, User, Product, Owner, Vehicle, Branch } from '../../types';
+import { isDemoUser } from '../../auth';
 import { getShipmentCte, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { calculateRoadDistanceKm } from '../../utils/distance';
@@ -55,7 +56,8 @@ import {
   ShieldCheck,
   ShieldAlert,
   Receipt,
-  Barcode
+  Barcode,
+  Pencil
 } from 'lucide-react';
 import { 
   openDocumentInNewTab, 
@@ -73,18 +75,32 @@ import { computeFinancialParityReport } from '../../utils/financialParityChecker
 import { FinancialParityBanner } from './FinancialParityBanner';
 import {
   fetchRemoteReceivablesState,
+  saveRemoteReceivablesState,
   getLocalReceivablesState,
+  safeSaveLocalStorageJson,
+  notifyReceivablesUpdated,
   subscribeToReceivablesUpdates,
   resolveReceivableDocs,
   resolveReceivableControlStatus,
+  findReceivableEntry,
   findReceivableRecord,
+  isGroupedAtuaReceivable,
+  extractNormalizedCtes,
+  normalizeInvoiceLookupKey,
+  doesReceivableMatchClient,
   resolveReceivableStatusOverride,
   resolveReceivablePaymentDate,
   getReceivableRecordCtes,
   getLocalTodayYmd,
   normalizeDateToYmd,
+  STORAGE_CTE_INVOICES_KEY,
+  type ReceivableInvoiceRecord,
   type ReceivablesCloudState,
 } from '../../services/receivablesCloudService';
+import {
+  extractDataFromInvoiceFile,
+  extractDataFromBoletoFile,
+} from '../../utils/invoiceExtractionService';
 
 interface ControlShipmentsTabProps {
   items: ShipmentControlItem[];
@@ -915,6 +931,162 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
   // Estado sincronizado em tempo real com Contas a Receber (Faturas, Boletos, Vencimentos e Baixas)
   const [receivablesState, setReceivablesState] = useState<ReceivablesCloudState>(() => getLocalReceivablesState());
+  const [editingFaturaRowId, setEditingFaturaRowId] = useState<string | null>(null);
+  const [editingFaturaValue, setEditingFaturaValue] = useState<string>('');
+  const [savingFaturaRowId, setSavingFaturaRowId] = useState<string | null>(null);
+  const [reExtractingFaturaRowId, setReExtractingFaturaRowId] = useState<string | null>(null);
+
+  const handleSaveInlineInvoiceNumber = useCallback(async (row: TranscunhaSpreadsheetRow, rawNewNumber: string) => {
+    const trimmed = rawNewNumber.trim();
+    if (!trimmed) {
+      setEditingFaturaRowId(null);
+      return;
+    }
+
+    const formatted = /^\d+$/.test(trimmed) ? `FAT-${parseInt(trimmed, 10)}` : trimmed.toUpperCase();
+    setSavingFaturaRowId(row.id);
+
+    try {
+      const currentMap = { ...(receivablesState.invoicesMap || {}) };
+      const matchedEntry = findReceivableEntry(currentMap, row.id, row.cteHoras, {
+        clientName: row.clienteTomadorPagador,
+        expectedAmount: row.freteBrutoEmpresa,
+      });
+
+      const normCtes = extractNormalizedCtes(row.cteHoras);
+      const todayYmd = getLocalTodayYmd();
+
+      if (matchedEntry) {
+        const prev = matchedEntry.record;
+        const isGrouped = isGroupedAtuaReceivable(prev);
+        const prevNorm = String(prev.invoiceNumber || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const nextNorm = formatted.replace(/[^A-Z0-9]/g, '');
+
+        if (isGrouped && prevNorm !== nextNorm) {
+          // Desvincula este CT-e específico do agrupamento Atua antigo criando registro 1:1 com o Nº de Fatura correto
+          const detachedRecord: ReceivableInvoiceRecord = {
+            ...prev,
+            id: `inv_${row.id}_${Date.now()}`,
+            shipmentId: row.id,
+            shipmentIds: [row.id],
+            cteNumber: row.cteHoras !== '-' ? row.cteHoras : undefined,
+            ctes: normCtes.length > 0 ? normCtes : undefined,
+            invoiceNumber: formatted,
+            amount: row.freteBrutoEmpresa > 0 ? row.freteBrutoEmpresa : prev.amount,
+            balanceAmount: row.freteBrutoEmpresa > 0 ? row.freteBrutoEmpresa : prev.balanceAmount,
+            bankNumber: undefined,
+            installment: '1/1',
+            atuaReportType: 'manual',
+            atuaImportedAt: undefined,
+            rawCtesObservation: undefined,
+            clientName: row.clienteTomadorPagador || prev.clientName,
+          };
+          currentMap[row.id] = detachedRecord;
+          currentMap[`cte_${row.id}`] = detachedRecord;
+          if (Array.isArray(prev.shipmentIds)) {
+            currentMap[matchedEntry.key] = {
+              ...prev,
+              shipmentIds: prev.shipmentIds.filter(sid => sid !== row.id),
+            };
+          }
+        } else {
+          const updatedRecord: ReceivableInvoiceRecord = {
+            ...prev,
+            invoiceNumber: formatted,
+          };
+          currentMap[matchedEntry.key] = updatedRecord;
+          if (!isGrouped) {
+            currentMap[row.id] = updatedRecord;
+            if (currentMap[`cte_${row.id}`]) {
+              currentMap[`cte_${row.id}`] = updatedRecord;
+            }
+          }
+        }
+      } else {
+        const createdRecord: ReceivableInvoiceRecord = {
+          id: `inv_${row.id}_${Date.now()}`,
+          shipmentId: row.id,
+          shipmentIds: [row.id],
+          cteNumber: row.cteHoras !== '-' ? row.cteHoras : undefined,
+          ctes: normCtes.length > 0 ? normCtes : undefined,
+          invoiceNumber: formatted,
+          issueDate: todayYmd,
+          dueDate: todayYmd,
+          amount: row.freteBrutoEmpresa || 0,
+          balanceAmount: row.freteBrutoEmpresa || 0,
+          paymentMethod: row.formaPagamento || 'BOLETO',
+          billingModality: 'FATURA',
+          clientName: row.clienteTomadorPagador || undefined,
+          atuaReportType: 'manual',
+          createdAt: new Date().toISOString(),
+        };
+        currentMap[row.id] = createdRecord;
+      }
+
+      const nextState: ReceivablesCloudState = {
+        ...receivablesState,
+        invoicesMap: currentMap,
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (!isDemoUser(currentUser)) {
+        const saveRes = await saveRemoteReceivablesState(
+          currentMap,
+          receivablesState.statusOverrides || {},
+          [],
+          receivablesState.paymentDates || {}
+        );
+        if (!saveRes.ok) {
+          setNotification({ type: 'error', message: `Erro ao salvar Nº da Fatura na nuvem: ${saveRes.error || 'verifique a conexão'}` });
+          return;
+        }
+        const finalState = saveRes.state || nextState;
+        setReceivablesState(finalState);
+        safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, finalState.invoicesMap);
+      } else {
+        setReceivablesState(nextState);
+        safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, nextState.invoicesMap);
+        notifyReceivablesUpdated(nextState);
+      }
+
+      setNotification({ type: 'success', message: `Nº da Fatura do CT-e ${row.cteHoras} atualizado para ${formatted}.` });
+      setTimeout(() => setNotification(null), 3500);
+      setEditingFaturaRowId(null);
+    } finally {
+      setSavingFaturaRowId(null);
+    }
+  }, [receivablesState, currentUser]);
+
+  const handleReExtractRowFaturaNumber = useCallback(async (row: TranscunhaSpreadsheetRow) => {
+    const pdfUrl = row.faturaFileUrl || row.boletoFileUrl;
+    if (!pdfUrl) return;
+    setReExtractingFaturaRowId(row.id);
+    try {
+      let extractedNum: string | undefined;
+      if (row.faturaFileUrl) {
+        const invData = await extractDataFromInvoiceFile(row.faturaFileUrl, row.faturaFileName || 'fatura.pdf').catch(() => null);
+        extractedNum = invData?.faturaNumber || invData?.invoiceNumber;
+      }
+      if (!extractedNum && row.boletoFileUrl) {
+        const bolData = await extractDataFromBoletoFile(row.boletoFileUrl, row.boletoFileName || 'boleto.pdf').catch(() => null);
+        extractedNum = bolData?.faturaNumber || bolData?.documentNumber;
+      }
+      if (!extractedNum) {
+        setNotification({ type: 'info', message: `Não foi possível detectar o campo "Nº FATURA" no PDF do CT-e ${row.cteHoras}. Digite o número manualmente.` });
+        setTimeout(() => setNotification(null), 4000);
+        return;
+      }
+      const formatted = /^FAT/i.test(extractedNum) ? extractedNum.toUpperCase() : `FAT-${extractedNum}`;
+      setEditingFaturaValue(formatted);
+      await handleSaveInlineInvoiceNumber(row, formatted);
+    } catch (err) {
+      console.warn('[ControlShipmentsTab] Erro ao re-ler PDF da fatura:', err);
+      setNotification({ type: 'error', message: `Falha ao ler o PDF da Fatura do CT-e ${row.cteHoras}.` });
+      setTimeout(() => setNotification(null), 4000);
+    } finally {
+      setReExtractingFaturaRowId(null);
+    }
+  }, [handleSaveInlineInvoiceNumber]);
 
   useEffect(() => {
     let active = true;
@@ -950,15 +1122,104 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     }
   });
 
-  const handlePaymentMethodChange = useCallback((shipmentId: string, method: string) => {
+  const handlePaymentMethodChange = useCallback(async (row: TranscunhaSpreadsheetRow, method: string) => {
+    const upperMethod = String(method || 'BOLETO').toUpperCase().trim();
+    const mappedModality: 'BOLETO' | 'FATURA' | 'BOLETO / FATURA' | 'DEPÓSITO / TRANSFERÊNCIA' =
+      upperMethod === 'BOLETO / FATURA'
+        ? 'BOLETO / FATURA'
+        : upperMethod === 'FATURA'
+        ? 'FATURA'
+        : upperMethod === 'DEPÓSITO' || upperMethod === 'DEPOSITO' || upperMethod.includes('TRANSF') || upperMethod === 'PIX'
+        ? 'DEPÓSITO / TRANSFERÊNCIA'
+        : 'BOLETO';
+
+    // Atualiza override local imediato
     setClientPaymentMethodOverrides(prev => {
-      const next = { ...prev, [shipmentId]: method };
+      const next = { ...prev, [row.id]: upperMethod };
       try {
         localStorage.setItem('transcunha_control_client_payment_methods', JSON.stringify(next));
       } catch {}
       return next;
     });
-  }, []);
+
+    // Sincroniza diretamente no registro de Contas a Receber (e em TODAS as entradas da mesma fatura)
+    const currentMap = { ...(receivablesState.invoicesMap || {}) };
+    const matchedEntry = findReceivableEntry(currentMap, row.id, row.cteHoras, {
+      clientName: row.clienteTomadorPagador,
+      expectedAmount: row.freteBrutoEmpresa,
+    });
+
+    if (!matchedEntry) return;
+
+    const targetLookup = normalizeInvoiceLookupKey(
+      matchedEntry.record.invoiceNumber || row.invoiceNumber,
+      matchedEntry.record.installment
+    );
+
+    const updatedKeys: string[] = [];
+    for (const [k, rec] of Object.entries(currentMap)) {
+      if (!rec) continue;
+      const isDirectKey = k === matchedEntry.key || k === row.id || k === `cte_${row.id}`;
+      const recLookup = normalizeInvoiceLookupKey(rec.invoiceNumber, rec.installment);
+      const isSameInvoice = Boolean(
+        targetLookup &&
+        recLookup &&
+        recLookup === targetLookup &&
+        doesReceivableMatchClient(rec, { clientName: row.clienteTomadorPagador })
+      );
+
+      if (isDirectKey || isSameInvoice) {
+        currentMap[k] = {
+          ...rec,
+          billingModality: mappedModality,
+          paymentMethod: upperMethod,
+          isManualModality: true,
+        };
+        updatedKeys.push(k);
+      }
+    }
+
+    if (updatedKeys.length === 0) return;
+
+    const nextState: ReceivablesCloudState = {
+      ...receivablesState,
+      invoicesMap: currentMap,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Atualiza otimisticamente para resposta instantânea na tela
+    setReceivablesState(nextState);
+    safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, currentMap);
+
+    if (!isDemoUser(currentUser)) {
+      const saveRes = await saveRemoteReceivablesState(
+        currentMap,
+        receivablesState.statusOverrides || {},
+        [],
+        receivablesState.paymentDates || {}
+      );
+      if (!saveRes.ok) {
+        setNotification({
+          type: 'error',
+          message: `Erro ao salvar forma de pagamento na nuvem: ${saveRes.error || 'verifique sua conexão'}`,
+        });
+        return;
+      }
+      if (saveRes.state) {
+        setReceivablesState(saveRes.state);
+        safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, saveRes.state.invoicesMap);
+      }
+    } else {
+      notifyReceivablesUpdated(nextState);
+    }
+
+    const fatLabel = matchedEntry.record.invoiceNumber ? ` (${matchedEntry.record.invoiceNumber})` : '';
+    setNotification({
+      type: 'success',
+      message: `Forma de pagamento alterada para ${upperMethod}${fatLabel}.`,
+    });
+    setTimeout(() => setNotification(null), 3000);
+  }, [receivablesState, currentUser]);
 
   // Mapeamento em tempo de execução dos embarques operacionais para as 61 colunas
   const [loadedProducts, setLoadedProducts] = useState<Product[]>([]);
@@ -1325,10 +1586,17 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           ? formatDatePtBr(normalizedPayYmd || recPaymentDateRaw)
           : '-';
 
-      // Forma de Pagamento do Cliente: prioridade para modalidade sincronizada dos documentos em Contas a Receber
-      let formaPagamentoCliente = isJaFaturado
-        ? (resolvedRecDocs.modality === 'DEPÓSITO / TRANSFERÊNCIA' ? 'DEPÓSITO' : resolvedRecDocs.modality)
-        : '';
+      // Forma de Pagamento do Cliente: prioridade para modalidade sincronizada em Contas a Receber
+      // (respeitando escolha manual salva no título, ex.: PIX / TRANSFERÊNCIA / DEPÓSITO / FATURA / BOLETO)
+      let formaPagamentoCliente = '';
+      if (isJaFaturado && recRecord?.isManualModality && recRecord.paymentMethod) {
+        const manualUpper = String(recRecord.paymentMethod).toUpperCase().trim();
+        formaPagamentoCliente =
+          manualUpper === 'DEPÓSITO / TRANSFERÊNCIA' ? 'DEPÓSITO' : manualUpper;
+      } else if (isJaFaturado) {
+        formaPagamentoCliente =
+          resolvedRecDocs.modality === 'DEPÓSITO / TRANSFERÊNCIA' ? 'DEPÓSITO' : resolvedRecDocs.modality;
+      }
 
       if (!formaPagamentoCliente) {
         formaPagamentoCliente = clientPaymentMethodOverrides[s.id] || '';
@@ -1363,7 +1631,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         cteHoras: cteNum,
         dataHoraEmissao: emissionDateStr,
         jaFaturado: isJaFaturado ? 'SIM' : 'NÃO',
-        numeroFatura: recRecord?.invoiceNumber ? String(recRecord.invoiceNumber).trim() : '-',
+        numeroFatura: resolvedRecDocs.faturaPdfUrl && recRecord?.invoiceNumber ? String(recRecord.invoiceNumber).trim() : '-',
         dataVencimento: syncedDueDateStr,
         formaPagamento: formaPagamentoCliente,
         dataPagamento: syncedPaymentDateStr,
@@ -2781,8 +3049,12 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         : '';
 
                       const cellCoord = `${idx}-${colIndex}`;
-                      const handleCellClick = () => {
+                      const handleCellClick = (e?: React.MouseEvent) => {
                         setSelectedCell({ rowIdx: idx, colIdx: colIndex });
+                        const targetEl = e?.target as HTMLElement | null;
+                        if (targetEl && targetEl.closest('select, input, textarea, button, option, a')) {
+                          return;
+                        }
                         tableContainerRef.current?.focus();
                       };
 
@@ -2889,10 +3161,14 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         );
                       }
 
-                      // Coluna Especial: Nº DA FATURA (exibe número exato da fatura vinculada com filtro próprio no cabeçalho)
+                      // Coluna Especial: Nº DA FATURA (exibe número somente quando há PDF da Fatura anexado + filtro no cabeçalho + edição inline / re-leitura)
                       if (col.key === 'numeroFatura') {
                         const fatStr = String(raw || '').trim();
-                        const hasFat = Boolean(fatStr && fatStr !== '-');
+                        const hasFaturaPdf = Boolean(row.faturaFileUrl);
+                        const hasFat = Boolean(hasFaturaPdf && fatStr && fatStr !== '-');
+                        const isEditingThis = hasFaturaPdf && editingFaturaRowId === row.id;
+                        const isBusyThis = savingFaturaRowId === row.id || reExtractingFaturaRowId === row.id;
+                        const hasAnyPdf = Boolean(row.faturaFileUrl || row.boletoFileUrl);
                         const groupInfo =
                           row.invoiceCtesCount && row.invoiceCtesCount > 1
                             ? ` • Fatura agrupada (${row.invoiceCtesCount} CT-es)`
@@ -2905,22 +3181,111 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                             className={`px-1.5 py-1 border-r ${borderCol} ${textAlignClass} whitespace-nowrap cursor-pointer select-none ${cellFocusRing} ${isSelected ? 'relative z-10' : ''}`}
                             title={
                               hasFat
-                                ? `${fatStr}${groupInfo}${row.invoiceBankNumber ? ` • Banco: ${row.invoiceBankNumber}` : ''}${!row.faturaFileUrl && !row.boletoFileUrl ? ' • Pendente PDF' : ''}`
-                                : 'Sem fatura vinculada'
+                                ? `${fatStr}${groupInfo}${row.invoiceBankNumber ? ` • Banco: ${row.invoiceBankNumber}` : ''} • Clique para editar ou re-ler do PDF`
+                                : hasFaturaPdf
+                                ? 'PDF da Fatura anexado sem número — clique para informar ou re-ler'
+                                : 'Sem PDF da Fatura anexado'
                             }
                           >
-                            {hasFat ? (
-                              <span
-                                className={`inline-block font-mono text-[10px] font-black px-1.5 py-0.5 rounded border whitespace-nowrap ${
-                                  isDark
-                                    ? 'bg-purple-500/20 text-purple-300 border-purple-400/40'
-                                    : 'bg-purple-700 text-white border-purple-900 shadow-xs'
-                                }`}
+                            {isEditingThis ? (
+                              <div
+                                className="inline-flex items-center gap-0.5 flex-nowrap whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
                               >
-                                {fatStr}
-                              </span>
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  disabled={isBusyThis}
+                                  value={editingFaturaValue}
+                                  onChange={(e) => setEditingFaturaValue(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Enter') {
+                                      handleSaveInlineInvoiceNumber(row, editingFaturaValue);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingFaturaRowId(null);
+                                    }
+                                  }}
+                                  placeholder="Ex: 99"
+                                  className={`w-[74px] px-1 py-0.5 rounded text-[10px] font-mono font-bold border outline-none ${
+                                    isDark
+                                      ? 'bg-slate-900 text-white border-purple-400'
+                                      : 'bg-white text-slate-900 border-purple-700'
+                                  }`}
+                                />
+                                {hasAnyPdf && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusyThis}
+                                    onClick={() => handleReExtractRowFaturaNumber(row)}
+                                    className="p-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-50"
+                                    title="Re-ler Nº FATURA automaticamente do PDF anexado"
+                                  >
+                                    {reExtractingFaturaRowId === row.id ? (
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="w-2.5 h-2.5" />
+                                    )}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={isBusyThis}
+                                  onClick={() => handleSaveInlineInvoiceNumber(row, editingFaturaValue)}
+                                  className="p-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-50"
+                                  title="Salvar Nº da Fatura"
+                                >
+                                  {savingFaturaRowId === row.id ? (
+                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  ) : (
+                                    <Check className="w-2.5 h-2.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusyThis}
+                                  onClick={() => setEditingFaturaRowId(null)}
+                                  className="p-0.5 rounded bg-slate-600 hover:bg-slate-500 text-white cursor-pointer"
+                                  title="Cancelar"
+                                >
+                                  <X className="w-2.5 h-2.5" />
+                                </button>
+                              </div>
                             ) : (
-                              <span className={isDark ? 'text-slate-500' : 'text-slate-500 font-bold'}>-</span>
+                              <div className="inline-flex items-center gap-1 flex-nowrap whitespace-nowrap group/fat">
+                                {hasFat ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingFaturaRowId(row.id);
+                                      setEditingFaturaValue(fatStr);
+                                    }}
+                                    className={`inline-flex items-center gap-1 font-mono text-[10px] font-black px-1.5 py-0.5 rounded border whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90 ${
+                                      isDark
+                                        ? 'bg-purple-500/20 text-purple-300 border-purple-400/40'
+                                        : 'bg-purple-700 text-white border-purple-900 shadow-xs'
+                                    }`}
+                                  >
+                                    <span>{fatStr}</span>
+                                    <Pencil className="w-2.5 h-2.5 opacity-60 group-hover/fat:opacity-100 shrink-0" />
+                                  </button>
+                                ) : hasFaturaPdf ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingFaturaRowId(row.id);
+                                      setEditingFaturaValue('');
+                                    }}
+                                    className={`inline-flex items-center gap-0.5 cursor-pointer ${isDark ? 'text-slate-400 hover:text-purple-300' : 'text-slate-600 hover:text-purple-700 font-bold'}`}
+                                  >
+                                    <span>-</span>
+                                  </button>
+                                ) : (
+                                  <span className={isDark ? 'text-slate-500' : 'text-slate-500 font-bold'}>-</span>
+                                )}
+                              </div>
                             )}
                           </td>
                         );
@@ -2928,8 +3293,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
                       // Coluna Especial: FORMA DE PAGAMENTO DO CLIENTE (layout compacto em linha única: Seletor + Fat [nº] + Bol)
                       if (col.key === 'formaPagamento') {
-                        const hasBothPdfs = Boolean(row.faturaFileUrl && row.boletoFileUrl);
-                        const currentVal = (hasBothPdfs ? 'BOLETO / FATURA' : String(raw || 'BOLETO')).toUpperCase();
+                        const currentVal = String(raw || 'BOLETO').toUpperCase();
                         const isBoletoFatura = currentVal.includes('BOLETO') && currentVal.includes('FATURA');
                         const isDeposit = currentVal.includes('DEPÓSITO') || currentVal.includes('DEPOSITO');
                         const isFaturaOnly = currentVal.includes('FATURA') && !currentVal.includes('BOLETO');
@@ -2985,7 +3349,10 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                             <div className={`inline-flex items-center gap-1 flex-nowrap whitespace-nowrap ${btnJustifyClass}`}>
                               <select
                                 value={selectValue}
-                                onChange={(e) => handlePaymentMethodChange(row.id, e.target.value)}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => e.stopPropagation()}
+                                onChange={(e) => handlePaymentMethodChange(row, e.target.value)}
                                 className={`text-[10px] font-black py-0.5 px-1 rounded-lg border outline-none cursor-pointer transition-all shadow-xs shrink-0 ${badgeColor} ${isDark ? 'bg-slate-900 text-slate-100' : ''} max-w-[128px] truncate`}
                               >
                                 <option value="BOLETO" className={isDark ? "bg-slate-900 text-slate-100 font-bold" : "bg-emerald-700 text-white font-bold"}>BOLETO</option>

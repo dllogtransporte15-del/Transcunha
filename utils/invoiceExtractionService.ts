@@ -289,6 +289,157 @@ export function detectInvoiceNature(
   return 'outros';
 }
 
+interface PositionedPdfToken {
+  str: string;
+  x: number;
+  y: number;
+  width: number;
+}
+
+/**
+ * Normaliza candidato a número de fatura (ex: "000099" -> "99", "FAT-99" -> "99", "99/1" -> "99").
+ * Rejeita datas, valores monetários, CNPJs e strings inválidas.
+ */
+function sanitizeCandidateFaturaNumber(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  // Rejeita datas DD/MM/AA ou DD/MM/AAAA
+  if (/^\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4}$/.test(trimmed)) return undefined;
+  // Rejeita valores monetários com vírgula ou centavos
+  if (/[,.]\d{2}\b/.test(trimmed)) return undefined;
+  // Rejeita CNPJ/CPF formatados ou chaves longas
+  const digitsOnly = trimmed.replace(/\D/g, '');
+  if (!digitsOnly || digitsOnly.length > 9) return undefined;
+  // Aceita "99", "000099", "FAT-99", "99/1", "99-1"
+  const m = trimmed.match(/^(?:FAT[-\s]*)?0*(\d{1,7})(?:[\/\-]\d{1,2})?$/i);
+  if (!m?.[1]) return undefined;
+  const num = parseInt(m[1], 10);
+  if (isNaN(num) || num <= 0) return undefined;
+  return String(num);
+}
+
+/**
+ * Extrai o "Nº FATURA" usando coordenadas geométricas (x, y) dos itens do PDF.js.
+ * Funciona tanto em layouts inline ("Nº FATURA: 99") quanto em cabeçalhos de tabela/grade
+ * onde o rótulo "Nº FATURA" fica na linha superior e o valor "99" fica logo abaixo na mesma coluna.
+ */
+function extractExplicitFaturaNumberFromPositionedItems(
+  items: PositionedPdfToken[]
+): string | undefined {
+  if (!items || items.length === 0) return undefined;
+
+  const cleanItems = items
+    .map(it => ({ ...it, str: (it.str || '').replace(/\u00A0/g, ' ').trim() }))
+    .filter(it => it.str.length > 0);
+
+  if (cleanItems.length === 0) return undefined;
+
+  // Agrupa itens na mesma linha horizontal (tolerância vertical de 5px) para detectar rótulos divididos ("Nº" + "FATURA")
+  const labelCandidates: Array<{ x: number; endX: number; y: number; text: string; priority: number }> = [];
+
+  for (let i = 0; i < cleanItems.length; i++) {
+    const it = cleanItems[i];
+    const singleUpper = it.str.toUpperCase();
+
+    // Tenta match no próprio item (ex: "Nº FATURA: 99" ou "Nº FATURA")
+    const isDirectFaturaLabel =
+      /(?:N[º°O\.]|NR\.?|N[ÚU]MERO|NUM\.?)\s*(?:DA\s+)?FATURA/i.test(singleUpper) ||
+      /FATURA(?:\s+DE\s+TRANSPORTE)?\s*(?:N[º°O\.]|NR\.?|N[ÚU]MERO|NUM\.?)/i.test(singleUpper) ||
+      /^FATURA\s*[:#]?\s*\d*$/i.test(singleUpper);
+
+    if (isDirectFaturaLabel) {
+      // Verifica se o número já está no mesmo item (ex: "Nº FATURA: 99")
+      const inlineMatch = it.str.match(/(?:FATURA|N[º°o\.]|NR\.?)\s*[:.#\-\s]*0*(\d{1,7})\b(?!\s*\/\s*\d{1,2}\s*\/\s*\d{2,4})/i);
+      if (inlineMatch?.[1]) {
+        const sanitized = sanitizeCandidateFaturaNumber(inlineMatch[1]);
+        if (sanitized) return sanitized;
+      }
+      labelCandidates.push({
+        x: it.x,
+        endX: it.x + Math.max(it.width, it.str.length * 4),
+        y: it.y,
+        text: it.str,
+        priority: /FATURA/i.test(singleUpper) && /(?:N[º°O\.]|NR|NUM)/i.test(singleUpper) ? 1 : 2,
+      });
+      continue;
+    }
+
+    // Detecta rótulo dividido em 2 tokens adjacentes na mesma linha: "Nº" + "FATURA" ou "FATURA" + "Nº"
+    if (/^(?:N[º°O\.]|NR\.?|N[ÚU]MERO|NUM\.?|FATURA)$/i.test(singleUpper)) {
+      const rightNeighbor = cleanItems.find(
+        other =>
+          other !== it &&
+          Math.abs(other.y - it.y) <= 5 &&
+          other.x >= it.x &&
+          other.x - (it.x + it.width) <= 25 &&
+          ((/^FATURA/i.test(other.str) && /^(?:N[º°O\.]|NR\.?|N[ÚU]MERO|NUM\.?)$/i.test(singleUpper)) ||
+            (/^(?:N[º°O\.]|NR\.?|N[ÚU]MERO|NUM\.?)/i.test(other.str) && /^FATURA$/i.test(singleUpper)))
+      );
+      if (rightNeighbor) {
+        const combined = `${it.str} ${rightNeighbor.str}`;
+        const inlineMatch = combined.match(/0*(\d{1,7})\b(?!\s*\/\s*\d{1,2}\s*\/\s*\d{2,4})/);
+        if (inlineMatch?.[1]) {
+          const sanitized = sanitizeCandidateFaturaNumber(inlineMatch[1]);
+          if (sanitized) return sanitized;
+        }
+        labelCandidates.push({
+          x: Math.min(it.x, rightNeighbor.x),
+          endX: Math.max(it.x + it.width, rightNeighbor.x + rightNeighbor.width),
+          y: it.y,
+          text: combined,
+          priority: 1,
+        });
+      }
+    }
+  }
+
+  labelCandidates.sort((a, b) => a.priority - b.priority || b.y - a.y);
+
+  for (const lbl of labelCandidates) {
+    // 1. Procura valor numérico imediatamente à direita na mesma linha
+    const rightCandidates = cleanItems
+      .filter(
+        it =>
+          Math.abs(it.y - lbl.y) <= 8 &&
+          it.x >= lbl.endX - 6 &&
+          it.x - lbl.endX <= 125
+      )
+      .sort((a, b) => a.x - b.x);
+
+    for (const cand of rightCandidates) {
+      const sanitized = sanitizeCandidateFaturaNumber(cand.str);
+      if (sanitized) return sanitized;
+      // Se encontrou outro rótulo textual à direita (ex: "DATA EMISSÃO"), para de procurar à direita
+      if (/[A-ZÀ-Ú]{3,}/i.test(cand.str) && !/^FAT/i.test(cand.str)) break;
+    }
+
+    // 2. Procura valor numérico diretamente abaixo na mesma coluna (grade/tabela de cabeçalho)
+    const belowCandidates = cleanItems
+      .filter(
+        it =>
+          lbl.y - it.y > 2 &&
+          lbl.y - it.y <= 44 &&
+          it.x >= lbl.x - 35 &&
+          it.x <= lbl.endX + 45
+      )
+      .sort((a, b) => {
+        const dyA = lbl.y - a.y;
+        const dyB = lbl.y - b.y;
+        const dxA = Math.abs((a.x + a.width / 2) - (lbl.x + (lbl.endX - lbl.x) / 2));
+        const dxB = Math.abs((b.x + b.width / 2) - (lbl.x + (lbl.endX - lbl.x) / 2));
+        return (dyA + dxA * 0.5) - (dyB + dxB * 0.5);
+      });
+
+    for (const cand of belowCandidates) {
+      const sanitized = sanitizeCandidateFaturaNumber(cand.str);
+      if (sanitized) return sanitized;
+    }
+  }
+
+  return undefined;
+}
+
 /**
  * Extrai especificamente o número do campo "Nº FATURA" / "FATURA Nº" / "NÚMERO DA FATURA"
  * de PDFs individuais de Fatura de Transporte ou Boletos (ex.: "Nº FATURA: 99" → "99").
@@ -300,14 +451,14 @@ export function extractExplicitFaturaNumber(text?: string | null): string | unde
 
   const faturaPatterns = [
     // Padrões mais explícitos: "Nº FATURA: 99", "N° FATURA 99", "Nr. Fatura: 99", "N. FATURA 000099"
-    /(?:N[º°o\.]|NR\.?|N[ÚU]MERO)\s*(?:DA\s+)?FATURA\s*[:.\-#\s]*0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
+    /(?:N[º°o\.]|NR\.?|N[ÚU]MERO|NUM\.?)\s*(?:DA\s+)?FATURA\s*[:.\-#\s]*0*(\d{1,9})\b(?!\s*\/\s*\d{1,2}\s*\/\s*\d{2,4})/i,
     // "FATURA Nº: 99", "FATURA DE TRANSPORTE Nº 99", "FATURA N. 99"
-    /\bFATURA(?:\s+DE\s+TRANSPORTE)?\s*(?:N[º°o\.]|NR\.?|N[ÚU]MERO)\s*[:.\-#\s]*0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
+    /\bFATURA(?:\s+DE\s+TRANSPORTE)?\s*(?:N[º°o\.]|NR\.?|N[ÚU]MERO|NUM\.?)\s*[:.\-#\s]*0*(\d{1,9})\b(?!\s*\/\s*\d{1,2}\s*\/\s*\d{2,4})/i,
     // Quebra de linha entre rótulo e valor: "Nº FATURA\n99" ou "FATURA Nº\n0099"
-    /(?:N[º°o\.]\s*(?:DA\s+)?FATURA|FATURA\s*N[º°o\.]|N[ÚU]MERO\s+DA\s+FATURA)[\s\r\n]+0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
+    /(?:N[º°o\.]\s*(?:DA\s+)?FATURA|FATURA\s*N[º°o\.]|N[ÚU]MERO\s+DA\s+FATURA)[\s\r\n]+0*(\d{1,9})\b(?!\s*\/\s*\d{1,2}\s*\/\s*\d{2,4})/i,
     // "FATURA / DUPLICATA Nº 99" ou "FATURA: 99" ou "FAT-99"
-    /\b(?:FATURA\s*\/\s*DUPLICATA|FATURA)\s*[:#\-]\s*0*(\d{1,9})\b(?!\s*[\/\-]\s*\d{2,4})/i,
-    /\bFAT[-\s]?0*(\d{1,9})\b/i,
+    /\b(?:FATURA\s*\/\s*DUPLICATA|FATURA)\s*[:#\-]\s*0*(\d{1,9})\b(?!\s*\/\s*\d{1,2}\s*\/\s*\d{2,4})/i,
+    /\bFAT[-\s]?0*(\d{1,9})\b(?!\s*\/\s*\d{1,2}\s*\/\s*\d{2,4})/i,
   ];
 
   for (const pattern of faturaPatterns) {
@@ -807,6 +958,16 @@ export async function extractDataFromInvoiceFile(
   fileOrBase64: File | string,
   fileName?: string
 ): Promise<ExtractedInvoiceData> {
+  // Suporte direto a URL remota (ex.: PDF já salvo no Supabase Storage para re-leitura)
+  if (typeof fileOrBase64 === 'string' && /^https?:\/\//i.test(fileOrBase64)) {
+    const resp = await fetch(fileOrBase64);
+    if (!resp.ok) throw new Error(`Não foi possível baixar o arquivo (${resp.status})`);
+    const blob = await resp.blob();
+    const inferredName = fileName || fileOrBase64.split('/').pop()?.split('?')[0] || 'fatura.pdf';
+    const fetchedFile = new File([blob], inferredName, { type: blob.type || 'application/pdf' });
+    return extractDataFromInvoiceFile(fetchedFile, inferredName);
+  }
+
   const isFile = typeof fileOrBase64 !== 'string';
   const name = isFile ? fileOrBase64.name : (fileName || 'documento');
   const lowerName = name.toLowerCase();
@@ -847,9 +1008,10 @@ export async function extractDataFromInvoiceFile(
     }
   }
 
-  // 2. Extrai texto das camadas de PDF via PDF.js
+  // 2. Extrai texto das camadas de PDF via PDF.js (incluindo coordenadas 2D para cabeçalhos em tabela)
   let localPdfResult: ExtractedInvoiceData | null = null;
   let fullPdfText = '';
+  let geometricFaturaNum: string | undefined;
   const isPdf = lowerName.endsWith('.pdf') || mimeType.includes('pdf') || base64String.startsWith('data:application/pdf');
 
   if (isPdf) {
@@ -860,11 +1022,26 @@ export async function extractDataFromInvoiceFile(
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
         const textContent = await page.getTextContent();
+        if (!geometricFaturaNum && i <= 2) {
+          const positioned: PositionedPdfToken[] = (textContent.items as any[])
+            .filter(it => it && typeof it.str === 'string')
+            .map(it => ({
+              str: it.str,
+              x: Array.isArray(it.transform) ? Number(it.transform[4] || 0) : 0,
+              y: Array.isArray(it.transform) ? Number(it.transform[5] || 0) : 0,
+              width: Number(it.width || 0),
+            }));
+          geometricFaturaNum = extractExplicitFaturaNumberFromPositionedItems(positioned);
+        }
         fullPdfText += textContent.items.map((it: any) => it.str || '').join(' ') + '\n';
       }
 
       if (fullPdfText.trim().length > 10) {
         localPdfResult = parseTextInvoice(fullPdfText);
+        if (geometricFaturaNum) {
+          localPdfResult.faturaNumber = geometricFaturaNum;
+          localPdfResult.invoiceNumber = geometricFaturaNum;
+        }
 
         // Enriquecimento cruzado com parseTextBoleto para faturas com boleto em anexo
         const boletoInfo = parseTextBoleto(fullPdfText);
@@ -1586,6 +1763,16 @@ export async function extractDataFromBoletoFile(
   fileOrBase64: File | string,
   fileName?: string
 ): Promise<ExtractedBoletoData> {
+  // Suporte direto a URL remota (ex.: PDF já salvo no Supabase Storage para re-leitura)
+  if (typeof fileOrBase64 === 'string' && /^https?:\/\//i.test(fileOrBase64)) {
+    const resp = await fetch(fileOrBase64);
+    if (!resp.ok) throw new Error(`Não foi possível baixar o arquivo (${resp.status})`);
+    const blob = await resp.blob();
+    const inferredName = fileName || fileOrBase64.split('/').pop()?.split('?')[0] || 'boleto.pdf';
+    const fetchedFile = new File([blob], inferredName, { type: blob.type || 'application/pdf' });
+    return extractDataFromBoletoFile(fetchedFile, inferredName);
+  }
+
   const isFile = typeof fileOrBase64 !== 'string';
   const name = isFile ? fileOrBase64.name : (fileName || 'boleto');
   const lowerName = name.toLowerCase();
@@ -1607,6 +1794,7 @@ export async function extractDataFromBoletoFile(
   }
 
   let localPdfResult: ExtractedBoletoData | null = null;
+  let geometricFaturaNum: string | undefined;
   const isPdf = lowerName.endsWith('.pdf') || mimeType.includes('pdf') || base64String.startsWith('data:application/pdf');
 
   // 1. Tenta extrair texto de PDF via PDF.js
@@ -1619,11 +1807,26 @@ export async function extractDataFromBoletoFile(
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
         const textContent = await page.getTextContent();
+        if (!geometricFaturaNum && i <= 2) {
+          const positioned: PositionedPdfToken[] = (textContent.items as any[])
+            .filter(it => it && typeof it.str === 'string')
+            .map(it => ({
+              str: it.str,
+              x: Array.isArray(it.transform) ? Number(it.transform[4] || 0) : 0,
+              y: Array.isArray(it.transform) ? Number(it.transform[5] || 0) : 0,
+              width: Number(it.width || 0),
+            }));
+          geometricFaturaNum = extractExplicitFaturaNumberFromPositionedItems(positioned);
+        }
         fullText += textContent.items.map((it: any) => it.str || '').join(' ') + '\n';
       }
 
       if (fullText.trim().length > 10) {
         localPdfResult = parseTextBoleto(fullText);
+        if (geometricFaturaNum) {
+          localPdfResult.faturaNumber = geometricFaturaNum;
+          localPdfResult.documentNumber = geometricFaturaNum;
+        }
         // Enriquecimento cruzado com parseTextInvoice caso tenha dados da fatura/cabeçalho
         const invoiceComplement = parseTextInvoice(fullText);
         if (invoiceComplement) {

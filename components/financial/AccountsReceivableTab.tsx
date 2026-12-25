@@ -1057,44 +1057,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     setTimeout(() => setCopiedField(null), 2500);
   };
 
-  /**
-   * Faz upload/pré-visualização de anexo distinto (Fatura PDF ou Boleto PDF)
-   * e executa leitura automática de Data de Vencimento, Valor (validando contra o CT-e) e Modalidade.
-   */
-  const handleAttachmentSelect = async (kind: 'fatura' | 'boleto', e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (file.size > 15 * 1024 * 1024) {
-      setInvoiceModalError('O arquivo selecionado é maior que 15MB. Por favor, escolha um arquivo menor.');
-      return;
-    }
-
-    setInvoiceModalError(null);
-    const previewUrl = URL.createObjectURL(file);
-
-    const nextHasFatura = kind === 'fatura' ? true : Boolean(formFaturaFileUrl || pendingFaturaFile);
-    const nextHasBoleto = kind === 'boleto' ? true : Boolean(formBoletoFileUrl || pendingBoletoFile);
-
-    if (kind === 'fatura') {
-      if (formFaturaFileUrl.startsWith('blob:')) URL.revokeObjectURL(formFaturaFileUrl);
-      setPendingFaturaFile(file);
-      setFormFaturaFileUrl(previewUrl);
-      setFormFaturaFileName(file.name);
-      setFormFaturaFileType(file.type);
-    } else {
-      if (formBoletoFileUrl.startsWith('blob:')) URL.revokeObjectURL(formBoletoFileUrl);
-      setPendingBoletoFile(file);
-      setFormBoletoFileUrl(previewUrl);
-      setFormBoletoFileName(file.name);
-      setFormBoletoFileType(file.type);
-    }
-
-    const nextModality = deriveBillingModality(nextHasBoleto, nextHasFatura);
-    setFormBillingModality(nextModality);
-    setFormPaymentMethod(nextModality);
-
-    // Leitura automática do PDF/Imagem (Nº Fatura, Vencimento, Valor, Linha Digitável, Pagador)
+  const runDocumentExtraction = async (
+    kind: 'fatura' | 'boleto',
+    source: File | string,
+    fileNameHint: string,
+    nextModality: ReceivableBillingModality
+  ) => {
     setIsExtractingDoc(kind);
     try {
       let extractedDue: string | undefined;
@@ -1107,7 +1075,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       let extractedPayerCnpj: string | undefined;
 
       if (kind === 'boleto') {
-        const boletoData = await extractDataFromBoletoFile(file);
+        const boletoData = await extractDataFromBoletoFile(source, fileNameHint);
         extractedDue = boletoData.dueDate;
         extractedAmount = boletoData.payableAmount;
         extractedIssue = boletoData.issueDate;
@@ -1118,7 +1086,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         extractedPayerCnpj = boletoData.payerCnpjCpf;
 
         if (!extractedDue || extractedAmount === undefined || !extractedFaturaNum) {
-          const invFallback = await extractDataFromInvoiceFile(file).catch(() => null);
+          const invFallback = await extractDataFromInvoiceFile(source, fileNameHint).catch(() => null);
           if (invFallback) {
             if (!extractedDue && invFallback.dueDate) extractedDue = invFallback.dueDate;
             if (extractedAmount === undefined) extractedAmount = invFallback.payableAmount ?? invFallback.totalAmount;
@@ -1132,7 +1100,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           }
         }
       } else {
-        const invData = await extractDataFromInvoiceFile(file).catch(() => null);
+        const invData = await extractDataFromInvoiceFile(source, fileNameHint).catch(() => null);
         extractedDue = invData?.dueDate;
         extractedAmount = invData?.payableAmount ?? invData?.totalAmount;
         extractedIssue = invData?.issueDate;
@@ -1143,7 +1111,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
         // Muitas faturas de transporte trazem também vencimento/linha digitável no padrão boleto
         if (!extractedDue || extractedAmount === undefined) {
-          const boletoComplement = await extractDataFromBoletoFile(file).catch(() => null);
+          const boletoComplement = await extractDataFromBoletoFile(source, fileNameHint).catch(() => null);
           if (boletoComplement) {
             if (!extractedDue && boletoComplement.dueDate) extractedDue = boletoComplement.dueDate;
             if (extractedAmount === undefined && boletoComplement.payableAmount !== undefined) {
@@ -1172,7 +1140,6 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       }
 
       // Quando o PDF traz explicitamente "Nº FATURA" (ex: 99), atualiza o Nº da Fatura corretamente
-      // (evita ficar preso a um número sugerido ou de fatura agrupada antiga)
       const formattedExtractedFat = extractedFaturaNum
         ? (/^fat/i.test(extractedFaturaNum) ? extractedFaturaNum : `FAT-${extractedFaturaNum}`)
         : extractedDocNum
@@ -1220,14 +1187,70 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         clientMismatchWarning,
         message: extractedDue || (extractedAmount && extractedAmount > 0) || formattedExtractedFat
           ? `Leitura automática (${kind === 'boleto' ? 'Boleto' : 'Fatura'}): ${parts.join(' • ')}`
-          : `${kind === 'boleto' ? 'Boleto' : 'Fatura'} anexado (${nextModality}). Confira vencimento e valor manualmente.`,
+          : `${kind === 'boleto' ? 'Boleto' : 'Fatura'} lido (${nextModality}). Confira o Nº da Fatura, vencimento e valor manualmente.`,
       });
     } catch (err) {
       console.warn('[AccountsReceivableTab] Erro na extração automática:', err);
+      setExtractionFeedback({
+        kind,
+        modality: nextModality,
+        message: `Não foi possível ler automaticamente o PDF da ${kind === 'fatura' ? 'Fatura' : 'Boleto'}. Edite os campos manualmente se necessário.`,
+      });
     } finally {
       setIsExtractingDoc(null);
-      e.target.value = '';
     }
+  };
+
+  /**
+   * Faz upload/pré-visualização de anexo distinto (Fatura PDF ou Boleto PDF)
+   * e executa leitura automática de Nº da Fatura, Data de Vencimento, Valor e Modalidade.
+   */
+  const handleAttachmentSelect = async (kind: 'fatura' | 'boleto', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 15 * 1024 * 1024) {
+      setInvoiceModalError('O arquivo selecionado é maior que 15MB. Por favor, escolha um arquivo menor.');
+      return;
+    }
+
+    setInvoiceModalError(null);
+    const previewUrl = URL.createObjectURL(file);
+
+    const nextHasFatura = kind === 'fatura' ? true : Boolean(formFaturaFileUrl || pendingFaturaFile);
+    const nextHasBoleto = kind === 'boleto' ? true : Boolean(formBoletoFileUrl || pendingBoletoFile);
+
+    if (kind === 'fatura') {
+      if (formFaturaFileUrl.startsWith('blob:')) URL.revokeObjectURL(formFaturaFileUrl);
+      setPendingFaturaFile(file);
+      setFormFaturaFileUrl(previewUrl);
+      setFormFaturaFileName(file.name);
+      setFormFaturaFileType(file.type);
+    } else {
+      if (formBoletoFileUrl.startsWith('blob:')) URL.revokeObjectURL(formBoletoFileUrl);
+      setPendingBoletoFile(file);
+      setFormBoletoFileUrl(previewUrl);
+      setFormBoletoFileName(file.name);
+      setFormBoletoFileType(file.type);
+    }
+
+    const nextModality = deriveBillingModality(nextHasBoleto, nextHasFatura);
+    setFormBillingModality(nextModality);
+    setFormPaymentMethod(nextModality);
+
+    await runDocumentExtraction(kind, file, file.name, nextModality);
+    e.target.value = '';
+  };
+
+  /**
+   * Re-lê um PDF já anexado (na nuvem ou recém-selecionado) para extrair o Nº FATURA / Vencimento / Valor corretos.
+   */
+  const handleReExtractAttachedPdf = async (kind: 'fatura' | 'boleto') => {
+    const source = kind === 'fatura' ? (pendingFaturaFile || formFaturaFileUrl) : (pendingBoletoFile || formBoletoFileUrl);
+    const fileNameHint = kind === 'fatura' ? (formFaturaFileName || 'fatura.pdf') : (formBoletoFileName || 'boleto.pdf');
+    if (!source) return;
+    const currentMod = deriveBillingModality(Boolean(formBoletoFileUrl || pendingBoletoFile), Boolean(formFaturaFileUrl || pendingFaturaFile), formBillingModality);
+    await runDocumentExtraction(kind, source, fileNameHint, currentMod);
   };
 
   const handleSaveInvoice = async (e: React.FormEvent) => {
@@ -1401,6 +1424,18 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       };
 
       const updated: Record<string, CteInvoice> = { ...invoicesMap, [String(itemKey)]: newInvoice };
+      // Se desvinculou este CT-e de uma fatura agrupada Atua antiga, remove este shipmentId do grupo antigo
+      if (isDetachingToIndividualCte && invoiceTargetItem.originalItem?.linkedInvoiceKey) {
+        const oldGroupKey = String(invoiceTargetItem.originalItem.linkedInvoiceKey);
+        const oldGroup = updated[oldGroupKey];
+        const shipIdToDetach = invoiceTargetItem.originalItem?.shipmentId;
+        if (oldGroup && shipIdToDetach && Array.isArray(oldGroup.shipmentIds)) {
+          updated[oldGroupKey] = {
+            ...oldGroup,
+            shipmentIds: oldGroup.shipmentIds.filter(id => id !== shipIdToDetach),
+          };
+        }
+      }
       if (!isEditingGroupedParent) {
         if (invoiceTargetItem.kind === 'cte' && invoiceTargetItem.id) {
           updated[String(invoiceTargetItem.id)] = newInvoice;
@@ -2510,6 +2545,20 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
+                            disabled={isExtractingDoc !== null}
+                            onClick={() => handleReExtractAttachedPdf('fatura')}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/50 dark:hover:bg-purple-800/60 text-purple-700 dark:text-purple-200 font-bold text-[10px] transition-colors cursor-pointer disabled:opacity-50"
+                            title="Re-ler PDF da Fatura para extrair o Nº da Fatura, vencimento e valor corretos"
+                          >
+                            {isExtractingDoc === 'fatura' ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3 h-3" />
+                            )}
+                            <span>Re-ler</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openDocumentInNewTab(formFaturaFileUrl, formFaturaFileName || 'Fatura')}
                             className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] transition-colors cursor-pointer"
                           >
@@ -2570,6 +2619,20 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                           </span>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isExtractingDoc !== null}
+                            onClick={() => handleReExtractAttachedPdf('boleto')}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/50 dark:hover:bg-purple-800/60 text-purple-700 dark:text-purple-200 font-bold text-[10px] transition-colors cursor-pointer disabled:opacity-50"
+                            title="Re-ler PDF do Boleto para extrair Nº do Documento, vencimento e valor"
+                          >
+                            {isExtractingDoc === 'boleto' ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3 h-3" />
+                            )}
+                            <span>Re-ler</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => openDocumentInNewTab(formBoletoFileUrl, formBoletoFileName || 'Boleto')}
