@@ -329,12 +329,12 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
             <select
               value={selectedMailbox}
               onChange={(e) => setSelectedMailbox(e.target.value)}
-              className="w-full pl-2.5 pr-7 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500 cursor-pointer truncate"
+              className="w-full pl-2.5 pr-7 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500 cursor-pointer truncate normal-case"
             >
               <option value="all">Todas as Caixas Corporativas</option>
               {accounts.map(acc => (
-                <option key={acc.id} value={acc.email}>
-                  {acc.email} ({acc.department})
+                <option key={acc.id} value={acc.email} className="normal-case">
+                  {acc.email.toLowerCase()} ({acc.department})
                 </option>
               ))}
             </select>
@@ -813,6 +813,7 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
         accounts={accounts}
         initialMode={composeMode}
         replyToMessage={targetMessageForCompose}
+        defaultFromEmail={selectedMailbox !== 'all' ? selectedMailbox : undefined}
         onSuccess={() => setRefreshTrigger(c => c + 1)}
       />
 

@@ -186,10 +186,39 @@ export default async function handler(req: any, res: any) {
             ? msg.internalDate.toISOString()
             : new Date().toISOString());
 
+        const domain = email.includes('@') ? email.split('@')[1].toLowerCase() : '';
+        const normalizeAddr = (v?: any) => {
+          const s = String(v || '').trim().toLowerCase();
+          const match = s.match(/<([^>]+)>/);
+          return (match ? match[1] : s).trim();
+        };
+
+        const deliveredToHeader = parsed.headers?.get('delivered-to') || parsed.headers?.get('x-original-to');
+        const deliveredToAddr = normalizeAddr(
+          Array.isArray(deliveredToHeader) ? deliveredToHeader[0] : (deliveredToHeader as any)?.text || deliveredToHeader
+        );
+
+        let resolvedAccountEmail = email.toLowerCase();
+        if (folder === 'sent' || folder === 'drafts') {
+          const cleanFrom = normalizeAddr(fromAddress);
+          if (domain && cleanFrom.endsWith(`@${domain}`)) {
+            resolvedAccountEmail = cleanFrom;
+          }
+        } else if (domain) {
+          const matchedRecipient = [...toList, ...ccList]
+            .map(normalizeAddr)
+            .find((addr) => addr.endsWith(`@${domain}`));
+          if (matchedRecipient) {
+            resolvedAccountEmail = matchedRecipient;
+          } else if (deliveredToAddr && deliveredToAddr.endsWith(`@${domain}`)) {
+            resolvedAccountEmail = deliveredToAddr;
+          }
+        }
+
         fetched.push({
           id: `imap_${email}_${folder}_${msg.uid}`,
-          accountId: email,
-          accountEmail: email,
+          accountId: resolvedAccountEmail,
+          accountEmail: resolvedAccountEmail,
           folder,
           from: fromAddress,
           fromName,

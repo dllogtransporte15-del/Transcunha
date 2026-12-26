@@ -33,6 +33,7 @@ interface ComposeEmailModalProps {
   initialSubject?: string;
   initialBody?: string;
   initialAttachments?: CorporateEmailAttachment[];
+  defaultFromEmail?: string;
   onSuccess?: (msg: CorporateEmailMessage) => void;
 }
 
@@ -46,6 +47,7 @@ export const ComposeEmailModal: React.FC<ComposeEmailModalProps> = ({
   initialSubject = '',
   initialBody = '',
   initialAttachments = [],
+  defaultFromEmail,
   onSuccess,
 }) => {
   const { showToast } = useToast();
@@ -166,8 +168,11 @@ export const ComposeEmailModal: React.FC<ComposeEmailModalProps> = ({
         setAttachments(replyToMessage.attachments || []);
       }
     } else {
-      // Nova mensagem (prioriza sempre o usuário interno logado no campo "De:")
-      if (senderOptions.length > 0) {
+      // Nova mensagem (respeita a caixa postal filtrada ou prioriza o usuário interno logado no campo "De:")
+      if (defaultFromEmail && senderOptions.some(o => o.email.toLowerCase() === defaultFromEmail.toLowerCase())) {
+        const matchedOpt = senderOptions.find(o => o.email.toLowerCase() === defaultFromEmail.toLowerCase());
+        if (matchedOpt) setFromEmail(matchedOpt.email);
+      } else if (senderOptions.length > 0) {
         setFromEmail(senderOptions[0].email);
       }
       setTo(initialTo || '');

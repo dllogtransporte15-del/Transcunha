@@ -1105,10 +1105,13 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                     const stageTrigger = STAGE_TRIGGER_MAP[stage.status]!;
                     const stageAttachments = resolveTriggerAttachments(stageTrigger, { shipment, cargo });
                     const isAdvanceStage = stage.status === ShipmentStatus.AguardandoAdiantamento;
-                    const isAttachmentStage =
-                      isAdvanceStage ||
-                      stage.status === ShipmentStatus.AguardandoFiscal ||
+                    const isBalanceStage =
+                      stage.status === ShipmentStatus.AguardandoPagamentoSaldo ||
                       stage.status === ShipmentStatus.Finalizado;
+                    const isReceiptStage = isAdvanceStage || isBalanceStage;
+                    const isAttachmentStage =
+                      isReceiptStage ||
+                      stage.status === ShipmentStatus.AguardandoFiscal;
 
                     return (
                     <div className="pt-3 border-t border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3 p-3 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-xl border border-emerald-200/80 dark:border-emerald-800/40">
@@ -1122,7 +1125,7 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                               WhatsApp Automático: {SHIPMENT_TRIGGER_TEMPLATES[stageTrigger].name}
                             </span>
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-                              {isAdvanceStage ? 'Disparo Automático + Comprovante' : 'Disparo Automático'}
+                              {isReceiptStage ? 'Disparo Automático + Comprovante' : 'Disparo Automático'}
                             </span>
                             {isAttachmentStage && (
                               <span
@@ -1134,7 +1137,7 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                               >
                                 {stageAttachments.length > 0
                                   ? `📎 ${stageAttachments.length} anexo(s) pronto(s) p/ envio`
-                                  : isAdvanceStage
+                                  : isReceiptStage
                                   ? '📎 Comprovante será enviado ao anexar'
                                   : 'Sem anexo vinculado'}
                               </span>
@@ -1154,6 +1157,8 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                         title={
                           isAdvanceStage
                             ? 'Enviar/reenviar mensagem oficial e o Comprovante de Adiantamento anexado para o WhatsApp do motorista'
+                            : isBalanceStage
+                            ? 'Enviar/reenviar mensagem oficial e o Comprovante de Pagamento de Saldo anexado para o WhatsApp do motorista'
                             : 'Reenviar manualmente a mensagem oficial desta etapa para o WhatsApp do motorista'
                         }
                       >
@@ -1165,7 +1170,7 @@ export const ShipmentStagesTimeline: React.FC<ShipmentStagesTimelineProps> = ({
                         ) : (
                           <>
                             <Send className="w-3.5 h-3.5" />
-                            <span>{isAdvanceStage ? 'Enviar Comprovante WhatsApp' : 'Reenviar WhatsApp'}</span>
+                            <span>{isReceiptStage ? 'Enviar Comprovante WhatsApp' : 'Reenviar WhatsApp'}</span>
                           </>
                         )}
                       </button>

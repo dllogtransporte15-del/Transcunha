@@ -974,7 +974,69 @@ class CorporateEmailService {
       }
 
       if (accountId && accountId !== 'all') {
-        messages = messages.filter(m => m.accountId === accountId || m.accountEmail === accountId);
+        const domain = (this.getServerConfig().domain || 'transcunhaoficial.com.br').trim().toLowerCase();
+        const extractAddr = (raw?: string | null): string => {
+          const s = String(raw || '').trim().toLowerCase();
+          const m = s.match(/<([^>]+)>/);
+          return (m ? m[1] : s).trim();
+        };
+
+        const rawTarget = extractAddr(accountId);
+        const accounts = this.getEmailAccounts();
+        const matchedAccount = accounts.find(
+          a => a.id.toLowerCase() === rawTarget || extractAddr(a.email) === rawTarget
+        );
+
+        const targetEmails = new Set<string>();
+        if (rawTarget) targetEmails.add(rawTarget);
+        if (matchedAccount) {
+          targetEmails.add(extractAddr(matchedAccount.email));
+          targetEmails.add(matchedAccount.id.toLowerCase());
+          (matchedAccount.aliases || []).forEach(al => {
+            const cleanAl = extractAddr(al);
+            if (cleanAl) targetEmails.add(cleanAl);
+          });
+        }
+
+        const isDifferentDomainAddress = (addr: string): boolean => {
+          if (!addr || !addr.includes('@')) return false;
+          if (targetEmails.has(addr)) return false;
+          return addr.endsWith(`@${domain}`);
+        };
+
+        messages = messages.filter(m => {
+          const toAddrs = (m.to || []).map(extractAddr).filter(Boolean);
+          const ccAddrs = (m.cc || []).map(extractAddr).filter(Boolean);
+          const fromAddr = extractAddr(m.from);
+          const accEmailAddr = extractAddr(m.accountEmail);
+          const accIdAddr = extractAddr(m.accountId);
+
+          const isOutgoingFolder = m.folder === 'sent' || m.folder === 'drafts';
+
+          if (isOutgoingFolder) {
+            if (fromAddr && targetEmails.has(fromAddr)) return true;
+            if (
+              (targetEmails.has(accEmailAddr) || targetEmails.has(accIdAddr)) &&
+              !isDifferentDomainAddress(fromAddr)
+            ) {
+              return true;
+            }
+            return false;
+          }
+
+          // Mensagens recebidas / estrela / lixeira: casa por Para, Cc ou De (ex: autoenvio/enviados com estrela)
+          if (toAddrs.some(a => targetEmails.has(a))) return true;
+          if (ccAddrs.some(a => targetEmails.has(a))) return true;
+          if (fromAddr && targetEmails.has(fromAddr)) return true;
+
+          // Fallback para conta principal (e-mails em Cco, listas ou relatórios DMARC sem endereço @domínio no Para/Cc)
+          if (targetEmails.has(accEmailAddr) || targetEmails.has(accIdAddr)) {
+            const addressedToOtherCorpAlias = [...toAddrs, ...ccAddrs].some(isDifferentDomainAddress);
+            if (!addressedToOtherCorpAlias) return true;
+          }
+
+          return false;
+        });
       }
 
       if (folder) {

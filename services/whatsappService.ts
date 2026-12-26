@@ -800,15 +800,85 @@ async function fetchEvolution(
 }
 
 /**
- * Converte anexo (blob:/data:/URL pública) para formato aceito pelo /message/sendMedia da Evolution API v2
+ * Detecta o MIME real pelos magic bytes do Blob (corrige comprovantes PIX/TED salvos com extensão errada)
  */
-async function prepareMediaForEvolution(mediaUrl: string, filename?: string): Promise<{ media: string; mediatype: 'document' | 'image' | 'video' | 'audio'; mimetype: string }> {
+async function detectMimeFromBlob(blob: Blob, fallbackMime: string): Promise<string> {
+  if (blob.type && blob.type !== 'application/octet-stream' && blob.type !== 'binary/octet-stream') {
+    return blob.type.split(';')[0].trim().toLowerCase();
+  }
+  try {
+    const headerBuf = await blob.slice(0, 12).arrayBuffer();
+    const b = new Uint8Array(headerBuf);
+    // %PDF
+    if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return 'application/pdf';
+    // PNG: 89 50 4E 47
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+    // JPEG: FF D8 FF
+    if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+    // WEBP: RIFF....WEBP
+    if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+      return 'image/webp';
+    }
+  } catch { /* ignore */ }
+  return fallbackMime;
+}
+
+function resolveMediatypeFromMime(mime: string, fallback: 'document' | 'image' | 'video' | 'audio'): 'document' | 'image' | 'video' | 'audio' {
+  const m = (mime || '').toLowerCase();
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('video/')) return 'video';
+  if (m.startsWith('audio/')) return 'audio';
+  if (m === 'application/pdf' || m.startsWith('application/') || m.startsWith('text/')) return 'document';
+  return fallback;
+}
+
+function adjustFilenameExtensionForMime(filename: string | undefined, mime: string): string {
+  const base = (filename || 'comprovante').trim() || 'comprovante';
+  const m = (mime || '').toLowerCase();
+  const desiredExt =
+    m === 'application/pdf' ? 'pdf' :
+    m === 'image/jpeg' || m === 'image/jpg' ? 'jpg' :
+    m === 'image/png' ? 'png' :
+    m === 'image/webp' ? 'webp' :
+    '';
+  if (!desiredExt) return base;
+  const withoutExt = base.replace(/\.[a-z0-9]{2,5}$/i, '');
+  return `${withoutExt}.${desiredExt}`;
+}
+
+async function blobToRawBase64(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const resStr = String(reader.result || '');
+      resolve(resStr.replace(/^data:[^;]+;base64,/i, ''));
+    };
+    reader.onerror = () => reject(new Error('Falha ao converter arquivo para base64'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Converte anexo (blob:/data:/URL pública do Supabase Storage) para formato 100% compatível
+ * com /message/sendMedia da Evolution API v2 (prioriza Base64 com MIME real para arquivos até 3 MB
+ * e mantém URL pública como fallback).
+ */
+async function prepareMediaForEvolution(
+  mediaUrl: string,
+  filename?: string
+): Promise<{
+  media: string;
+  fallbackUrl?: string;
+  mediatype: 'document' | 'image' | 'video' | 'audio';
+  mimetype: string;
+  fileName: string;
+}> {
   const lowerName = (filename || mediaUrl || '').toLowerCase();
   const isImage = mediaUrl.startsWith('data:image') || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(lowerName);
   const isVideo = mediaUrl.startsWith('data:video') || /\.(mp4|mov|webm)(\?|$)/i.test(lowerName);
   const isAudio = mediaUrl.startsWith('data:audio') || /\.(mp3|ogg|wav|m4a|aac)(\?|$)/i.test(lowerName);
 
-  const mediatype: 'document' | 'image' | 'video' | 'audio' = isImage
+  let mediatype: 'document' | 'image' | 'video' | 'audio' = isImage
     ? 'image'
     : isVideo
       ? 'video'
@@ -826,28 +896,59 @@ async function prepareMediaForEvolution(mediaUrl: string, filename?: string): Pr
 
   if (mediaUrl.startsWith('data:')) {
     const mimeMatch = mediaUrl.match(/^data:([^;]+);base64,/i);
-    if (mimeMatch?.[1]) mimetype = mimeMatch[1];
+    if (mimeMatch?.[1]) {
+      mimetype = mimeMatch[1].toLowerCase();
+      mediatype = resolveMediatypeFromMime(mimetype, mediatype);
+    }
     const base64Only = mediaUrl.replace(/^data:[^;]+;base64,/i, '');
-    return { media: base64Only, mediatype, mimetype };
+    return {
+      media: base64Only,
+      mediatype,
+      mimetype,
+      fileName: adjustFilenameExtensionForMime(filename, mimetype),
+    };
   }
 
-  if (mediaUrl.startsWith('blob:') && typeof fetch === 'function') {
-    const blobRes = await fetch(mediaUrl);
-    const blob = await blobRes.blob();
-    if (blob.type) mimetype = blob.type;
-    const base64Only = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const resStr = String(reader.result || '');
-        resolve(resStr.replace(/^data:[^;]+;base64,/i, ''));
-      };
-      reader.onerror = () => reject(new Error('Falha ao converter arquivo local para base64'));
-      reader.readAsDataURL(blob);
-    });
-    return { media: base64Only, mediatype, mimetype };
+  if ((mediaUrl.startsWith('blob:') || mediaUrl.startsWith('http://') || mediaUrl.startsWith('https://')) && typeof fetch === 'function') {
+    const safeUrl = mediaUrl.startsWith('http') ? encodeURI(decodeURI(mediaUrl)) : mediaUrl;
+    try {
+      const resp = await fetch(safeUrl);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        mimetype = await detectMimeFromBlob(blob, mimetype);
+        mediatype = resolveMediatypeFromMime(mimetype, mediatype);
+        const resolvedName = adjustFilenameExtensionForMime(filename, mimetype);
+
+        // Converte para Base64 puro quando <= 3 MB (evita falha de download remoto no gateway e respeita limite da Vercel)
+        if (blob.size > 0 && blob.size <= 3 * 1024 * 1024) {
+          const base64Only = await blobToRawBase64(blob);
+          return {
+            media: base64Only,
+            fallbackUrl: mediaUrl.startsWith('http') ? safeUrl : undefined,
+            mediatype,
+            mimetype,
+            fileName: resolvedName,
+          };
+        }
+
+        if (mediaUrl.startsWith('blob:')) {
+          const base64Only = await blobToRawBase64(blob);
+          return { media: base64Only, mediatype, mimetype, fileName: resolvedName };
+        }
+
+        return { media: safeUrl, mediatype, mimetype, fileName: resolvedName };
+      }
+    } catch (fetchErr) {
+      console.warn('[WhatsApp Media] Não foi possível baixar arquivo no navegador para Base64, usando URL direta:', fetchErr);
+    }
   }
 
-  return { media: mediaUrl, mediatype, mimetype };
+  return {
+    media: mediaUrl,
+    mediatype,
+    mimetype,
+    fileName: adjustFilenameExtensionForMime(filename, mimetype),
+  };
 }
 
 /**
@@ -2124,6 +2225,8 @@ async function sendToEvolutionGateway(params: {
     text: params.renderedBody
   };
 
+  let fallbackUrlPayload: any = null;
+
   if (params.messageType === 'audio' || (params.mediaUrl && params.mediaUrl.startsWith('data:audio'))) {
     const prepared = params.mediaUrl ? await prepareMediaForEvolution(params.mediaUrl, params.mediaFilename) : null;
     endpoint = `/message/sendWhatsAppAudio/${params.instanceName}`;
@@ -2140,14 +2243,29 @@ async function sendToEvolutionGateway(params: {
       mimetype: prepared.mimetype,
       media: prepared.media,
       caption: params.mediaCaption || params.renderedBody,
-      fileName: params.mediaFilename || 'documento.pdf'
+      fileName: prepared.fileName || params.mediaFilename || 'comprovante.pdf'
     };
+    if (prepared.fallbackUrl && prepared.media !== prepared.fallbackUrl) {
+      fallbackUrlPayload = {
+        ...bodyPayload,
+        media: prepared.fallbackUrl
+      };
+    }
   }
 
-  const gatewayRes = await fetchEvolution(endpoint, {
+  let gatewayRes = await fetchEvolution(endpoint, {
     method: 'POST',
     body: JSON.stringify(bodyPayload)
   });
+
+  // Se o envio em Base64 falhar (ex: limite de payload no gateway), tenta automaticamente via URL pública
+  if (!gatewayRes.ok && fallbackUrlPayload) {
+    console.warn(`[Evolution API] Falha ao enviar mídia em Base64 (HTTP ${gatewayRes.status}), tentando fallback via URL pública...`);
+    gatewayRes = await fetchEvolution(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(fallbackUrlPayload)
+    });
+  }
 
   if (!gatewayRes.ok) {
     const errData = await gatewayRes.json().catch(() => ({}));

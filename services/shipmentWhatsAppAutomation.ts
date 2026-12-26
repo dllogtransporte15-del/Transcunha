@@ -1,5 +1,11 @@
 import { Shipment, Cargo, Client, Driver, User, ShipmentStatus } from '../types';
 import { WhatsAppTemplate, WhatsAppTriggerEvent, WhatsAppAutomationRule } from '../types/whatsapp';
+import {
+  normalizeDocumentUrl,
+  isDocumentMetadataKey,
+  getShipmentAdvanceProofUrl,
+  getShipmentBalanceProofUrl,
+} from '../utils/documentViewer';
 import { 
   getWhatsAppTemplates, 
   getWhatsAppAutomationRules,
@@ -46,6 +52,7 @@ export const STAGE_TRIGGER_MAP: Partial<Record<ShipmentStatus, ShipmentWhatsAppT
   [ShipmentStatus.AguardandoAdiantamento]: 'advance_paid',
   [ShipmentStatus.AguardandoAgendamento]: 'in_transit',
   [ShipmentStatus.AguardandoDescarga]: 'awaiting_discharge',
+  [ShipmentStatus.AguardandoPagamentoSaldo]: 'balance_paid',
   [ShipmentStatus.Finalizado]: 'balance_paid',
 };
 
@@ -313,28 +320,29 @@ export function resolveDriverWhatsApp(
 }
 
 /**
- * Extrai URLs limpas de um valor salvo em shipment.documents
+ * Extrai e normaliza URLs reais de um valor salvo em shipment.documents
+ * (suporta URL pública, data:, blob:, caminho relativo do Supabase Storage ou objeto/array)
  */
 function extractDocUrls(val: any): string[] {
   if (!val) return [];
-  if (typeof val === 'string') {
-    if (val.startsWith('http') || val.startsWith('data:') || val.startsWith('blob:')) {
-      return [val];
-    }
-    return [];
-  }
   if (Array.isArray(val)) {
     const urls: string[] = [];
     for (const item of val) {
-      if (typeof item === 'string' && (item.startsWith('http') || item.startsWith('data:') || item.startsWith('blob:'))) {
-        urls.push(item);
-      } else if (item && typeof item === 'object' && item.url) {
-        urls.push(String(item.url));
-      }
+      const normalized = normalizeDocumentUrl(item);
+      if (normalized) urls.push(normalized);
     }
     return urls;
   }
-  return [];
+  const normalized = normalizeDocumentUrl(val);
+  return normalized ? [normalized] : [];
+}
+
+function stripAccentsLower(str: string): string {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
 }
 
 function detectAttachmentExtension(url: string): string {
@@ -366,8 +374,9 @@ export function resolveTriggerAttachments(
   const findUrlsByKeys = (possibleKeys: string[]): string[] => {
     const urls: string[] = [];
     for (const key of Object.keys(docs)) {
-      const lowerKey = key.toLowerCase().trim();
-      const match = possibleKeys.some(pk => lowerKey.includes(pk.toLowerCase().trim()));
+      if (isDocumentMetadataKey(key)) continue;
+      const lowerKey = stripAccentsLower(key);
+      const match = possibleKeys.some(pk => lowerKey.includes(stripAccentsLower(pk)));
       if (match) {
         urls.push(...extractDocUrls(docs[key]));
       }
@@ -441,18 +450,27 @@ export function resolveTriggerAttachments(
       });
     }
   } else if (trigger === 'advance_paid') {
-    // Comprovante de Pagamento de Adiantamento (prioriza chaves exatas do comprovante)
+    // Comprovante de Pagamento de Adiantamento (combina helper oficial + chaves exatas + campos diretos + fallback)
     const exactAdvUrls = findUrlsByKeys([
       'comprovante de adiantamento',
       'comprovante_adiantamento',
+      'comprovante_de_adiantamento',
       'comprovante adiantamento',
-      'comprovante de pagamento de adiantamento'
+      'comprovante de pagamento de adiantamento',
+      'comprovanteadiantamento',
+      'recibo_adiantamento'
     ]);
-    const directAdvUrl = extractDocUrls((shipment as any).advancePaymentReceiptUrl);
-    const fallbackAdvUrls = exactAdvUrls.length === 0 && directAdvUrl.length === 0
-      ? findUrlsByKeys(['adiantamento'])
+    const officialAdvUrl = getShipmentAdvanceProofUrl({ ...shipment, documents: docs });
+    const directAdvUrls = [
+      ...extractDocUrls((shipment as any).advancePaymentReceiptUrl),
+      ...extractDocUrls((shipment as any).advanceProofUrl),
+      ...extractDocUrls((shipment as any).comprovanteAdiantamentoUrl),
+      ...(officialAdvUrl ? [officialAdvUrl] : []),
+    ];
+    const fallbackAdvUrls = exactAdvUrls.length === 0 && directAdvUrls.length === 0
+      ? findUrlsByKeys(['adiant'])
       : [];
-    const advUrls = Array.from(new Set([...exactAdvUrls, ...directAdvUrl, ...fallbackAdvUrls]));
+    const advUrls = Array.from(new Set([...exactAdvUrls, ...directAdvUrls, ...fallbackAdvUrls]));
 
     if (advUrls.length > 0) {
       advUrls.forEach((url, i) => {
@@ -466,8 +484,30 @@ export function resolveTriggerAttachments(
       });
     }
   } else if (trigger === 'balance_paid') {
-    // Comprovante de Saldo
-    const balanceUrls = findUrlsByKeys(['comprovante de pagamento de saldo', 'comprovante de saldo', 'saldo', 'comprovante_saldo']);
+    // Comprovante de Pagamento de Saldo (combina helper oficial + chaves exatas + campos diretos + fallback)
+    const exactBalanceUrls = findUrlsByKeys([
+      'comprovante de pagamento de saldo',
+      'comprovante de saldo',
+      'comprovante_pagamento_saldo',
+      'comprovante_de_saldo',
+      'comprovante_saldo',
+      'comprovantesaldo',
+      'recibo_saldo',
+      'quitacao'
+    ]);
+    const officialBalanceUrl = getShipmentBalanceProofUrl({ ...shipment, documents: docs });
+    const directBalanceUrls = [
+      ...extractDocUrls((shipment as any).balancePaymentReceiptUrl),
+      ...extractDocUrls((shipment as any).balanceProofUrl),
+      ...extractDocUrls((shipment as any).comprovanteSaldoUrl),
+      ...extractDocUrls((shipment as any).comprovantePagamentoSaldoUrl),
+      ...(officialBalanceUrl ? [officialBalanceUrl] : []),
+    ];
+    const fallbackBalanceUrls = exactBalanceUrls.length === 0 && directBalanceUrls.length === 0
+      ? findUrlsByKeys(['saldo', 'quitac'])
+      : [];
+    const balanceUrls = Array.from(new Set([...exactBalanceUrls, ...directBalanceUrls, ...fallbackBalanceUrls]));
+
     if (balanceUrls.length > 0) {
       balanceUrls.forEach((url, i) => {
         const ext = detectAttachmentExtension(url);
@@ -622,6 +662,8 @@ export async function dispatchShipmentWhatsAppTrigger(
   phone?: string;
   message?: string;
   dispatchedItems: number;
+  sentAttachmentsCount?: number;
+  failedAttachments?: string[];
   error?: string;
 }> {
   try {
@@ -690,8 +732,12 @@ export async function dispatchShipmentWhatsAppTrigger(
       // Usa template padrão do código
     }
 
-    // 4. Resolve anexos pertinentes para esse gatilho (respeitando send_attachments da regra)
-    const allowAttachments = matchedRule ? matchedRule.send_attachments : true;
+    // 4. Resolve anexos pertinentes para esse gatilho
+    // Para gatilhos de comprovante (Adiantamento e Saldo), o anexo é sempre habilitado quando existir arquivo anexado
+    const allowAttachments =
+      trigger === 'advance_paid' || trigger === 'balance_paid'
+        ? true
+        : (matchedRule ? matchedRule.send_attachments !== false : true);
     const attachments = allowAttachments ? resolveTriggerAttachments(trigger, context) : [];
     const hasAgendamento = attachments.some(a => a.documentType.toLowerCase().includes('agendamento'));
 
@@ -745,6 +791,7 @@ export async function dispatchShipmentWhatsAppTrigger(
         try {
           const isImgAtt = /\.(png|jpe?g|webp|gif)$/i.test(att.filename) || att.url.startsWith('data:image');
           const attCaption = `📎 ${att.label} · Embarque #${shipment.id}`;
+          const attUrlTail = att.url.slice(-24).replace(/[^a-zA-Z0-9]/g, '');
           const attRes = await enqueueAndDispatchMessage({
             phone: cleanPhone,
             recipientName: driverName,
@@ -753,7 +800,7 @@ export async function dispatchShipmentWhatsAppTrigger(
             shipmentId: shipment.id,
             ruleId: matchedRule?.id,
             instanceKey: targetInstanceKey,
-            idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:att:${i}:${att.filename}${idempotencySuffix}`,
+            idempotencyKey: `${matchedRule?.id || trigger}:${shipment.id}:${cleanPhone}:att:${i}:${attUrlTail}${idempotencySuffix}`,
             mediaType: isImgAtt ? 'image' : 'document',
             mediaUrl: att.url,
             mediaFilename: att.filename,
@@ -769,11 +816,11 @@ export async function dispatchShipmentWhatsAppTrigger(
             dispatchedCount++;
             sentAttachmentsCount++;
           } else {
-            failedAttachments.push(att.label);
+            failedAttachments.push(`${att.label} (${attRes.error_message || 'erro no gateway'})`);
             console.warn(`[WhatsApp Automation] Falha no gateway ao enviar anexo ${att.filename}:`, attRes.error_message);
           }
-        } catch (attErr) {
-          failedAttachments.push(att.label);
+        } catch (attErr: any) {
+          failedAttachments.push(`${att.label} (${attErr?.message || 'erro inesperado'})`);
           console.warn(`[WhatsApp Automation] Falha ao enviar anexo ${att.filename}:`, attErr);
         }
       }
@@ -790,6 +837,8 @@ export async function dispatchShipmentWhatsAppTrigger(
       success: true,
       phone: cleanPhone,
       dispatchedItems: dispatchedCount,
+      sentAttachmentsCount,
+      failedAttachments,
       message: `WhatsApp enviado com sucesso para ${driverName} (mensagem${attachmentSummary}).`
     };
   } catch (err: any) {
@@ -813,13 +862,17 @@ export async function dispatchShipmentStatusTransitionWhatsApp(
   succeeded: ShipmentWhatsAppTriggerType[];
   skipped: ShipmentWhatsAppTriggerType[];
   errors: string[];
+  attachmentWarnings: string[];
   totalDispatched: number;
+  totalAttachmentsSent: number;
 }> {
   const triggers = resolveTriggersForStatusTransition(context.previousStatus, context.targetStatus);
   const succeeded: ShipmentWhatsAppTriggerType[] = [];
   const skipped: ShipmentWhatsAppTriggerType[] = [];
   const errors: string[] = [];
+  const attachmentWarnings: string[] = [];
   let totalDispatched = 0;
+  let totalAttachmentsSent = 0;
 
   for (let idx = 0; idx < triggers.length; idx++) {
     const trig = triggers[idx];
@@ -830,6 +883,10 @@ export async function dispatchShipmentStatusTransitionWhatsApp(
     if (res.success) {
       succeeded.push(trig);
       totalDispatched += res.dispatchedItems;
+      totalAttachmentsSent += res.sentAttachmentsCount || 0;
+      if (res.failedAttachments && res.failedAttachments.length > 0) {
+        attachmentWarnings.push(...res.failedAttachments);
+      }
     } else if (res.skipped) {
       skipped.push(trig);
     } else if (res.error) {
@@ -837,5 +894,5 @@ export async function dispatchShipmentStatusTransitionWhatsApp(
     }
   }
 
-  return { triggers, succeeded, skipped, errors, totalDispatched };
+  return { triggers, succeeded, skipped, errors, attachmentWarnings, totalDispatched, totalAttachmentsSent };
 }

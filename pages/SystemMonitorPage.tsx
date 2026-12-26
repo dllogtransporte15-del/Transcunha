@@ -4,7 +4,7 @@ import { Activity, CheckCircle2, AlertCircle, RefreshCw, Code, Database, Globe, 
 import { supabase } from '../supabase';
 import { UserProfile } from '../types';
 
-import type { User, ProfilePermissions, Branch } from '../types';
+import type { User, ProfilePermissions, Branch, Client, Driver } from '../types';
 import { OperatorAccessMonitor } from '../components/OperatorAccessMonitor';
 import { RegistrationHistoryModal } from '../components/RegistrationHistoryModal';
 
@@ -21,9 +21,11 @@ interface SystemMonitorPageProps {
   onSavePermissions?: (permissions: ProfilePermissions) => void;
   users?: User[];
   branches?: Branch[];
+  clients?: Client[];
+  drivers?: Driver[];
 }
 
-const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, profilePermissions, onSavePermissions, users = [], branches = [] }) => {
+const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, profilePermissions, onSavePermissions, users = [], branches = [], clients = [], drivers = [] }) => {
   const [statuses, setStatuses] = useState<Record<string, ServiceStatus>>({
     github: { name: 'GitHub Infrastructure', status: 'loading', message: 'Verificando...' },
     supabase: { name: 'Supabase Database', status: 'loading', message: 'Verificando...' },
@@ -265,6 +267,8 @@ const SystemMonitorPage: React.FC<SystemMonitorPageProps> = ({ currentUser, prof
           <OperatorAccessMonitor
             users={users}
             branches={branches}
+            clients={clients}
+            drivers={drivers}
             currentUser={currentUser}
           />
         </div>

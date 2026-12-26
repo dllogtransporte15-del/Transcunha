@@ -6,9 +6,10 @@ export const SUPABASE_OPERATOR_ACCESS_RECORD_ID = 892;
 export const OPERATOR_PRESENCE_CHANNEL = 'transcunha_operator_presence_v1';
 export const OPERATOR_ACCESS_SYNC_CHANNEL = 'transcunha_operator_access_sync_v1';
 const LOCAL_ACCESS_LOGS_KEY = 'transcunha_operator_access_logs_v1';
-const MAX_ACCESS_LOGS = 500;
+const MAX_ACCESS_LOGS = 1500;
 
 export type OperatorAccessEventType = 'login' | 'session_restore' | 'logout';
+export type AccessUserCategory = 'operator' | 'client' | 'driver';
 
 export interface OperatorAccessLog {
   id: string;
@@ -16,7 +17,9 @@ export interface OperatorAccessLog {
   userName: string;
   userEmail: string;
   userProfile: string;
+  userCategory?: AccessUserCategory;
   branchId?: string;
+  clientId?: string;
   event: OperatorAccessEventType;
   timestamp: string;
   deviceType: 'Desktop' | 'Mobile';
@@ -27,7 +30,9 @@ export interface OnlineOperatorPresence {
   name: string;
   email: string;
   profile: string;
+  category?: AccessUserCategory;
   branchId?: string;
+  clientId?: string;
   currentPage?: string;
   onlineSince: string;
   lastActiveAt: string;
@@ -47,9 +52,25 @@ const detectDeviceType = (): 'Desktop' | 'Mobile' => {
     : 'Desktop';
 };
 
+export const getUserAccessCategory = (
+  userOrProfile: User | string | null | undefined
+): AccessUserCategory => {
+  const profile =
+    typeof userOrProfile === 'string'
+      ? userOrProfile
+      : userOrProfile?.profile;
+  if (profile === UserProfile.Cliente || String(profile) === 'Cliente') return 'client';
+  if (profile === UserProfile.Motorista || String(profile) === 'Motorista') return 'driver';
+  return 'operator';
+};
+
 export const isOperatorTrackable = (user: User | null | undefined): boolean => {
   if (!user) return false;
   return user.profile !== UserProfile.Motorista && user.profile !== UserProfile.Cliente;
+};
+
+export const isUserAccessTrackable = (user: User | null | undefined): boolean => {
+  return Boolean(user && user.id);
 };
 
 class OperatorAccessService {
@@ -151,7 +172,7 @@ class OperatorAccessService {
     user: User,
     event: OperatorAccessEventType
   ): Promise<void> {
-    if (!isOperatorTrackable(user)) return;
+    if (!isUserAccessTrackable(user)) return;
 
     const nowMs = Date.now();
     const cooldownKey = `transcunha_last_session_log_${user.id}`;
@@ -176,10 +197,12 @@ class OperatorAccessService {
     const newEntry: OperatorAccessLog = {
       id: `acc_${nowMs}_${Math.random().toString(36).substring(2, 6)}`,
       userId: user.id,
-      userName: user.name || 'Operador',
+      userName: user.name || 'Usuário',
       userEmail: user.email || '',
       userProfile: user.profile,
+      userCategory: getUserAccessCategory(user),
       branchId: user.branchId || user.filialId,
+      clientId: user.clientId,
       event,
       timestamp: nowIso,
       deviceType: detectDeviceType(),

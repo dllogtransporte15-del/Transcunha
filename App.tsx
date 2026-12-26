@@ -15,7 +15,7 @@ import { findCargosExpiredByInactivity, CARGO_INACTIVITY_LIMIT_DAYS } from './ut
 import { getContracts, fetchRemoteContracts, saveContract, deleteContract, validateContractLimitsForShipment } from './utils/contractStorage';
 import { createDemoTestContract, createDemoTestCargo, createDemoTestShipment } from './utils/demoSandbox';
 import { DemoSandboxBar } from './components/DemoSandboxBar';
-import { operatorAccessService, OPERATOR_PRESENCE_CHANNEL, isOperatorTrackable } from './services/operatorAccessService';
+import { operatorAccessService, OPERATOR_PRESENCE_CHANNEL, isUserAccessTrackable, getUserAccessCategory } from './services/operatorAccessService';
 import { registrationHistoryService } from './services/registrationHistoryService';
 
 // Lazy-loaded Page Imports (Code Splitting for Optimal Performance)
@@ -944,7 +944,7 @@ const App: React.FC = () => {
   currentPathnameRef.current = location.pathname;
 
   useEffect(() => {
-    if (!isOperatorTrackable(currentUser)) return;
+    if (!isUserAccessTrackable(currentUser)) return;
     operatorOnlineSinceRef.current = new Date().toISOString();
     const deviceType = operatorAccessService.getDeviceType();
     const channel = supabase.channel(OPERATOR_PRESENCE_CHANNEL, {
@@ -952,14 +952,19 @@ const App: React.FC = () => {
     });
     operatorPresenceChannelRef.current = channel;
 
+    const resolveTrackedPage = () =>
+      currentUser!.profile === UserProfile.Motorista ? '/portal-motorista' : currentPathnameRef.current;
+
     const trackPayload = () => {
       void channel.track({
         userId: currentUser!.id,
         name: currentUser!.name,
         email: currentUser!.email,
         profile: currentUser!.profile,
+        category: getUserAccessCategory(currentUser),
         branchId: currentUser!.branchId || currentUser!.filialId,
-        currentPage: currentPathnameRef.current,
+        clientId: currentUser!.clientId,
+        currentPage: resolveTrackedPage(),
         onlineSince: operatorOnlineSinceRef.current,
         lastActiveAt: new Date().toISOString(),
         deviceType,
@@ -1005,14 +1010,16 @@ const App: React.FC = () => {
 
   // Atualiza tela atual no canal de presença sem recriar a conexão
   useEffect(() => {
-    if (!isOperatorTrackable(currentUser) || !operatorPresenceChannelRef.current) return;
+    if (!isUserAccessTrackable(currentUser) || !operatorPresenceChannelRef.current) return;
     void operatorPresenceChannelRef.current.track({
       userId: currentUser!.id,
       name: currentUser!.name,
       email: currentUser!.email,
       profile: currentUser!.profile,
+      category: getUserAccessCategory(currentUser),
       branchId: currentUser!.branchId || currentUser!.filialId,
-      currentPage: location.pathname,
+      clientId: currentUser!.clientId,
+      currentPage: currentUser!.profile === UserProfile.Motorista ? '/portal-motorista' : location.pathname,
       onlineSince: operatorOnlineSinceRef.current,
       lastActiveAt: new Date().toISOString(),
       deviceType: operatorAccessService.getDeviceType(),
@@ -1271,6 +1278,7 @@ const App: React.FC = () => {
               active: dbDriver.active,
             };
             setCurrentUser(driverProfile);
+            void operatorAccessService.recordAccessEvent(driverProfile, 'session_restore');
             console.log('[Auth] Sessão de motorista restaurada:', driverProfile.name);
           } else {
             console.warn('[Auth] Motorista não encontrado ou inativo.');
@@ -2862,9 +2870,16 @@ const App: React.FC = () => {
       }).then(res => {
         if (res.succeeded.length > 0) {
           const names = res.succeeded.map(t => SHIPMENT_TRIGGER_TEMPLATES[t]?.name || t).join(' + ');
-          console.log(`[WhatsApp Automation] Disparado automaticamente (${names}) para ${shipment.driverName}`);
+          const attInfo = res.totalAttachmentsSent > 0
+            ? ` + ${res.totalAttachmentsSent} anexo(s) enviado(s)`
+            : '';
+          console.log(`[WhatsApp Automation] Disparado automaticamente (${names}${attInfo}) para ${shipment.driverName}`);
           if (!params.silentToast) {
-            showToast(`WhatsApp automático enviado para ${shipment.driverName} (${names}).`, 'success');
+            if (res.attachmentWarnings.length > 0) {
+              showToast(`WhatsApp enviado para ${shipment.driverName}, mas houve falha no anexo: ${res.attachmentWarnings.join(', ')}`, 'warning');
+            } else {
+              showToast(`WhatsApp automático enviado para ${shipment.driverName} (${names}${attInfo}).`, 'success');
+            }
           }
         } else if (res.errors.length > 0) {
           console.warn(`[WhatsApp Automation] Falha no disparo automático:`, res.errors);
@@ -3972,6 +3987,37 @@ const App: React.FC = () => {
         }).then(res => {
           if (res.success) {
             showToast(res.message || `Comprovante de Adiantamento enviado via WhatsApp para ${updatedShipment.driverName}!`, 'success');
+          } else if (res.error && !res.skipped) {
+            showToast(`Aviso WhatsApp automático: ${res.error}`, 'warning');
+          }
+        }).catch(() => null);
+      } else if (
+        (originalShipment.status === ShipmentStatus.AguardandoPagamentoSaldo || originalShipment.status === ShipmentStatus.Finalizado) &&
+        Object.keys(newlyUploadedDocsMap).some(k => {
+          const kl = k.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          return kl.includes('saldo') || kl.includes('quitac');
+        })
+      ) {
+        // Caso o comprovante de saldo tenha sido anexado mantendo o status atual (Ag. Saldo ou Finalizado), dispara imediatamente com o anexo
+        const resolvedCargo = cargos.find(c => c.id === updatedShipment.cargoId);
+        const resolvedClient = clients.find(c => c.id === resolvedCargo?.clientId);
+        const matchedDriver = drivers.find(
+          d => (d.cpf && updatedShipment.driverCpf && d.cpf.replace(/\D/g, '') === updatedShipment.driverCpf.replace(/\D/g, '')) ||
+               d.name === updatedShipment.driverName
+        );
+        dispatchShipmentWhatsAppTrigger('balance_paid', {
+          shipment: updatedShipment,
+          cargo: resolvedCargo,
+          client: resolvedClient,
+          driver: matchedDriver,
+          drivers,
+          user: currentUser,
+          previousStatus: originalShipment.status,
+          targetStatus: nextStatus,
+          newUploadedDocuments: newlyUploadedDocsMap
+        }).then(res => {
+          if (res.success) {
+            showToast(res.message || `Comprovante de Saldo enviado via WhatsApp para ${updatedShipment.driverName}!`, 'success');
           } else if (res.error && !res.skipped) {
             showToast(`Aviso WhatsApp automático: ${res.error}`, 'warning');
           }
@@ -5949,7 +5995,7 @@ const App: React.FC = () => {
           <Route path="/users-register" element={<UsersPage users={visibleUsers} setUsers={setUsers} onSaveUser={handleSaveUser} currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} clients={clients} onDeleteUser={handleDeleteUser} branches={branches} cargos={cargos} shipments={shipments} owners={owners} drivers={drivers} vehicles={vehicles} products={products} freightOffers={freightOffers} stays={stays} tickets={tickets} riskQueryOptions={riskQueryOptions} companyLogo={companyLogo} />} />
           <Route path="/corporate-email" element={!can('read', currentUser, 'corporate-email', profilePermissions) ? <Navigate to="/" replace /> : <CorporateEmailPage currentUser={currentUser} users={visibleUsers} companyLogo={companyLogo} clients={clients} branches={branches} profilePermissions={profilePermissions} />} />
           <Route path="/appearance" element={<AppearancePage currentLogo={companyLogo} onSaveLogo={handleSaveLogo} currentTheme={themeImage} onSaveTheme={handleSaveThemeImage} themeMode={themeMode} onThemeModeChange={handleThemeModeChange} users={visibleUsers} />} />
-          <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} users={visibleUsers} branches={branches} />} />
+          <Route path="/system-monitor" element={<SystemMonitorPage currentUser={currentUser} profilePermissions={profilePermissions} onSavePermissions={handleSavePermissions} users={visibleUsers} branches={branches} clients={clients} drivers={drivers} />} />
           <Route path="/shipment-history" element={<ShipmentHistoryPage shipments={visibleShipments} cargos={cargos} drivers={drivers} users={visibleUsers} currentUser={currentUser} clients={clients} products={products} vehicles={vehicles} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onDeleteAttachment={handleDeleteShipmentAttachment} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onUpdateAttachment={handleUpdateShipmentAttachment} stays={stays} riskQueryOptions={riskQueryOptions} onCreateShipment={handleCreateShipment} />} />
           <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} allLoads={cargos} clients={clients} products={products} users={visibleUsers} currentUser={currentUser} shipments={shipments} branches={branches} locations={locations} profilePermissions={profilePermissions} onSaveLoad={handleSaveLoad} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />

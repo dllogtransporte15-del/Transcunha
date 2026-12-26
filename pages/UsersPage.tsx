@@ -355,6 +355,8 @@ const UsersPage: React.FC<UsersPageProps> = ({
             <OperatorAccessMonitor
               users={users}
               branches={branches}
+              clients={clients}
+              drivers={drivers}
               currentUser={currentUser}
               onClose={() => setIsAccessMonitorOpen(false)}
               isModal
