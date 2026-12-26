@@ -566,6 +566,13 @@ export const toCargo = (row: any): Cargo => ({
     if (metaLog) return Number(metaLog.description) || 0;
     return undefined;
   })(),
+  autoEmailConfig: (() => {
+    if (row.auto_email_config) return safeParseJson(row.auto_email_config, undefined);
+    const rawHistory = safeParseJson(row.history, []);
+    const metaLog = Array.isArray(rawHistory) ? rawHistory.find((h: any) => h.id === 'meta_auto_email_config') : null;
+    if (metaLog?.description) return safeParseJson(metaLog.description, undefined);
+    return undefined;
+  })(),
 });
 
 const fromCargo = (c: Cargo | Omit<Cargo, 'id'>) => {
@@ -764,6 +771,15 @@ const fromCargo = (c: Cargo | Omit<Cargo, 'id'>) => {
       userId: 'system',
       timestamp: new Date().toISOString(),
       description: String(c.financialCostTotal)
+    });
+  }
+  if (c.autoEmailConfig !== undefined) {
+    history = history.filter(h => h.id !== 'meta_auto_email_config');
+    history.push({
+      id: 'meta_auto_email_config',
+      userId: 'system',
+      timestamp: new Date().toISOString(),
+      description: JSON.stringify(c.autoEmailConfig)
     });
   }
 

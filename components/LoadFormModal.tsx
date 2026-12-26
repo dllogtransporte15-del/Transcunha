@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import type { Cargo, Client, Product, User, FreightLeg, DailyScheduleEntry, Branch, FreightOffer, ExpedidorRecebedor, Contract } from '../types';
+import type { Cargo, CargoAutoEmailConfig, Client, Product, User, FreightLeg, DailyScheduleEntry, Branch, FreightOffer, ExpedidorRecebedor, Contract } from '../types';
 import { CargoStatus, CargoType, UserProfile, VehicleSetType, VehicleBodyType, DailyScheduleType, FreightCalculationType, INTERNAL_PROFILES, createDefaultAllowedVehicleTypes, normalizeAllowedVehicleTypes } from '../types';
 import { isDeveloperUser, isDemoUser, filterVisibleUsers } from '../auth';
 
@@ -9,7 +9,8 @@ import { PlusIcon } from './icons/PlusIcon';
 import { XIcon } from './icons/XIcon';
 import { PaperclipIcon } from './icons/PaperclipIcon';
 import { UserPlusIcon } from './icons/UserPlusIcon';
-import { Users, Search, Sparkles, History, Zap, Check, Loader2, Globe2, MapPin, Building2, Edit2, Landmark, BadgePercent, CircleDollarSign, Calendar, FileText, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Users, Search, Sparkles, History, Zap, Check, Loader2, Globe2, MapPin, Building2, Edit2, Landmark, BadgePercent, CircleDollarSign, Calendar, FileText, ChevronLeft, ChevronRight, Mail, Send, Copy } from 'lucide-react';
+import { isValidEmailAddress } from '../services/shipmentEmailAutomation';
 import { BRAZILIAN_CITIES } from '../brazilianCities';
 import { geocodeCity } from '../utils/geocoding';
 import { resolveCoordsFromMapsLink } from '../utils/mapsCoordsExtractor';
@@ -49,6 +50,24 @@ const CALENDAR_WEEKDAYS_PT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 const formatCalendarYMD = (year: number, monthIndex: number, day: number): string =>
   `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+const createDefaultAutoEmailConfig = (): CargoAutoEmailConfig => ({
+  enabled: false,
+  onLoadingRelease: { enabled: false, recipients: [] },
+  onFiscalRelease: { enabled: false, recipients: [] },
+});
+
+const cloneAutoEmailConfig = (cfg?: CargoAutoEmailConfig): CargoAutoEmailConfig => ({
+  enabled: Boolean(cfg?.enabled),
+  onLoadingRelease: {
+    enabled: Boolean(cfg?.onLoadingRelease?.enabled),
+    recipients: [...(cfg?.onLoadingRelease?.recipients || [])],
+  },
+  onFiscalRelease: {
+    enabled: Boolean(cfg?.onFiscalRelease?.enabled),
+    recipients: [...(cfg?.onFiscalRelease?.recipients || [])],
+  },
+});
 
 const LoadFormModal: React.FC<LoadFormModalProps> = ({ 
   isOpen, 
@@ -126,7 +145,8 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
         financialCostBaseDays: 30,
         financialCostEffectiveRate: 0,
         financialCostPerTon: 0,
-        financialCostTotal: 0
+        financialCostTotal: 0,
+        autoEmailConfig: createDefaultAutoEmailConfig()
       };
     }
 
@@ -186,7 +206,8 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
       financialCostBaseDays: 30,
       financialCostEffectiveRate: 0,
       financialCostPerTon: 0,
-      financialCostTotal: 0
+      financialCostTotal: 0,
+      autoEmailConfig: createDefaultAutoEmailConfig()
     };
   };
   
@@ -212,6 +233,8 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
   const [currentSetType, setCurrentSetType] = useState<VehicleSetType>(VehicleSetType.Truck);
   const [currentBodyTypes, setCurrentBodyTypes] = useState<VehicleBodyType[]>([]);
   const [userSearchTerm, setUserSearchTerm] = useState('');
+  const [loadingEmailInput, setLoadingEmailInput] = useState('');
+  const [fiscalEmailInput, setFiscalEmailInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { showToast } = useToast();
 
@@ -315,6 +338,8 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
         setSelectedScheduleDates([]);
         setIsScheduleCalendarOpen(false);
         setLastClickedScheduleDate(null);
+        setLoadingEmailInput('');
+        setFiscalEmailInput('');
 
         const sourceLoad = loadToEdit || loadToDuplicate;
         const isDuplicating = !loadToEdit && Boolean(loadToDuplicate);
@@ -418,6 +443,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                 financialCostEffectiveRate: editableLoad.financialCostEffectiveRate || 0,
                 financialCostPerTon: editableLoad.financialCostPerTon || 0,
                 financialCostTotal: editableLoad.financialCostTotal || 0,
+                autoEmailConfig: cloneAutoEmailConfig(editableLoad.autoEmailConfig),
             });
             setHasMultiLeg(editableLoad.freightLegs ? editableLoad.freightLegs.length > 1 : false);
             setShowSalesperson(!!editableLoad.salespersonName);
@@ -733,6 +759,118 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
       }));
   };
 
+  // --- Disparo Automático de E-mail por Carga ---
+  const currentAutoEmailConfig: CargoAutoEmailConfig = load.autoEmailConfig || createDefaultAutoEmailConfig();
+
+  const selectedClientEmailHint = useMemo(() => {
+    const cli = clients.find(c => c.id === load.clientId);
+    const branch = cli?.secondaryCnpjs?.find(b => b.id === load.clientBranchId || b.cnpj === load.clientCnpj);
+    const raw = (branch?.email || cli?.email || '').trim().toLowerCase();
+    return raw && isValidEmailAddress(raw) ? raw : '';
+  }, [clients, load.clientId, load.clientBranchId, load.clientCnpj]);
+
+  const parseRawEmailTokens = (rawText: string): { valid: string[]; invalid: string[] } => {
+    const tokens = String(rawText || '')
+      .split(/[\s,;]+/)
+      .map(t => t.trim().toLowerCase())
+      .filter(Boolean);
+    const valid: string[] = [];
+    const invalid: string[] = [];
+    for (const tok of tokens) {
+      if (isValidEmailAddress(tok)) {
+        if (!valid.includes(tok)) valid.push(tok);
+      } else {
+        invalid.push(tok);
+      }
+    }
+    return { valid, invalid };
+  };
+
+  const handleToggleAutoEmailMaster = (enabled: boolean) => {
+    setLoad(prev => {
+      const base = cloneAutoEmailConfig(prev.autoEmailConfig);
+      return {
+        ...prev,
+        autoEmailConfig: {
+          ...base,
+          enabled,
+        },
+      };
+    });
+  };
+
+  const handleToggleAutoEmailRule = (ruleKey: 'onLoadingRelease' | 'onFiscalRelease', enabled: boolean) => {
+    setLoad(prev => {
+      const base = cloneAutoEmailConfig(prev.autoEmailConfig);
+      const currentRule = base[ruleKey] || { enabled: false, recipients: [] };
+      return {
+        ...prev,
+        autoEmailConfig: {
+          ...base,
+          enabled: enabled ? true : base.enabled,
+          [ruleKey]: {
+            ...currentRule,
+            enabled,
+          },
+        },
+      };
+    });
+  };
+
+  const handleAddAutoEmails = (ruleKey: 'onLoadingRelease' | 'onFiscalRelease', rawText: string) => {
+    const { valid, invalid } = parseRawEmailTokens(rawText);
+    if (invalid.length > 0) {
+      showToast(`E-mail inválido ignorado: ${invalid.join(', ')}`, 'warning');
+    }
+    if (valid.length === 0) return;
+
+    setLoad(prev => {
+      const base = cloneAutoEmailConfig(prev.autoEmailConfig);
+      const currentRule = base[ruleKey] || { enabled: false, recipients: [] };
+      const merged = Array.from(new Set([...currentRule.recipients, ...valid]));
+      return {
+        ...prev,
+        autoEmailConfig: {
+          ...base,
+          enabled: true,
+          [ruleKey]: {
+            enabled: true,
+            recipients: merged,
+          },
+        },
+      };
+    });
+
+    if (ruleKey === 'onLoadingRelease') setLoadingEmailInput('');
+    else setFiscalEmailInput('');
+  };
+
+  const handleRemoveAutoEmail = (ruleKey: 'onLoadingRelease' | 'onFiscalRelease', emailToRemove: string) => {
+    setLoad(prev => {
+      const base = cloneAutoEmailConfig(prev.autoEmailConfig);
+      const currentRule = base[ruleKey] || { enabled: false, recipients: [] };
+      return {
+        ...prev,
+        autoEmailConfig: {
+          ...base,
+          [ruleKey]: {
+            ...currentRule,
+            recipients: currentRule.recipients.filter(e => e !== emailToRemove),
+          },
+        },
+      };
+    });
+  };
+
+  const handleCopyRule1EmailsToRule2 = () => {
+    const r1Emails = currentAutoEmailConfig.onLoadingRelease?.recipients || [];
+    if (r1Emails.length === 0) {
+      showToast('Adicione ao menos um e-mail na Regra 1 primeiro.', 'warning');
+      return;
+    }
+    handleAddAutoEmails('onFiscalRelease', r1Emails.join(', '));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
@@ -756,6 +894,44 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
     if (load.isExport === undefined) {
       showToast('Por favor, informe obrigatoriamente se a carga é de exportação ou mercado interno.', 'warning');
       return;
+    }
+
+    // Consolida eventuais e-mails digitados nos campos de disparo automático sem apertar Enter
+    const normalizedAutoEmailConfig = cloneAutoEmailConfig(load.autoEmailConfig);
+    if (loadingEmailInput.trim()) {
+      const { valid } = parseRawEmailTokens(loadingEmailInput);
+      if (valid.length > 0 && normalizedAutoEmailConfig.onLoadingRelease) {
+        normalizedAutoEmailConfig.onLoadingRelease.recipients = Array.from(
+          new Set([...normalizedAutoEmailConfig.onLoadingRelease.recipients, ...valid])
+        );
+      }
+    }
+    if (fiscalEmailInput.trim()) {
+      const { valid } = parseRawEmailTokens(fiscalEmailInput);
+      if (valid.length > 0 && normalizedAutoEmailConfig.onFiscalRelease) {
+        normalizedAutoEmailConfig.onFiscalRelease.recipients = Array.from(
+          new Set([...normalizedAutoEmailConfig.onFiscalRelease.recipients, ...valid])
+        );
+      }
+    }
+
+    if (normalizedAutoEmailConfig.enabled) {
+      if (
+        normalizedAutoEmailConfig.onLoadingRelease?.enabled &&
+        normalizedAutoEmailConfig.onLoadingRelease.recipients.length === 0
+      ) {
+        setStep(1);
+        showToast('Regra 1 (Ordem de Carregamento) está ativa: informe ao menos um e-mail destinatário ou desative a regra.', 'warning');
+        return;
+      }
+      if (
+        normalizedAutoEmailConfig.onFiscalRelease?.enabled &&
+        normalizedAutoEmailConfig.onFiscalRelease.recipients.length === 0
+      ) {
+        setStep(1);
+        showToast('Regra 2 (CT-e, MDF-e e Nota) está ativa: informe ao menos um e-mail destinatário ou desative a regra.', 'warning');
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -807,6 +983,7 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
           financialCostEffectiveRate: Number(effectiveFinancialRate.toFixed(2)),
           financialCostPerTon: Number(financialCostPerTon.toFixed(2)),
           financialCostTotal: Number(financialCostTotal.toFixed(2)),
+          autoEmailConfig: normalizedAutoEmailConfig,
       };
 
       // Sincronização automática com o cadastro de Expedidor/Recebedor
@@ -1769,6 +1946,272 @@ const LoadFormModal: React.FC<LoadFormModalProps> = ({
                                     </li>
                                 ))}
                             </ul>
+                        )}
+                    </div>
+                </div>
+
+                {/* Disparo Automático de E-mail (Opcional) */}
+                <div className="border-t dark:border-gray-700 pt-4">
+                    <div className={`rounded-xl border transition-all ${
+                        currentAutoEmailConfig.enabled
+                            ? 'border-emerald-500/50 bg-emerald-50/40 dark:bg-emerald-950/20'
+                            : 'border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/30'
+                    }`}>
+                        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div className={`p-1.5 rounded-lg shrink-0 ${
+                                    currentAutoEmailConfig.enabled
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                                }`}>
+                                    <Mail className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <h3 className="text-xs sm:text-sm font-bold text-gray-800 dark:text-gray-100">
+                                            Disparo Automático de E-mail
+                                        </h3>
+                                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-gray-200/80 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
+                                            Opcional
+                                        </span>
+                                        {currentAutoEmailConfig.enabled && (
+                                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700">
+                                                {[
+                                                    currentAutoEmailConfig.onLoadingRelease?.enabled ? 1 : 0,
+                                                    currentAutoEmailConfig.onFiscalRelease?.enabled ? 1 : 0,
+                                                ].reduce((a, b) => a + b, 0)}{' '}
+                                                regra(s) ativa(s)
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                                        Ative para enviar automaticamente Ordem de Carregamento e/ou CT-e, MDF-e e NF-e ao mudar a etapa do embarque.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <label className="inline-flex items-center gap-2 cursor-pointer select-none shrink-0">
+                                <span className={`text-xs font-bold ${
+                                    currentAutoEmailConfig.enabled
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-gray-500 dark:text-gray-400'
+                                }`}>
+                                    {currentAutoEmailConfig.enabled ? 'Ativado' : 'Desativado'}
+                                </span>
+                                <input
+                                    type="checkbox"
+                                    checked={currentAutoEmailConfig.enabled}
+                                    onChange={(e) => handleToggleAutoEmailMaster(e.target.checked)}
+                                    className="sr-only"
+                                />
+                                <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                                    currentAutoEmailConfig.enabled ? 'bg-emerald-600' : 'bg-gray-300 dark:bg-gray-600'
+                                }`}>
+                                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                                        currentAutoEmailConfig.enabled ? 'translate-x-[18px]' : 'translate-x-1'
+                                    }`} />
+                                </span>
+                            </label>
+                        </div>
+
+                        {currentAutoEmailConfig.enabled && (
+                            <div className="px-3.5 pb-3.5 pt-2 border-t border-emerald-500/20 dark:border-emerald-800/40 grid grid-cols-1 lg:grid-cols-2 gap-3">
+                                {/* REGRA 1: Ag. Seguradora -> Ag. Carregamento (Ordem de Carregamento) */}
+                                <div className={`rounded-xl border p-3 space-y-2.5 transition-all ${
+                                    currentAutoEmailConfig.onLoadingRelease?.enabled
+                                        ? 'border-sky-400/60 dark:border-sky-500/50 bg-white dark:bg-gray-800/80 shadow-xs'
+                                        : 'border-gray-200 dark:border-gray-700 bg-white/60 dark:bg-gray-900/40 opacity-85'
+                                }`}>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <label className="flex items-start gap-2 cursor-pointer select-none">
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(currentAutoEmailConfig.onLoadingRelease?.enabled)}
+                                                onChange={(e) => handleToggleAutoEmailRule('onLoadingRelease', e.target.checked)}
+                                                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-sky-600 focus:ring-sky-500 cursor-pointer"
+                                            />
+                                            <div>
+                                                <div className="text-xs font-bold text-gray-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                                                    <span>1. Ordem de Carregamento</span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                                                        Ag. Seguradora → Ag. Carregamento
+                                                    </span>
+                                                </div>
+                                                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                                                    Envia o PDF da Ordem de Carregamento assim que o embarque sair de <strong>Ag. Seguradora</strong> para <strong>Ag. Carregamento</strong>.
+                                                </p>
+                                            </div>
+                                        </label>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="text"
+                                                value={loadingEmailInput}
+                                                onChange={(e) => setLoadingEmailInput(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        handleAddAutoEmails('onLoadingRelease', loadingEmailInput);
+                                                    }
+                                                }}
+                                                placeholder="Digite um ou mais e-mails e pressione Enter..."
+                                                className="flex-1 py-1.5 px-2.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-sky-500 outline-none"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => handleAddAutoEmails('onLoadingRelease', loadingEmailInput)}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                                            >
+                                                <PlusIcon className="w-3.5 h-3.5" />
+                                                <span>Adicionar</span>
+                                            </button>
+                                        </div>
+
+                                        {selectedClientEmailHint && !(currentAutoEmailConfig.onLoadingRelease?.recipients || []).includes(selectedClientEmailHint) && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleAddAutoEmails('onLoadingRelease', selectedClientEmailHint)}
+                                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
+                                            >
+                                                <Send className="w-3 h-3" />
+                                                <span>+ Usar e-mail do cliente ({selectedClientEmailHint})</span>
+                                            </button>
+                                        )}
+
+                                        {(currentAutoEmailConfig.onLoadingRelease?.recipients || []).length > 0 ? (
+                                            <div className="flex flex-wrap gap-1.5 pt-1">
+                                                {(currentAutoEmailConfig.onLoadingRelease?.recipients || []).map((email) => (
+                                                    <span
+                                                        key={email}
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-100 dark:bg-sky-900/50 text-sky-900 dark:text-sky-200 border border-sky-200 dark:border-sky-700"
+                                                    >
+                                                        <span>{email}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveAutoEmail('onLoadingRelease', email)}
+                                                            className="text-sky-600 hover:text-red-500 dark:text-sky-300 dark:hover:text-red-400 cursor-pointer"
+                                                            title="Remover e-mail"
+                                                        >
+                                                            <XIcon className="w-3 h-3" />
+                                                        </button>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <p className="text-[10px] text-gray-400 dark:text-gray-500 italic">
+                                                Nenhum destinatário informado ainda. Separe múltiplos e-mails por vírgula ou Enter.
+                                            </p>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* REGRA 2: Ag. Fiscal -> Ag. Adiantamento (CT-e, MDF-e e Nota Fiscal) */}
+                                <div className={`rounded-xl border p-3 space-y-2.5 transition-all ${
+                                    currentAutoEmailConfig.onFiscalRelease?.enabled
+                                        ? 'border-indigo-400/60 dark:border-indigo-500/50 bg-white dark:bg-gray-800/80 shadow-xs'
+                                        : 'border-gray-200 dark:border-gray-700 bg-white/60 dark:bg-gray-900/40 opacity-85'
+                                }`}>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <label className="flex items-start gap-2 cursor-pointer select-none">
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(currentAutoEmailConfig.onFiscalRelease?.enabled)}
+                                                onChange={(e) => handleToggleAutoEmailRule('onFiscalRelease', e.target.checked)}
+                                                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                            />
+                                            <div>
+                                                <div className="text-xs font-bold text-gray-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                                                    <span>2. CT-e, MDF-e e Nota Fiscal</span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                                                        Ag. Fiscal → Ag. Adiantamento
+                                                    </span>
+                                                </div>
+                                                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                                                    Envia os anexos de <strong>CT-e, MDF-e e Nota Fiscal</strong> assim que o embarque sair de <strong>Ag. Fiscal</strong> para <strong>Ag. Adiantamento</strong>.
+                                                </p>
+                                            </div>
+                                        </label>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="text"
+                                                value={fiscalEmailInput}
+                                                onChange={(e) => setFiscalEmailInput(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        handleAddAutoEmails('onFiscalRelease', fiscalEmailInput);
+                                                    }
+                                                }}
+                                                placeholder="Digite um ou mais e-mails e pressione Enter..."
+                                                className="flex-1 py-1.5 px-2.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => handleAddAutoEmails('onFiscalRelease', fiscalEmailInput)}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                                            >
+                                                <PlusIcon className="w-3.5 h-3.5" />
+                                                <span>Adicionar</span>
+                                            </button>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-3">
+                                            {(currentAutoEmailConfig.onLoadingRelease?.recipients || []).length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleCopyRule1EmailsToRule2}
+                                                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                                                >
+                                                    <Copy className="w-3 h-3" />
+                                                    <span>Copiar e-mails da Regra 1</span>
+                                                </button>
+                                            )}
+                                            {selectedClientEmailHint && !(currentAutoEmailConfig.onFiscalRelease?.recipients || []).includes(selectedClientEmailHint) && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleAddAutoEmails('onFiscalRelease', selectedClientEmailHint)}
+                                                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                                                >
+                                                    <Send className="w-3 h-3" />
+                                                    <span>+ Usar e-mail do cliente ({selectedClientEmailHint})</span>
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {(currentAutoEmailConfig.onFiscalRelease?.recipients || []).length > 0 ? (
+                                            <div className="flex flex-wrap gap-1.5 pt-1">
+                                                {(currentAutoEmailConfig.onFiscalRelease?.recipients || []).map((email) => (
+                                                    <span
+                                                        key={email}
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 dark:bg-indigo-900/50 text-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700"
+                                                    >
+                                                        <span>{email}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveAutoEmail('onFiscalRelease', email)}
+                                                            className="text-indigo-600 hover:text-red-500 dark:text-indigo-300 dark:hover:text-red-400 cursor-pointer"
+                                                            title="Remover e-mail"
+                                                        >
+                                                            <XIcon className="w-3 h-3" />
+                                                        </button>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <p className="text-[10px] text-gray-400 dark:text-gray-500 italic">
+                                                Nenhum destinatário informado ainda. Separe múltiplos e-mails por vírgula ou Enter.
+                                            </p>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
                         )}
                     </div>
                 </div>

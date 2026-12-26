@@ -43,6 +43,7 @@ const PAGE_NAMES: Record<Page, string> = {
   'reports': 'Relatórios',
   'operational-loads': 'Cargas (Operacional)',
   'operational-map': 'Mapa Operacional',
+  'operational-intelligence': 'Inteligência Operacional',
   'users-register': 'Gerenciar Usuários',
   'corporate-email': 'E-mail Corporativo',
   'commissions': 'Comissões',
@@ -68,7 +69,7 @@ const PAGE_NAMES: Record<Page, string> = {
 
 const CATEGORIES = [
   { name: 'Painel Principal', pages: ['dashboard'] as Page[] },
-  { name: 'Operacional', pages: ['loads', 'shipments', 'operational-map', 'shipment-history', 'load-history', 'operational-loads', 'risk-management'] as Page[] },
+  { name: 'Operacional', pages: ['loads', 'shipments', 'operational-map', 'operational-intelligence', 'shipment-history', 'load-history', 'operational-loads', 'risk-management'] as Page[] },
   {
     name: 'Financeiro & Controladoria',
     pages: [
@@ -95,7 +96,7 @@ const CATEGORIES = [
 
 const READ_ONLY_PAGES = [
   'dashboard', 'reports', 'appearance', 'ai-assistant', 
-  'operational-map', 'shipment-history', 'load-history', 
+  'operational-map', 'operational-intelligence', 'shipment-history', 'load-history', 
   'tools-history', 'freight-offers-history', 'system-monitor',
   'farol-atr',
   'financial-result-1', 'financial-result-2', 'financial-result-3', 'financial-control-fiscal'

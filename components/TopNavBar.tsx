@@ -23,7 +23,7 @@ import { ToolIcon } from './icons/ToolIcon';
 import { CalculatorIcon } from './icons/CalculatorIcon';
 import { InfoIcon } from './icons/InfoIcon';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Menu as MenuIcon, X as XIcon, Activity, ShieldCheck, Sun, Moon, Sparkles, MessageSquare, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, PieChart, Layers, TrendingUp, Building2, Landmark, Send, FileText, MapPin, Presentation, Globe, Headphones, Scale, Plus, GraduationCap, ExternalLink, Mail, Radar, Wallet } from 'lucide-react';
+import { Menu as MenuIcon, X as XIcon, Activity, ShieldCheck, Sun, Moon, Sparkles, MessageSquare, ArrowDownCircle, ArrowUpCircle, FileSpreadsheet, PieChart, Layers, TrendingUp, Building2, Landmark, Send, FileText, MapPin, Presentation, Globe, Headphones, Scale, Plus, GraduationCap, ExternalLink, Mail, Radar, Wallet, Flame } from 'lucide-react';
 import DriverLocationTracker from './DriverLocationTracker';
 import { corporateEmailService } from '../services/corporateEmailService';
 
@@ -74,6 +74,7 @@ const navItems: NavItem[] = [
       { id: 'load-history', label: 'Histórico Cargas', icon: ArchiveIcon },
       { id: 'operational-loads', label: 'Cargas em Andamento', icon: ChartIcon },
       { id: 'operational-map', label: 'Mapa Operacional', icon: MapIcon },
+      { id: 'operational-intelligence', label: 'Inteligência Operacional', icon: Flame },
       { id: 'risk-management', label: 'Gerenciadora de Risco', icon: ShieldCheck },
     ],
   },

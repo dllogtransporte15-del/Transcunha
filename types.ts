@@ -1,6 +1,6 @@
 // FIX: Moved Page type definition from App.tsx to here so it can be shared across modules.
 // FIX: Added 'embarcadores' and 'operational-map' to the page list to resolve type errors.
-export type Page = 'dashboard' | 'clients' | 'owners' | 'embarcadores' | 'drivers' | 'vehicles' | 'loads' | 'products' | 'locations' | 'contracts' | 'shipments' | 'financial' | 'financial-payables' | 'financial-receivables' | 'financial-invoices' | 'financial-ofx' | 'financial-treasury' | 'financial-result-1' | 'financial-result-2' | 'financial-result-3' | 'financial-control-shipments' | 'financial-control-banking' | 'financial-control-fiscal' | 'reports' | 'operational-loads' | 'operational-map' | 'users-register' | 'corporate-email' | 'commissions' | 'appearance' | 'shipment-history' | 'load-history' | 'layover-calculator' | 'freight-quote' | 'atua-reconciliation' | 'farol-atr' | 'ai-assistant' | 'tools-history' | 'branches' | 'system-monitor' | 'freight-offers-history' | 'risk-management' | 'risk-query-types' | 'whatsapp' | 'messenger' | 'apresentacao' | 'apresentacao-comercial' | 'site' | 'website';
+export type Page = 'dashboard' | 'clients' | 'owners' | 'embarcadores' | 'drivers' | 'vehicles' | 'loads' | 'products' | 'locations' | 'contracts' | 'shipments' | 'financial' | 'financial-payables' | 'financial-receivables' | 'financial-invoices' | 'financial-ofx' | 'financial-treasury' | 'financial-result-1' | 'financial-result-2' | 'financial-result-3' | 'financial-control-shipments' | 'financial-control-banking' | 'financial-control-fiscal' | 'reports' | 'operational-loads' | 'operational-map' | 'operational-intelligence' | 'users-register' | 'corporate-email' | 'commissions' | 'appearance' | 'shipment-history' | 'load-history' | 'layover-calculator' | 'freight-quote' | 'atua-reconciliation' | 'farol-atr' | 'ai-assistant' | 'tools-history' | 'branches' | 'system-monitor' | 'freight-offers-history' | 'risk-management' | 'risk-query-types' | 'whatsapp' | 'messenger' | 'apresentacao' | 'apresentacao-comercial' | 'site' | 'website';
 
 export type ContractType = 'origem' | 'destino';
 export type ContractCadenceType = 'vehicles' | 'tonnage';
@@ -539,6 +539,19 @@ export interface DailyScheduleEntry {
   tonnage?: number; // Previsto por dia (obrigatório para todos os tipos)
 }
 
+export interface CargoAutoEmailRule {
+  enabled: boolean;
+  recipients: string[];
+}
+
+export interface CargoAutoEmailConfig {
+  enabled: boolean;
+  /** Regra 1: Enviar Ordem de Carregamento ao transferir de "Ag. Seguradora" para "Ag. Carregamento" */
+  onLoadingRelease?: CargoAutoEmailRule;
+  /** Regra 2: Enviar CT-e, MDF-e e Nota Fiscal ao transferir de "Ag. Fiscal" para "Ag. Adiantamento" */
+  onFiscalRelease?: CargoAutoEmailRule;
+}
+
 export interface Cargo {
   id: string;
   sequenceId: number;
@@ -607,6 +620,7 @@ export interface Cargo {
   financialCostEffectiveRate?: number;  // Ex: 3.0 (3%)
   financialCostPerTon?: number;         // R$/ton
   financialCostTotal?: number;          // R$ total
+  autoEmailConfig?: CargoAutoEmailConfig;
 }
 
 

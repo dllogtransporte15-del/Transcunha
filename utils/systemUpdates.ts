@@ -27,6 +27,40 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_25_v2_130_0',
+    version: 'v2.130.0',
+    date: '25/12/2026',
+    title: 'Inteligência Operacional, Disparo Automático de E-mail nas Cargas e Melhorias na Planilha de Embarques',
+    summary: 'Lançamento do novo módulo de Inteligência Operacional (Resultados & Faturamento com Modo TV, Mapas de Calor Gerais, Placas & Tipos de Veículos e Performance por Embarcador), disparo automático opcional de e-mails por transição de status diretamente no cadastro de cargas (OC e CT-e/MDF-e/NF-e) e evolução da Planilha de Embarques / Contas a Receber com coluna e filtro dedicado por Nº da Fatura e leitura 2D de PDFs.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Novo Módulo: Inteligência Operacional (Menu Operacional)',
+        description: 'Painel executivo completo com 4 visões integradas: Resultados & Faturamento (Realizado × Projeção, Modo TV tela cheia, grade mensal 6×2, gráficos combinados, comparativo PJ × PF e Top 5 Clientes/Embarcadores), Mapas de Calor Gerais (Carregamentos, Efetivações, Novos Embarques e Novos Cadastros), Ranking de Placas & Tipos de Veículos e Performance & Calor individual por Embarcador.'
+      },
+      {
+        category: 'feature',
+        title: 'Disparo Automático de E-mail Configurável por Carga',
+        description: 'No cadastro, edição e duplicação de cargas agora há um bloco opcional de automação de e-mail para múltiplos destinatários com 2 regras independentes: envio automático da Ordem de Carregamento (PDF) ao transferir de "Ag. Seguradora" para "Ag. Carregamento", e envio automático de CT-e, MDF-e e NF-e ao transferir de "Ag. Fiscal" para "Ag. Adiantamento".'
+      },
+      {
+        category: 'feature',
+        title: 'Planilha de Embarques: Nova Coluna e Filtro por Nº da Fatura',
+        description: 'A Planilha de Embarques (Controladoria) ganhou coluna dedicada "Nº DA FATURA" com filtro no cabeçalho para isolar e conferir o somatório de todos os CT-es de uma mesma fatura agrupada, exibindo o número apenas quando há PDF de fatura anexado.'
+      },
+      {
+        category: 'improvement',
+        title: 'Layout Compacto das Colunas JÁ FATURADO e FORMA DE PAGAMENTO',
+        description: 'Coluna "JÁ FATURADO" simplificada apenas para SIM/NÃO em largura reduzida, e coluna "FORMA DE PAGAMENTO" reorganizada em linha única horizontal (seletor + botões Fat e Bol), mantendo a altura das linhas fina e uniforme.'
+      },
+      {
+        category: 'fix',
+        title: 'Precisão na Extração do Nº da Fatura, Vínculo Estrito por Cliente e Edição Manual de Pagamento',
+        description: 'Parser de PDF aprimorado com leitura geométrica 2D do campo "Nº FATURA", validação rigorosa de cliente/CNPJ para evitar vínculo cruzado de boletos/faturas entre clientes distintos, e correção do seletor de Forma de Pagamento com sincronização automática entre todos os CT-es da mesma fatura.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_24_v2_129_0',
     version: 'v2.129.0',
     date: '24/12/2026',

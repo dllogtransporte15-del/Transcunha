@@ -32,6 +32,7 @@ const ProductsPage = React.lazy(() => import('./pages/ProductsPage'));
 const ShipmentsPage = React.lazy(() => import('./pages/ShipmentsPage'));
 const OperationalLoadsPage = React.lazy(() => import('./pages/OperationalLoadsPage'));
 const OperationalMapPage = React.lazy(() => import('./pages/OperationalMapPage'));
+const OperationalIntelligencePage = React.lazy(() => import('./pages/OperationalIntelligencePage'));
 const CommissionsPage = React.lazy(() => import('./pages/CommissionsPage'));
 const FinancialPage = React.lazy(() => import('./pages/FinancialPage'));
 const ReportsPage = React.lazy(() => import('./pages/ReportsPage'));
@@ -76,6 +77,7 @@ import {
   dispatchShipmentWhatsAppTrigger,
   SHIPMENT_TRIGGER_TEMPLATES
 } from './services/shipmentWhatsAppAutomation';
+import { dispatchShipmentStatusTransitionEmail } from './services/shipmentEmailAutomation';
 import { reconcileCargoWithShipments, calculateCargoBalance } from './utils/cargoBalance';
 
 import {
@@ -2872,6 +2874,40 @@ const App: React.FC = () => {
         }
       }).catch(triggerErr => {
         console.warn('[WhatsApp Automation] Erro no disparo automático de transição:', triggerErr);
+      });
+
+      // Automação de E-mail configurada na carga:
+      // 1) Ag. Seguradora -> Ag. Carregamento (Ordem de Carregamento)
+      // 2) Ag. Fiscal -> Ag. Adiantamento (CT-e, MDF-e e Nota Fiscal)
+      dispatchShipmentStatusTransitionEmail({
+        shipment,
+        cargo: resolvedCargo,
+        client: resolvedClient,
+        clients,
+        products,
+        vehicles,
+        user: currentUser,
+        previousStatus,
+        targetStatus,
+        newUploadedDocuments
+      }).then(emailRes => {
+        if (!emailRes.triggered) return;
+        if (emailRes.error) {
+          console.warn('[Email Automation] Falha no disparo automático:', emailRes.error);
+          if (!params.silentToast) {
+            showToast(`Aviso E-mail automático (${emailRes.label}): ${emailRes.error}`, 'warning');
+          }
+        } else {
+          console.log(`[Email Automation] Enviado (${emailRes.label}) para ${emailRes.recipientsCount} destinatário(s) com ${emailRes.attachmentsCount} anexo(s).`);
+          if (!params.silentToast) {
+            showToast(
+              `E-mail automático enviado para ${emailRes.recipientsCount} destinatário(s): ${emailRes.label} (${emailRes.attachmentsCount} anexo(s)).`,
+              'success'
+            );
+          }
+        }
+      }).catch(emailErr => {
+        console.warn('[Email Automation] Erro inesperado no disparo automático:', emailErr);
       });
     } catch (e) {
       console.warn('[WhatsApp Automation] Falha ao preparar disparo automático:', e);
@@ -5906,6 +5942,7 @@ const App: React.FC = () => {
           <Route path="/shipments" element={<ShipmentsPage shipments={visibleShipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} onUpdatePrice={handleUpdateShipmentPrice} onConfirmCancel={handleConfirmCancelShipment} onUpdateAnttAndBankDetails={handleUpdateShipmentAnttAndBankDetails} onMarkArrival={handleMarkArrival} onTransferShipment={handleTransferShipment} onDeleteShipment={handleDeleteShipment} onRevertStatus={handleRevertShipmentStatus} onUpdateScheduledDateTime={handleUpdateScheduledDateTime} onUpdateShipmentData={handleUpdateShipmentData} onDeleteAttachment={handleDeleteShipmentAttachment} onSwapCargo={handleSwapCargo} activeLocks={activeLocks} onModalStateChange={setIsAnyModalOpen} companyLogo={companyLogo} stays={stays} tickets={tickets} riskQueryOptions={riskQueryOptions} onBatchUpdateShipments={handleBatchUpdateShipments} onCreateShipment={handleCreateShipment} />} />
           <Route path="/operational-loads" element={<OperationalLoadsPage loads={inProgressLoads} clients={clients} products={products} drivers={drivers} owners={owners} vehicles={vehicles} onCreateShipment={handleCreateShipment} onSaveLoad={handleSaveLoad} onBulkSaveLoads={handleBulkSaveLoads} onReactivateLoad={handleReactivateLoad} onSuspendLoad={handleSuspendLoad} currentUser={currentUser} profilePermissions={profilePermissions} shipments={visibleShipments} allShipments={shipments} users={visibleUsers} onDeleteLoad={handleDeleteCargo} onUpdatePrice={handleUpdateShipmentPrice} onUpdateShipmentData={handleUpdateShipmentData} onRequestLoadOrder={handleRequestLoadOrder} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} branches={branches} stays={stays} tickets={tickets} onUpdateAttachment={handleUpdateShipmentAttachment} onAddAttachments={handleAddShipmentAttachments} riskQueryOptions={riskQueryOptions} onSwapCargo={handleSwapCargo} />} />
           <Route path="/operational-map" element={<OperationalMapPage cargos={cargos} shipments={shipments} clients={clients} products={products} drivers={drivers} owners={owners} vehicles={vehicles} onCreateShipment={handleCreateShipment} currentUser={currentUser} users={visibleUsers} onModalStateChange={setIsAnyModalOpen} onDeleteAttachment={handleDeleteShipmentAttachment} />} />
+          <Route path="/operational-intelligence" element={!can('read', currentUser, 'operational-intelligence', profilePermissions) ? <Navigate to="/" replace /> : <OperationalIntelligencePage shipments={visibleShipments} cargos={cargos} users={visibleUsers} currentUser={currentUser} clients={clients} branches={branches} vehicles={vehicles} drivers={drivers} products={products} stays={stays} companyLogo={companyLogo} onUpdatePrice={handleUpdateShipmentPrice} />} />
           <Route path="/financial" element={!can('read', currentUser, 'financial', profilePermissions) ? <Navigate to="/" replace /> : <FinancialPage shipments={visibleShipments} cargos={cargos} clients={clients} users={visibleUsers} currentUser={currentUser} branches={branches} products={products} vehicles={vehicles} owners={owners} stays={stays} profilePermissions={profilePermissions} onUpdateShipmentData={handleUpdateShipmentData} />} />
           <Route path="/commissions" element={<CommissionsPage shipments={visibleShipments} cargos={cargos} users={visibleUsers} stays={stays} clients={clients} />} />
           <Route path="/reports" element={!can('read', currentUser, 'reports', profilePermissions) ? <Navigate to="/" replace /> : <ReportsPage shipments={visibleShipments} embarcadores={visibleEmbarcadores} cargos={cargos} users={visibleUsers} currentUser={currentUser} clients={clients} branches={branches} stays={stays} companyLogo={companyLogo} onSaveUser={handleSaveUser} drivers={drivers} vehicles={vehicles} products={products} onUpdateAttachment={handleUpdateShipmentAttachment} onBatchUpdateShipments={handleBatchUpdateShipments} onUpdateShipmentData={handleUpdateShipmentData} />} />
@@ -6054,7 +6091,7 @@ const App: React.FC = () => {
     );
   }
 
-  const operationalPages: Page[] = ['loads', 'shipments', 'shipment-history', 'load-history', 'operational-loads', 'operational-map', 'risk-management', 'risk-query-types', 'whatsapp'];
+  const operationalPages: Page[] = ['loads', 'shipments', 'shipment-history', 'load-history', 'operational-loads', 'operational-map', 'operational-intelligence', 'risk-management', 'risk-query-types', 'whatsapp'];
   const isOperationalPage = operationalPages.includes(currentPage);
 
   return (

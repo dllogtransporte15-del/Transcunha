@@ -36,6 +36,7 @@ import ProductsPage from '../pages/ProductsPage';
 import ShipmentsPage from '../pages/ShipmentsPage';
 import OperationalLoadsPage from '../pages/OperationalLoadsPage';
 import OperationalMapPage from '../pages/OperationalMapPage';
+import OperationalIntelligencePage from '../pages/OperationalIntelligencePage';
 import CommissionsPage from '../pages/CommissionsPage';
 import ReportsPage from '../pages/ReportsPage';
 import ShipmentHistoryPage from '../pages/ShipmentHistoryPage';
@@ -107,6 +108,7 @@ const PAGE_NAMES: Record<Page, string> = {
   'reports': 'Relatórios',
   'operational-loads': 'Cargas (Operacional)',
   'operational-map': 'Mapa Operacional',
+  'operational-intelligence': 'Inteligência Operacional',
   'users-register': 'Gerenciar Usuários',
   'corporate-email': 'E-mail Corporativo',
   'commissions': 'Comissões',
@@ -132,7 +134,7 @@ const PAGE_NAMES: Record<Page, string> = {
 
 const CATEGORIES = [
   { name: 'Painel Principal', pages: ['dashboard'] as Page[] },
-  { name: 'Operacional', pages: ['loads', 'shipments', 'operational-map', 'shipment-history', 'load-history', 'operational-loads', 'risk-management'] as Page[] },
+  { name: 'Operacional', pages: ['loads', 'shipments', 'operational-map', 'operational-intelligence', 'shipment-history', 'load-history', 'operational-loads', 'risk-management'] as Page[] },
   { name: 'Financeiro', pages: ['financial', 'commissions'] as Page[] },
   { name: 'Relatórios', pages: ['reports'] as Page[] },
   { name: 'Cadastros', pages: ['clients', 'owners', 'embarcadores', 'drivers', 'vehicles', 'locations', 'products', 'users-register', 'branches', 'risk-query-types'] as Page[] },
@@ -142,7 +144,7 @@ const CATEGORIES = [
 
 const READ_ONLY_PAGES = [
   'dashboard', 'reports', 'appearance', 'ai-assistant', 
-  'operational-map', 'shipment-history', 'load-history', 
+  'operational-map', 'operational-intelligence', 'shipment-history', 'load-history', 
   'tools-history', 'freight-offers-history', 'system-monitor'
 ] as Page[];
 
@@ -397,7 +399,7 @@ const UserAccessViewerModal: React.FC<UserAccessViewerModalProps> = ({
 
   if (!isOpen || !targetUser || !simulatedUser) return null;
 
-  const operationalPages: Page[] = ['loads', 'shipments', 'shipment-history', 'load-history', 'operational-loads', 'operational-map', 'risk-management', 'risk-query-types'];
+  const operationalPages: Page[] = ['loads', 'shipments', 'shipment-history', 'load-history', 'operational-loads', 'operational-map', 'operational-intelligence', 'risk-management', 'risk-query-types'];
   const isOperationalPage = operationalPages.includes(currentSimulatedPage);
 
   const renderSimulatedPage = () => {
@@ -653,6 +655,22 @@ const UserAccessViewerModal: React.FC<UserAccessViewerModalProps> = ({
             users={simulatedVisibleUsers}
             onModalStateChange={() => {}}
             onDeleteAttachment={handleReadOnlyActionAttempt}
+          />
+        );
+      case 'operational-intelligence':
+        return (
+          <OperationalIntelligencePage
+            shipments={simulatedVisibleShipments}
+            cargos={cargos}
+            users={simulatedVisibleUsers}
+            currentUser={simulatedUser}
+            clients={clients}
+            branches={branches}
+            vehicles={vehicles}
+            drivers={drivers}
+            products={products}
+            stays={stays}
+            companyLogo={companyLogo}
           />
         );
       case 'financial':

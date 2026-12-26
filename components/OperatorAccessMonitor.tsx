@@ -41,6 +41,7 @@ const ROUTE_LABELS: Record<string, string> = {
   '/operational-loads': 'Cargas em Operação',
   '/shipments': 'Embarques',
   '/operational-map': 'Mapa Operacional',
+  '/operational-intelligence': 'Inteligência Operacional',
   '/loads': 'Cadastro de Cargas',
   '/clients': 'Clientes',
   '/drivers': 'Motoristas',
