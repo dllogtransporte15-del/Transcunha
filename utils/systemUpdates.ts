@@ -27,6 +27,35 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_26_v2_131_0',
+    version: 'v2.131.0',
+    date: '26/12/2026',
+    title: 'E-mail Corporativo 2.0: Criação de Contas Google Workspace 100% pelo Sistema e Cofre de Senha de App na Nuvem',
+    summary: 'Integração completa com a Google Workspace Admin API (Directory + Gmail) permitindo criar novos e-mails corporativos @transcunhaoficial.com.br (Alias Gratuito com envio liberado ou Caixa Independente) 100% por dentro do sistema, novo Cofre Permanente de Senha de App sincronizado na nuvem (Supabase) para todos os dispositivos e layout ampliado da tabela de Contas de E-mail.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Criação de Novos E-mails Google Workspace 100% Dentro do Sistema',
+        description: 'Integração nativa com a API oficial Google Workspace Admin SDK e Gmail API: ao criar uma conta em "Contas de E-mail" no modo Alias Gratuito (R$ 0), o sistema ativa o recebimento e já libera o "Enviar e-mail como" automaticamente — além de suportar criação de Caixas Independentes e ativação em 1 clique ("Ativar no Google") para contas já cadastradas.'
+      },
+      {
+        category: 'feature',
+        title: 'Cofre Permanente de Senha de App (Sincronizado na Nuvem)',
+        description: 'Novo campo dedicado em "Servidor & DNS (SMTP / IMAP)" para salvar permanentemente a conta autenticadora e a Senha de App de 16 letras no Supabase. A credencial passa a funcionar automaticamente em todos os computadores, no Webmail, no Dossiê Fiscal e nos disparos automáticos de cargas sem precisar gerar ou digitar novamente.'
+      },
+      {
+        category: 'improvement',
+        title: 'Visualização Ampliada e Refinada da Tabela de Contas de E-mail',
+        description: 'Área de E-mail Corporativo expandida para aproveitamento total em telas largas, exibindo todas as colunas (incluindo Status/Google e botões de Ações) sem cortes horizontais, badges alinhados em linha única e endereços formatados em minúsculas.'
+      },
+      {
+        category: 'fix',
+        title: 'Correção de Autenticação IMAP no Webmail e Modais de Envio',
+        description: 'O Webmail agora autentica sempre na conta dona da Senha de App (eliminando falhas de autenticação IMAP ao alternar entre caixas/aliases) e os modais de envio exibem confirmação compacta quando a senha já está salva na nuvem.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_25_v2_130_0',
     version: 'v2.130.0',
     date: '25/12/2026',

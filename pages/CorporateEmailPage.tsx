@@ -151,6 +151,24 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
   const [formAliases, setFormAliases] = useState('');
   const [formForwardTo, setFormForwardTo] = useState('');
   const [formNotes, setFormNotes] = useState('');
+  const [formProvisionMode, setFormProvisionMode] = useState<'alias' | 'user' | 'local'>('alias');
+  const [formPrimaryAccount, setFormPrimaryAccount] = useState('');
+  const [isProvisioningAccount, setIsProvisioningAccount] = useState(false);
+  const [activatingAccountId, setActivatingAccountId] = useState<string | null>(null);
+
+  // Google Workspace Admin SDK (Criação 100% pelo Sistema)
+  const initialAdminCreds = corporateEmailService.getGoogleAdminCredentials();
+  const [adminSuperEmail, setAdminSuperEmail] = useState<string>(initialAdminCreds.adminEmail || 'contato@transcunhaoficial.com.br');
+  const [adminClientEmail, setAdminClientEmail] = useState<string>(initialAdminCreds.clientEmail || '');
+  const [adminPrivateKey, setAdminPrivateKey] = useState<string>(initialAdminCreds.privateKey || '');
+  const [adminClientId, setAdminClientId] = useState<string>(initialAdminCreds.clientId || '');
+  const [isSavingAdminApi, setIsSavingAdminApi] = useState<boolean>(false);
+  const [isTestingAdminApi, setIsTestingAdminApi] = useState<boolean>(false);
+  const [adminApiTestResult, setAdminApiTestResult] = useState<{
+    success: boolean;
+    message: string;
+    users?: Array<{ primaryEmail: string; fullName: string; aliases: string[] }>;
+  } | null>(null);
 
   // Form State: Configuração de Servidor
   const [configForm, setConfigForm] = useState<CorporateEmailServerConfig>(DEFAULT_EMAIL_SERVER_CONFIG);
@@ -215,6 +233,7 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
       : rawAccs.filter(a => a.userId !== 'USR-001' && a.userId !== 'USR-292' && a.email.toLowerCase() !== 'dllogtransporte15@gmail.com' && a.email.toLowerCase() !== 'demo@demo.com');
     const cfg = corporateEmailService.getServerConfig();
     const creds = corporateEmailService.getGoogleWorkspaceCredentials();
+    const adminCreds = corporateEmailService.getGoogleAdminCredentials();
     setAccounts(accs);
     setServerConfig(cfg);
     setConfigForm(cfg);
@@ -222,6 +241,10 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
     setVaultAppPassword(creds.appPassword || '');
     setTestAppPassword(creds.appPassword || '');
     setVaultMeta({ updatedAt: creds.updatedAt, updatedBy: creds.updatedBy });
+    setAdminSuperEmail(adminCreds.adminEmail || creds.authEmail || 'contato@transcunhaoficial.com.br');
+    setAdminClientEmail(adminCreds.clientEmail || '');
+    setAdminPrivateKey(adminCreds.privateKey || '');
+    setAdminClientId(adminCreds.clientId || '');
 
     if (accs.length > 0 && !selectedSignatureAccountId) {
       setSelectedSignatureAccountId(accs[0].id);
@@ -301,6 +324,8 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
 
   // Abrir Modal de Criação / Edição
   const handleOpenAccountModal = (acc?: CorporateEmailAccount) => {
+    const defaultPrimary = corporateEmailService.getGoogleWorkspaceCredentials().authEmail || 'contato@transcunhaoficial.com.br';
+    const isAdminReady = corporateEmailService.getGoogleAdminCredentials().isConfigured;
     if (acc) {
       setEditingAccount(acc);
       const prefix = acc.email.includes('@') ? acc.email.split('@')[0] : acc.email;
@@ -314,6 +339,8 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
       setFormAliases(acc.aliases ? acc.aliases.join(', ') : '');
       setFormForwardTo(acc.forwardTo || '');
       setFormNotes(acc.notes || '');
+      setFormProvisionMode(acc.googleProvisioningMode || (isAdminReady ? 'alias' : 'local'));
+      setFormPrimaryAccount(acc.googlePrimaryAccount || defaultPrimary);
     } else {
       setEditingAccount(null);
       setFormEmailPrefix('');
@@ -326,6 +353,8 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
       setFormAliases('');
       setFormForwardTo('');
       setFormNotes('');
+      setFormProvisionMode(isAdminReady ? 'alias' : 'alias');
+      setFormPrimaryAccount(defaultPrimary);
     }
     setIsAccountModalOpen(true);
   };
@@ -350,8 +379,142 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
     }
   };
 
-  // Salvar conta
-  const handleSaveAccount = (e: React.FormEvent) => {
+  // Importar arquivo .json da Conta de Serviço (Service Account) do Google Cloud
+  const handleImportServiceAccountJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed.client_email || !parsed.private_key) {
+          showToast('Arquivo JSON inválido: não contém client_email ou private_key da Conta de Serviço Google.', 'error');
+          return;
+        }
+        setAdminClientEmail(String(parsed.client_email).trim());
+        setAdminPrivateKey(String(parsed.private_key).trim());
+        setAdminClientId(String(parsed.client_id || '').trim());
+        showToast('Chave JSON da Conta de Serviço carregada! Agora clique em "Salvar Credenciais Admin".', 'success');
+      } catch {
+        showToast('Não foi possível ler o arquivo JSON selecionado.', 'error');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  // Salvar credenciais do Google Workspace Admin API (Local + Supabase)
+  const handleSaveGoogleAdminApi = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!adminSuperEmail.trim().includes('@')) {
+      showToast('Informe o e-mail do Super Administrador do Google Workspace.', 'warning');
+      return;
+    }
+    if (!adminClientEmail.trim() || !adminPrivateKey.trim()) {
+      showToast('Importe o arquivo JSON da Conta de Serviço Google Cloud antes de salvar.', 'warning');
+      return;
+    }
+    setIsSavingAdminApi(true);
+    try {
+      const saved = await corporateEmailService.saveGoogleAdminCredentials({
+        adminEmail: adminSuperEmail.trim().toLowerCase(),
+        clientEmail: adminClientEmail.trim(),
+        privateKey: adminPrivateKey.trim(),
+        clientId: adminClientId.trim(),
+        updatedBy: currentUser?.name || 'Administrador',
+      });
+      setServerConfig(saved);
+      setConfigForm(saved);
+      showToast('Credenciais do Google Workspace Admin salvas na nuvem! Agora teste a conexão.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao salvar credenciais do Google Workspace Admin.', 'error');
+    } finally {
+      setIsSavingAdminApi(false);
+    }
+  };
+
+  // Testar conexão com Google Workspace Admin API
+  const handleTestGoogleAdminApi = async () => {
+    if (!adminSuperEmail.trim() || !adminClientEmail.trim() || !adminPrivateKey.trim()) {
+      showToast('Importe o JSON da Conta de Serviço e informe o e-mail do Super Admin antes de testar.', 'warning');
+      return;
+    }
+    setIsTestingAdminApi(true);
+    setAdminApiTestResult(null);
+    try {
+      await corporateEmailService.saveGoogleAdminCredentials({
+        adminEmail: adminSuperEmail.trim().toLowerCase(),
+        clientEmail: adminClientEmail.trim(),
+        privateKey: adminPrivateKey.trim(),
+        clientId: adminClientId.trim(),
+        updatedBy: currentUser?.name || 'Administrador',
+      });
+      const res = await corporateEmailService.testGoogleAdminConnection({
+        adminEmail: adminSuperEmail.trim().toLowerCase(),
+        clientEmail: adminClientEmail.trim(),
+        privateKey: adminPrivateKey.trim(),
+      });
+      setAdminApiTestResult({
+        success: true,
+        message: res.details,
+        users: res.users,
+      });
+      showToast('Conexão com Google Workspace Admin API validada com sucesso!', 'success');
+    } catch (err: any) {
+      const msg = err?.message || 'Falha ao conectar na API do Google Workspace Admin.';
+      setAdminApiTestResult({ success: false, message: msg });
+      showToast('Falha na conexão com o Google Admin API. Veja os detalhes no cartão.', 'error');
+    } finally {
+      setIsTestingAdminApi(false);
+    }
+  };
+
+  // Ativar em 1 clique uma conta já listada na tabela diretamente no Google Workspace
+  const handleActivateAccountInGoogle = async (account: CorporateEmailAccount) => {
+    const adminCreds = corporateEmailService.getGoogleAdminCredentials();
+    if (!adminCreds.isConfigured) {
+      showToast('Configure primeiro o Google Workspace Admin API na aba "Servidor & DNS (SMTP / IMAP)".', 'warning', 6000);
+      setActiveTab('server');
+      return;
+    }
+
+    const mode: 'alias' | 'user' = account.googleProvisioningMode === 'user' ? 'user' : 'alias';
+    const primaryEmail = account.googlePrimaryAccount || corporateEmailService.getGoogleWorkspaceCredentials().authEmail;
+
+    setActivatingAccountId(account.id);
+    try {
+      const res = await corporateEmailService.provisionEmailInGoogleWorkspace({
+        mode,
+        email: account.email,
+        displayName: account.displayName,
+        primaryEmail,
+        password: account.password,
+      });
+
+      corporateEmailService.saveEmailAccount(
+        {
+          ...account,
+          googleProvisioningMode: mode,
+          googlePrimaryAccount: mode === 'alias' ? primaryEmail : undefined,
+          googleProvisioned: true,
+          googleProvisionedAt: new Date().toISOString(),
+        },
+        users
+      );
+
+      showToast(res.details, 'success', 7000);
+      if (res.sendAsWarning) {
+        showToast(res.sendAsWarning, 'info', 7000);
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Não foi possível ativar o e-mail no Google Workspace.', 'error', 8000);
+    } finally {
+      setActivatingAccountId(null);
+    }
+  };
+
+  // Salvar conta (com provisionamento real no Google Workspace quando configurado)
+  const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const cleanPrefix = formEmailPrefix.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
@@ -370,6 +533,45 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
       .filter(al => al.length > 0 && al.includes('@'));
 
     const quotaMb = Math.max(1, parseInt(formQuotaGb, 10) || 5) * 1024;
+    const primaryTarget = (formPrimaryAccount || vaultAuthEmail || 'contato@transcunhaoficial.com.br').trim().toLowerCase();
+
+    let googleProvisioned = editingAccount?.googleProvisioned || false;
+    let googleProvisionedAt = editingAccount?.googleProvisionedAt;
+
+    // Se selecionou criação real no Google Workspace (Alias ou Caixa Independente)
+    if (formProvisionMode === 'alias' || formProvisionMode === 'user') {
+      const adminCreds = corporateEmailService.getGoogleAdminCredentials();
+      if (!adminCreds.isConfigured) {
+        showToast(
+          'Conta salva no sistema! Para ativá-la automaticamente no Google Workspace, conecte a Service Account na aba "Servidor & DNS" e clique em "Ativar no Google".',
+          'warning',
+          7500
+        );
+      } else {
+        setIsProvisioningAccount(true);
+        try {
+          const provRes = await corporateEmailService.provisionEmailInGoogleWorkspace({
+            mode: formProvisionMode,
+            email: fullEmail,
+            displayName: formDisplayName.trim() || fullEmail,
+            primaryEmail: primaryTarget,
+            password: formPassword.trim(),
+          });
+          googleProvisioned = true;
+          googleProvisionedAt = new Date().toISOString();
+          showToast(provRes.details, 'success', 7000);
+          if (provRes.sendAsWarning) {
+            showToast(provRes.sendAsWarning, 'info', 7000);
+          }
+        } catch (err: any) {
+          setIsProvisioningAccount(false);
+          showToast(err?.message || 'Erro ao provisionar conta no Google Workspace.', 'error', 9000);
+          return;
+        } finally {
+          setIsProvisioningAccount(false);
+        }
+      }
+    }
 
     corporateEmailService.saveEmailAccount({
       id: editingAccount ? editingAccount.id : undefined,
@@ -384,18 +586,39 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
       aliases: aliasesArray,
       forwardTo: formForwardTo.trim() || undefined,
       notes: formNotes.trim() || undefined,
+      googleProvisioningMode: formProvisionMode,
+      googlePrimaryAccount: formProvisionMode === 'alias' ? primaryTarget : undefined,
+      googleProvisioned,
+      googleProvisionedAt,
     }, users);
 
     setIsAccountModalOpen(false);
-    showToast(editingAccount ? 'Conta de e-mail atualizada!' : 'Nova conta corporativa criada!', 'success');
+    if (!googleProvisioned) {
+      showToast(editingAccount ? 'Conta de e-mail atualizada!' : 'Conta corporativa cadastrada no ERP!', 'success');
+    }
   };
 
   // Excluir conta
-  const handleDeleteAccount = (id: string, email: string) => {
-    if (confirm(`Deseja realmente remover a conta de e-mail corporativo ${email}?`)) {
-      corporateEmailService.deleteEmailAccount(id);
-      showToast('Conta de e-mail removida com sucesso.', 'info');
+  const handleDeleteAccount = async (id: string, email: string) => {
+    const acc = accounts.find(a => a.id === id);
+    if (!confirm(`Deseja realmente remover a conta de e-mail corporativo ${email}?`)) return;
+
+    if (acc?.googleProvisioned && acc.googleProvisioningMode === 'alias' && corporateEmailService.getGoogleAdminCredentials().isConfigured) {
+      if (confirm(`Esta conta está ativa como Alias no Google Workspace (${acc.googlePrimaryAccount || vaultAuthEmail}). Deseja remover o Alias também lá no Google?`)) {
+        try {
+          await corporateEmailService.deleteAliasInGoogleWorkspace({
+            primaryEmail: acc.googlePrimaryAccount || vaultAuthEmail,
+            aliasEmail: email,
+          });
+          showToast(`Alias ${email} removido do Google Workspace.`, 'success');
+        } catch (err: any) {
+          showToast(`Removido localmente, mas falhou ao remover alias no Google: ${err?.message || ''}`, 'warning');
+        }
+      }
     }
+
+    corporateEmailService.deleteEmailAccount(id);
+    showToast('Conta de e-mail removida com sucesso.', 'info');
   };
 
   // Salvar Configurações de Servidor
@@ -705,7 +928,7 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
         </div>
       </Header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+      <main className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
 
         {/* TOP BAR: CARDS DE MÉTRICAS & ATALHOS RÁPIDOS */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -988,14 +1211,14 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs sm:text-sm">
                   <thead>
-                    <tr className="bg-slate-50/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
+                    <tr className="bg-slate-50/90 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 text-[11px] font-extrabold uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
                       <th className="py-3.5 px-4">Endereço de E-mail / Titular</th>
-                      <th className="py-3.5 px-4">Usuário do Sistema Vinculado</th>
-                      <th className="py-3.5 px-4">Departamento</th>
-                      <th className="py-3.5 px-4">Senha da Caixa</th>
-                      <th className="py-3.5 px-4">Cota de Armazenamento</th>
-                      <th className="py-3.5 px-4 text-center">Status</th>
-                      <th className="py-3.5 px-4 text-center">Ações</th>
+                      <th className="py-3.5 px-3 whitespace-nowrap">Usuário Vinculado</th>
+                      <th className="py-3.5 px-3 whitespace-nowrap">Departamento</th>
+                      <th className="py-3.5 px-3 whitespace-nowrap">Senha da Caixa</th>
+                      <th className="py-3.5 px-3 whitespace-nowrap">Cota</th>
+                      <th className="py-3.5 px-3 text-center whitespace-nowrap">Status / Google</th>
+                      <th className="py-3.5 px-4 text-right whitespace-nowrap">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -1014,21 +1237,21 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                         const usedPct = account.quotaMb > 0 ? Math.round((account.usedMb / account.quotaMb) * 100) : 0;
 
                         return (
-                          <tr key={account.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-700/40 transition-colors">
+                          <tr key={account.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-700/35 transition-colors">
 
                             {/* 1. Endereço & Titular */}
-                            <td className="py-3 px-4">
-                              <div className="flex items-center gap-2">
-                                <div className="p-2 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 rounded-xl shrink-0">
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-start gap-2.5">
+                                <div className="p-2 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded-xl border border-blue-200/60 dark:border-blue-800/50 shrink-0 mt-0.5">
                                   <Mail className="w-4 h-4" />
                                 </div>
-                                <div>
-                                  <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
-                                    <span>{account.email}</span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white normal-case">
+                                    <span className="lowercase font-mono text-xs sm:text-[13px] tracking-tight truncate">{account.email}</span>
                                     <button
                                       onClick={() => handleCopyText(account.email, `email_${account.id}`)}
                                       title="Copiar e-mail"
-                                      className="text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 p-0.5 cursor-pointer"
+                                      className="text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 p-0.5 cursor-pointer shrink-0"
                                     >
                                       {copiedKey === `email_${account.id}` ? (
                                         <Check className="w-3.5 h-3.5 text-emerald-500" />
@@ -1037,14 +1260,14 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                                       )}
                                     </button>
                                   </div>
-                                  <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                                  <span className="text-xs text-slate-500 dark:text-slate-400 block mt-0.5">
                                     {account.displayName}
                                   </span>
                                   {account.aliases && account.aliases.length > 0 && (
-                                    <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                                      <span className="text-[10px] text-slate-400 font-semibold">Aliases:</span>
+                                    <div className="flex items-center gap-1 mt-1.5 flex-wrap normal-case">
+                                      <span className="text-[10px] text-slate-400 font-semibold uppercase">Aliases:</span>
                                       {account.aliases.map((al, idx) => (
-                                        <span key={idx} className="text-[10px] bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 px-1.5 py-0.2 rounded font-mono">
+                                        <span key={idx} className="text-[10px] lowercase bg-slate-100 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 rounded-md border border-slate-200/70 dark:border-slate-700/70 font-mono">
                                           {al}
                                         </span>
                                       ))}
@@ -1055,14 +1278,14 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                             </td>
 
                             {/* 2. Usuário do Sistema */}
-                            <td className="py-3 px-4">
+                            <td className="py-3.5 px-3 whitespace-nowrap">
                               {account.userName ? (
                                 <div className="flex items-center gap-2">
-                                  <div className="w-7 h-7 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-xs text-slate-700 dark:text-slate-300">
+                                  <div className="w-7 h-7 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center font-bold text-xs text-slate-700 dark:text-slate-200 shrink-0">
                                     {account.userName.charAt(0).toUpperCase()}
                                   </div>
                                   <div>
-                                    <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                                    <span className="font-semibold text-xs text-slate-800 dark:text-slate-200 block">
                                       {account.userName}
                                     </span>
                                     <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold block">
@@ -1071,26 +1294,26 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                                   </div>
                                 </div>
                               ) : (
-                                <span className="text-xs text-slate-400 italic">
-                                  Caixa Departamental / Setor
+                                <span className="text-[11px] text-slate-400 italic">
+                                  Caixa Departamental
                                 </span>
                               )}
                             </td>
 
                             {/* 3. Departamento */}
-                            <td className="py-3 px-4">
-                              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${deptConfig.bg} ${deptConfig.text} ${deptConfig.border}`}>
-                                <Briefcase className="w-3 h-3" />
+                            <td className="py-3.5 px-3 whitespace-nowrap">
+                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap ${deptConfig.bg} ${deptConfig.text} ${deptConfig.border}`}>
+                                <Briefcase className="w-3 h-3 shrink-0" />
                                 <span>{account.department}</span>
                               </span>
                             </td>
 
                             {/* 4. Senha */}
-                            <td className="py-3 px-4 font-mono text-xs">
+                            <td className="py-3.5 px-3 font-mono text-xs whitespace-nowrap">
                               {account.password ? (
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-900/60 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                                    {isPwdVisible ? account.password : '••••••••••••'}
+                                <div className="flex items-center gap-1">
+                                  <span className="text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-900/70 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] normal-case">
+                                    {isPwdVisible ? account.password : '••••••••••'}
                                   </span>
                                   <button
                                     onClick={() => togglePasswordVisibility(account.id)}
@@ -1117,8 +1340,8 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                             </td>
 
                             {/* 5. Cota */}
-                            <td className="py-3 px-4">
-                              <div className="w-36">
+                            <td className="py-3.5 px-3 whitespace-nowrap">
+                              <div className="w-28">
                                 <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                                   <span>{(account.usedMb / 1024).toFixed(1)} GB</span>
                                   <span>{Math.round(account.quotaMb / 1024)} GB</span>
@@ -1133,30 +1356,55 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                               </div>
                             </td>
 
-                            {/* 6. Status */}
-                            <td className="py-3 px-4 text-center">
-                              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${account.status === 'Ativo'
-                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                                  : account.status === 'Bloqueado'
-                                    ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300 dark:border-rose-800'
-                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-300 dark:border-slate-700'
-                                }`}>
-                                <span className={`w-1.5 h-1.5 rounded-full ${account.status === 'Ativo' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                                <span>{account.status}</span>
-                              </span>
+                            {/* 6. Status / Google */}
+                            <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                              <div className="inline-flex items-center justify-center gap-1.5 flex-nowrap">
+                                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap ${account.status === 'Ativo'
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                                    : account.status === 'Bloqueado'
+                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300 dark:border-rose-800'
+                                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                                  }`}>
+                                  <span className={`w-1.5 h-1.5 rounded-full ${account.status === 'Ativo' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                                  <span>{account.status}</span>
+                                </span>
+                                {account.googleProvisioned ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{account.googleProvisioningMode === 'user' ? 'Google Caixa' : 'Google Alias'}</span>
+                                  </span>
+                                ) : (
+                                  canEditEmail && (
+                                    <button
+                                      type="button"
+                                      disabled={activatingAccountId === account.id}
+                                      onClick={() => handleActivateAccountInGoogle(account)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap bg-amber-100 hover:bg-amber-200 text-amber-800 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 dark:text-amber-300 border border-amber-300 dark:border-amber-700/80 transition-colors cursor-pointer disabled:opacity-50"
+                                      title="Provisionar automaticamente este e-mail no Google Workspace (recebimento + envio)"
+                                    >
+                                      {activatingAccountId === account.id ? (
+                                        <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+                                      ) : (
+                                        <Sparkles className="w-3 h-3 shrink-0" />
+                                      )}
+                                      <span>{activatingAccountId === account.id ? 'Ativando...' : 'Ativar no Google'}</span>
+                                    </button>
+                                  )
+                                )}
+                              </div>
                             </td>
 
                             {/* 7. Ações */}
-                            <td className="py-3 px-4 text-center whitespace-nowrap">
-                              <div className="flex items-center justify-center gap-1.5">
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1">
                                 <a
                                   href={serverConfig.webmailUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   title="Abrir no Webmail"
-                                  className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition-colors cursor-pointer"
+                                  className="p-1.5 text-blue-600 dark:text-blue-400 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-lg transition-colors cursor-pointer"
                                 >
-                                  <ExternalLink className="w-4 h-4" />
+                                  <ExternalLink className="w-3.5 h-3.5" />
                                 </a>
                                 <button
                                   onClick={() => {
@@ -1164,26 +1412,26 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                                     setActiveTab('signature');
                                   }}
                                   title="Gerar Assinatura Oficial"
-                                  className="p-1.5 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50 rounded-lg transition-colors cursor-pointer"
+                                  className="p-1.5 text-amber-600 dark:text-amber-400 bg-amber-50/70 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 rounded-lg transition-colors cursor-pointer"
                                 >
-                                  <Sparkles className="w-4 h-4" />
+                                  <Sparkles className="w-3.5 h-3.5" />
                                 </button>
                                 {canEditEmail && (
                                   <button
                                     onClick={() => handleOpenAccountModal(account)}
                                     title="Editar Conta"
-                                    className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                                    className="p-1.5 text-slate-500 dark:text-slate-300 bg-slate-100/70 dark:bg-slate-700/50 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-200/70 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
                                   >
-                                    <Edit3 className="w-4 h-4" />
+                                    <Edit3 className="w-3.5 h-3.5" />
                                   </button>
                                 )}
                                 {canDeleteEmail && (
                                   <button
                                     onClick={() => handleDeleteAccount(account.id, account.email)}
                                     title="Excluir Conta"
-                                    className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+                                    className="p-1.5 text-slate-500 dark:text-slate-300 bg-slate-100/70 dark:bg-slate-700/50 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
                                   >
-                                    <Trash2 className="w-4 h-4" />
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 )}
                               </div>
@@ -1561,6 +1809,240 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                 </div>
               )}
             </div>
+
+            {/* PROVISIONAMENTO AUTOMÁTICO: GOOGLE WORKSPACE ADMIN API (CRIAR E-MAILS 100% PELO SISTEMA) */}
+            <form
+              onSubmit={handleSaveGoogleAdminApi}
+              className="bg-white dark:bg-slate-800 p-6 rounded-2xl border-2 border-indigo-500/30 dark:border-indigo-500/40 shadow-md space-y-5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-200 dark:border-indigo-800">
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                        Criação Automática de Contas &amp; Aliases (Google Workspace Admin API)
+                      </h4>
+                      {serverConfig.googleServiceAccountEmail && serverConfig.googleServiceAccountPrivateKey ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          API Configurada na Nuvem
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          Configuração Única Pendente
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Configure uma única vez a <strong>Conta de Serviço (Service Account)</strong> do Google Cloud para criar novos e-mails (<strong>Alias Gratuito R$ 0</strong> com envio liberado ou <strong>Caixa Independente</strong>) 100% por dentro do sistema Transcunha, sem precisar abrir o Google Admin Console.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Guia Rápido 3 Passos */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                  <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">1</span>
+                    <span>Google Cloud (Grátis)</span>
+                  </div>
+                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Em <a href="https://console.cloud.google.com/apis/library/admin.googleapis.com" target="_blank" rel="noreferrer" className="text-blue-500 underline font-semibold">Admin SDK API</a> e <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer" className="text-blue-500 underline font-semibold">Gmail API</a>, clique em <strong>Ativar</strong>. Depois crie uma <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noreferrer" className="text-blue-500 underline font-semibold">Conta de Serviço</a> → aba <em>Chaves</em> → <strong>Criar chave JSON</strong>.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                  <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">2</span>
+                    <span>Importar Chave JSON aqui</span>
+                  </div>
+                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Clique em <strong>Importar arquivo .json</strong> abaixo. O sistema extrai automaticamente o <strong>Client ID</strong> e a chave privada e salva de forma segura no Supabase.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                  <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">3</span>
+                    <span>Autorizar no Google Admin</span>
+                  </div>
+                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Acesse <a href="https://admin.google.com/ac/owl/domainwidedelegation" target="_blank" rel="noreferrer" className="text-blue-500 underline font-semibold">Delegação em todo o domínio</a> → <strong>Adicionar novo</strong> → cole o <strong>Client ID</strong> e os <strong>4 Escopos</strong> copiados abaixo.
+                  </p>
+                </div>
+              </div>
+
+              {/* Upload JSON + Campos */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    E-mail do Super Administrador do Google Workspace *
+                  </label>
+                  <input
+                    type="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-no-uppercase="true"
+                    value={adminSuperEmail}
+                    onChange={(e) => setAdminSuperEmail(e.target.value)}
+                    placeholder="contato@transcunhaoficial.com.br"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 normal-case"
+                    required
+                  />
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    Conta com permissão de <strong>Super Admin</strong> no domínio @{serverConfig.domain}.
+                  </span>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    Chave JSON da Conta de Serviço (Service Account) *
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center gap-2 transition-colors">
+                      <FileText className="w-4 h-4" />
+                      <span>{adminClientEmail ? 'Trocar arquivo .json carregado' : 'Importar arquivo .json do Google Cloud'}</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handleImportServiceAccountJson}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {adminClientEmail ? (
+                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono mt-1 block truncate">
+                      ✓ {adminClientEmail}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-400 mt-1 block">
+                      Nenhuma chave JSON carregada ainda.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Client ID + Botão Copiar Escopos para colar no Google Admin */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-700 dark:text-slate-300">Client ID para Delegação:</span>
+                    <code className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 font-mono text-indigo-600 dark:text-indigo-300">
+                      {adminClientId || 'Importe o .json para exibir'}
+                    </code>
+                    {adminClientId && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(adminClientId, 'admin_client_id')}
+                        className="text-blue-500 hover:underline font-bold cursor-pointer flex items-center gap-1"
+                      >
+                        {copiedKey === 'admin_client_id' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>Copiar ID</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Escopos OAuth: <code>admin.directory.user, admin.directory.user.alias, gmail.settings.basic, gmail.settings.sharing</code>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(
+                      'https://www.googleapis.com/auth/admin.directory.user,https://www.googleapis.com/auth/admin.directory.user.alias,https://www.googleapis.com/auth/gmail.settings.basic,https://www.googleapis.com/auth/gmail.settings.sharing',
+                      'admin_scopes'
+                    )
+                  }
+                  className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  {copiedKey === 'admin_scopes' ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>Copiar 4 Escopos OAuth</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-700/70">
+                <button
+                  type="button"
+                  onClick={handleTestGoogleAdminApi}
+                  disabled={isTestingAdminApi || isSavingAdminApi}
+                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2"
+                >
+                  {isTestingAdminApi ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Testando Google Admin...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                      <span>Salvar e Testar Conexão Admin</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={isSavingAdminApi}
+                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white rounded-xl text-xs sm:text-sm font-black shadow-lg shadow-indigo-600/30 transition-all cursor-pointer flex items-center gap-2"
+                >
+                  {isSavingAdminApi ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Salvando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Key className="w-4 h-4" />
+                      <span>Salvar Credenciais Admin</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {adminApiTestResult && (
+                <div
+                  className={`p-4 rounded-xl border text-xs space-y-2 ${
+                    adminApiTestResult.success
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                  }`}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    {adminApiTestResult.success ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-rose-500" />
+                    )}
+                    <span className="whitespace-pre-line">{adminApiTestResult.message}</span>
+                  </div>
+                  {adminApiTestResult.users && adminApiTestResult.users.length > 0 && (
+                    <div className="pt-2 border-t border-emerald-200/50 dark:border-emerald-800/50 space-y-1">
+                      <div className="font-bold text-[11px] uppercase tracking-wider opacity-80">
+                        Contas encontradas no Google Workspace:
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {adminApiTestResult.users.map((u) => (
+                          <span
+                            key={u.primaryEmail}
+                            className="px-2 py-0.5 rounded-lg bg-white/70 dark:bg-slate-900/60 border border-emerald-300/60 dark:border-emerald-700/60 font-mono text-[11px]"
+                          >
+                            {u.primaryEmail}
+                            {u.aliases.length > 0 ? ` (+${u.aliases.length} alias)` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
 
             {/* CHECKLIST DE ENTREGABILIDADE (DNS, SPF, DKIM E DMARC) */}
             <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
@@ -2207,6 +2689,91 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                 </select>
               </div>
 
+              {/* 1B. Modo de Provisionamento no Google Workspace */}
+              <div className="p-3.5 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                    Criação Real no Google Workspace
+                  </label>
+                  {serverConfig.googleServiceAccountEmail && serverConfig.googleServiceAccountPrivateKey ? (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      API Conectada
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                      Configure Admin API em Servidor &amp; DNS
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormProvisionMode('alias')}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      formProvisionMode === 'alias'
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-black">Alias Gratuito (R$ 0)</div>
+                    <div className={`text-[10px] mt-0.5 ${formProvisionMode === 'alias' ? 'text-indigo-100' : 'text-slate-400'}`}>
+                      Recebe na caixa principal + libera envio
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setFormProvisionMode('user')}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      formProvisionMode === 'user'
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-black">Caixa Independente</div>
+                    <div className={`text-[10px] mt-0.5 ${formProvisionMode === 'user' ? 'text-indigo-100' : 'text-slate-400'}`}>
+                      Cria usuário separado (usa 1 licença)
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setFormProvisionMode('local')}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      formProvisionMode === 'local'
+                        ? 'bg-slate-700 text-white border-slate-600 shadow-sm'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-black">Somente no ERP</div>
+                    <div className={`text-[10px] mt-0.5 ${formProvisionMode === 'local' ? 'text-slate-200' : 'text-slate-400'}`}>
+                      Não cria no Google agora
+                    </div>
+                  </button>
+                </div>
+
+                {formProvisionMode === 'alias' && (
+                  <div>
+                    <label className="text-[11px] font-bold text-indigo-900 dark:text-indigo-300 block mb-1">
+                      Conta Principal do Google que receberá os e-mails deste Alias:
+                    </label>
+                    <input
+                      type="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-no-uppercase="true"
+                      value={formPrimaryAccount}
+                      onChange={(e) => setFormPrimaryAccount(e.target.value)}
+                      placeholder="contato@transcunhaoficial.com.br"
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100 normal-case"
+                    />
+                  </div>
+                )}
+              </div>
+
               {/* 2. Endereço de E-mail */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -2378,9 +2945,17 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-lg shadow-blue-600/30 transition-all cursor-pointer"
+                  disabled={isProvisioningAccount}
+                  className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-bold shadow-lg shadow-blue-600/30 transition-all cursor-pointer flex items-center gap-2"
                 >
-                  {editingAccount ? 'Salvar Alterações' : 'Criar Conta de E-mail'}
+                  {isProvisioningAccount ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Criando no Google Workspace...</span>
+                    </>
+                  ) : (
+                    <span>{editingAccount ? 'Salvar Alterações' : 'Criar Conta de E-mail'}</span>
+                  )}
                 </button>
               </div>
 

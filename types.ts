@@ -68,6 +68,10 @@ export interface CorporateEmailAccount {
   forwardTo?: string;
   signature?: string;
   notes?: string;
+  googleProvisioningMode?: 'alias' | 'user' | 'local';
+  googlePrimaryAccount?: string;
+  googleProvisioned?: boolean;
+  googleProvisionedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,6 +93,12 @@ export interface CorporateEmailServerConfig {
   googleAppPassword?: string;
   googleAppPasswordUpdatedAt?: string;
   googleAppPasswordUpdatedBy?: string;
+  googleAdminEmail?: string;
+  googleServiceAccountEmail?: string;
+  googleServiceAccountPrivateKey?: string;
+  googleServiceAccountClientId?: string;
+  googleAdminUpdatedAt?: string;
+  googleAdminUpdatedBy?: string;
 }
 
 export type CorporateEmailFolder = 'inbox' | 'sent' | 'drafts' | 'starred' | 'trash';

@@ -464,6 +464,180 @@ class CorporateEmailService {
   }
 
   /**
+   * Retorna as credenciais de Provisionamento (Google Workspace Admin SDK / Service Account).
+   */
+  getGoogleAdminCredentials(): {
+    adminEmail: string;
+    clientEmail: string;
+    privateKey: string;
+    clientId: string;
+    isConfigured: boolean;
+    updatedAt?: string;
+    updatedBy?: string;
+  } {
+    const cfg = this.getServerConfig();
+    const adminEmail = (cfg.googleAdminEmail || cfg.googleAuthEmail || 'contato@transcunhaoficial.com.br')
+      .trim()
+      .toLowerCase();
+    const clientEmail = (cfg.googleServiceAccountEmail || '').trim();
+    const privateKey = (cfg.googleServiceAccountPrivateKey || '').trim();
+    const clientId = (cfg.googleServiceAccountClientId || '').trim();
+
+    return {
+      adminEmail,
+      clientEmail,
+      privateKey,
+      clientId,
+      isConfigured: Boolean(adminEmail && clientEmail && privateKey),
+      updatedAt: cfg.googleAdminUpdatedAt,
+      updatedBy: cfg.googleAdminUpdatedBy,
+    };
+  }
+
+  /**
+   * Salva permanentemente as credenciais da Conta de Serviço Google Workspace Admin (Local + Supabase).
+   */
+  async saveGoogleAdminCredentials(params: {
+    adminEmail: string;
+    clientEmail: string;
+    privateKey: string;
+    clientId?: string;
+    updatedBy?: string;
+  }): Promise<CorporateEmailServerConfig> {
+    const current = this.getServerConfig();
+    const sessionUser = this.getCurrentSessionUser();
+
+    const updated: CorporateEmailServerConfig = {
+      ...current,
+      googleAdminEmail: params.adminEmail.trim().toLowerCase(),
+      googleServiceAccountEmail: params.clientEmail.trim(),
+      googleServiceAccountPrivateKey: params.privateKey.replace(/\\n/g, '\n').trim(),
+      googleServiceAccountClientId: (params.clientId || '').trim(),
+      googleAdminUpdatedAt: new Date().toISOString(),
+      googleAdminUpdatedBy: params.updatedBy || sessionUser?.name || 'Administrador',
+    };
+
+    localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(updated));
+    window.dispatchEvent(new CustomEvent('corporate_email_config_updated', { detail: updated }));
+    this.broadcastLocalSync('config');
+    await this.persistToCloud('google_admin_credentials_saved');
+    return updated;
+  }
+
+  /**
+   * Remove as credenciais da Conta de Serviço Google Workspace Admin.
+   */
+  async clearGoogleAdminCredentials(): Promise<CorporateEmailServerConfig> {
+    const current = this.getServerConfig();
+    const updated: CorporateEmailServerConfig = {
+      ...current,
+      googleServiceAccountEmail: '',
+      googleServiceAccountPrivateKey: '',
+      googleServiceAccountClientId: '',
+      googleAdminUpdatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(updated));
+    window.dispatchEvent(new CustomEvent('corporate_email_config_updated', { detail: updated }));
+    this.broadcastLocalSync('config');
+    await this.persistToCloud('google_admin_credentials_cleared');
+    return updated;
+  }
+
+  private async callGoogleWorkspaceAdminApi(payload: Record<string, any>): Promise<any> {
+    let adminCreds = this.getGoogleAdminCredentials();
+    if (!adminCreds.isConfigured) {
+      await this.syncFromCloud();
+      adminCreds = this.getGoogleAdminCredentials();
+    }
+
+    const res = await fetch('/api/google-workspace-admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        adminEmail: payload.adminEmail || adminCreds.adminEmail,
+        clientEmail: payload.clientEmail || adminCreds.clientEmail || undefined,
+        privateKey: payload.privateKey || adminCreds.privateKey || undefined,
+        domain: this.getServerConfig().domain || 'transcunhaoficial.com.br',
+        ...payload,
+      }),
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json?.success) {
+      const msg = json?.error || `Erro na API Google Workspace Admin (HTTP ${res.status})`;
+      const help = json?.userHelp ? `\n\n👉 Dica: ${json.userHelp}` : '';
+      throw new Error(`${msg}${help}`);
+    }
+    return json;
+  }
+
+  async testGoogleAdminConnection(override?: {
+    adminEmail?: string;
+    clientEmail?: string;
+    privateKey?: string;
+  }): Promise<{
+    success: boolean;
+    domain: string;
+    usersCount: number;
+    users: Array<{ id: string; primaryEmail: string; fullName: string; aliases: string[]; suspended: boolean; isAdmin: boolean }>;
+    details: string;
+  }> {
+    return this.callGoogleWorkspaceAdminApi({
+      action: 'test_connection',
+      ...(override || {}),
+    });
+  }
+
+  async provisionEmailInGoogleWorkspace(params: {
+    mode: 'alias' | 'user';
+    email: string;
+    displayName: string;
+    primaryEmail?: string;
+    password?: string;
+  }): Promise<{
+    success: boolean;
+    mode: 'alias' | 'user';
+    details: string;
+    primaryEmail?: string;
+    sendAsConfigured?: boolean;
+    sendAsWarning?: string;
+  }> {
+    if (params.mode === 'alias') {
+      const creds = this.getGoogleWorkspaceCredentials();
+      const primary = (params.primaryEmail || creds.authEmail || 'contato@transcunhaoficial.com.br')
+        .trim()
+        .toLowerCase();
+      return this.callGoogleWorkspaceAdminApi({
+        action: 'create_alias',
+        primaryEmail: primary,
+        aliasEmail: params.email.trim().toLowerCase(),
+        displayName: params.displayName.trim(),
+      });
+    }
+
+    return this.callGoogleWorkspaceAdminApi({
+      action: 'create_user',
+      email: params.email.trim().toLowerCase(),
+      displayName: params.displayName.trim(),
+      password: params.password,
+    });
+  }
+
+  async deleteAliasInGoogleWorkspace(params: {
+    primaryEmail?: string;
+    aliasEmail: string;
+  }): Promise<{ success: boolean; details: string }> {
+    const creds = this.getGoogleWorkspaceCredentials();
+    return this.callGoogleWorkspaceAdminApi({
+      action: 'delete_alias',
+      primaryEmail: (params.primaryEmail || creds.authEmail || 'contato@transcunhaoficial.com.br')
+        .trim()
+        .toLowerCase(),
+      aliasEmail: params.aliasEmail.trim().toLowerCase(),
+    });
+  }
+
+  /**
    * Lista todas as contas de e-mail corporativo cadastradas.
    */
   getEmailAccounts(users: User[] = []): CorporateEmailAccount[] {
@@ -590,6 +764,10 @@ class CorporateEmailService {
         forwardTo: accountData.forwardTo,
         signature: accountData.signature,
         notes: accountData.notes,
+        googleProvisioningMode: accountData.googleProvisioningMode,
+        googlePrimaryAccount: accountData.googlePrimaryAccount,
+        googleProvisioned: accountData.googleProvisioned,
+        googleProvisionedAt: accountData.googleProvisionedAt,
         createdAt: now,
         updatedAt: now,
       };
