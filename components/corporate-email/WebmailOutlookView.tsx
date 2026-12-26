@@ -93,16 +93,16 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<string | null>(null);
   const [imapStatusText, setImapStatusText] = useState<string>('Google Workspace Online');
   const [isImapModalOpen, setIsImapModalOpen] = useState<boolean>(false);
-  const [imapEmailInput, setImapEmailInput] = useState<string>(() => (typeof window !== 'undefined' ? localStorage.getItem('transcunha_gworkspace_sender_email') : null) || 'contato@transcunhaoficial.com.br');
-  const [imapPassInput, setImapPassInput] = useState<string>(() => (typeof window !== 'undefined' ? localStorage.getItem('transcunha_gworkspace_app_password') : null) || '');
+  const initialImapCreds = corporateEmailService.getGoogleWorkspaceCredentials();
+  const [imapEmailInput, setImapEmailInput] = useState<string>(initialImapCreds.authEmail || 'contato@transcunhaoficial.com.br');
+  const [imapPassInput, setImapPassInput] = useState<string>(initialImapCreds.appPassword || '');
 
   const syncWithGmailImap = React.useCallback(async (folderToSync: CorporateEmailFolder, silent = true) => {
     setIsSyncingImap(true);
     try {
-      const targetMailboxEmail = selectedMailbox !== 'all' ? selectedMailbox : undefined;
+      // Autentica sempre com a conta Google dona da Senha de App (evita falha IMAP ao selecionar outra caixa/alias)
       const result = await corporateEmailService.syncFromGmailImap({
         folder: folderToSync,
-        email: targetMailboxEmail,
       });
       if (!result.error) {
         setImapStatusText(`Gmail Sincronizado (${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`);
@@ -118,15 +118,24 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
     } finally {
       setIsSyncingImap(false);
     }
-  }, [selectedMailbox, showToast]);
+  }, [showToast]);
 
   // Escutar eventos de atualização de mensagens em tempo real (local, entre janelas e Supabase Realtime)
   useEffect(() => {
     const handleUpdate = () => {
       setRefreshTrigger(prev => prev + 1);
     };
+    const handleConfigUpdate = () => {
+      const creds = corporateEmailService.getGoogleWorkspaceCredentials();
+      setImapEmailInput(creds.authEmail || 'contato@transcunhaoficial.com.br');
+      setImapPassInput(creds.appPassword || '');
+      if (creds.appPassword) {
+        void syncWithGmailImap(currentFolder, true);
+      }
+    };
 
     window.addEventListener('corporate_messages_updated', handleUpdate);
+    window.addEventListener('corporate_email_config_updated', handleConfigUpdate);
     window.addEventListener('transcunha:new_corporate_email', handleUpdate);
 
     const unsubscribeRealtime = corporateEmailService.subscribeToRealtime(() => {
@@ -144,6 +153,7 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
 
     return () => {
       window.removeEventListener('corporate_messages_updated', handleUpdate);
+      window.removeEventListener('corporate_email_config_updated', handleConfigUpdate);
       window.removeEventListener('transcunha:new_corporate_email', handleUpdate);
       unsubscribeRealtime();
       clearInterval(imapInterval);
@@ -835,10 +845,14 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
                 </label>
                 <input
                   type="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  data-no-uppercase="true"
                   value={imapEmailInput}
                   onChange={(e) => setImapEmailInput(e.target.value)}
                   placeholder="contato@transcunhaoficial.com.br"
-                  className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
+                  className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none normal-case"
                 />
               </div>
 
@@ -848,13 +862,17 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
                 </label>
                 <input
                   type="password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  data-no-uppercase="true"
                   value={imapPassInput}
                   onChange={(e) => setImapPassInput(e.target.value)}
                   placeholder="xxxx xxxx xxxx xxxx"
-                  className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none font-mono"
+                  className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none font-mono normal-case"
                 />
                 <p className="text-[10px] text-slate-500 mt-1">
-                  Gere em: Conta Google → Segurança → Verificação em 2 etapas → Senhas de app.
+                  Salva permanentemente na nuvem para todos os dispositivos e operadores.
                 </p>
               </div>
             </div>
@@ -870,14 +888,12 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  const cleanEmail = imapEmailInput.trim() || 'contato@transcunhaoficial.com.br';
+                  const cleanEmail = imapEmailInput.trim().toLowerCase() || 'contato@transcunhaoficial.com.br';
                   const cleanPass = imapPassInput.replace(/\s+/g, '').trim();
-                  localStorage.setItem('transcunha_gworkspace_sender_email', cleanEmail);
-                  if (cleanPass) {
-                    localStorage.setItem('transcunha_gworkspace_app_password', cleanPass);
-                  } else {
-                    localStorage.removeItem('transcunha_gworkspace_app_password');
-                  }
+                  await corporateEmailService.saveGoogleWorkspaceCredentials({
+                    authEmail: cleanEmail,
+                    appPassword: cleanPass,
+                  });
                   setIsImapModalOpen(false);
                   await Promise.all([
                     syncWithGmailImap('inbox', false),
@@ -886,7 +902,7 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-600/25 cursor-pointer"
               >
-                Salvar e Sincronizar Agora
+                Salvar na Nuvem e Sincronizar
               </button>
             </div>
           </div>

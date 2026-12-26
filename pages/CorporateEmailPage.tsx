@@ -167,9 +167,21 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
   const [composeBody, setComposeBody] = useState('');
   const [isSendingTest, setIsSendingTest] = useState(false);
 
-  // Google Workspace Test Connection State
+  // Google Workspace Saved Credentials Vault + Test Connection State
+  const initialCreds = corporateEmailService.getGoogleWorkspaceCredentials();
+  const [vaultAuthEmail, setVaultAuthEmail] = useState<string>(initialCreds.authEmail || 'contato@transcunhaoficial.com.br');
+  const [vaultAppPassword, setVaultAppPassword] = useState<string>(initialCreds.appPassword || '');
+  const [showVaultPassword, setShowVaultPassword] = useState<boolean>(false);
+  const [isSavingVault, setIsSavingVault] = useState<boolean>(false);
+  const [isTestingImap, setIsTestingImap] = useState<boolean>(false);
+  const [imapTestResult, setImapTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [vaultMeta, setVaultMeta] = useState<{ updatedAt?: string; updatedBy?: string }>({
+    updatedAt: initialCreds.updatedAt,
+    updatedBy: initialCreds.updatedBy,
+  });
+
   const [testRecipient, setTestRecipient] = useState('dllogtransporte15@gmail.com');
-  const [testAppPassword, setTestAppPassword] = useState(() => localStorage.getItem('transcunha_gworkspace_app_password') || '');
+  const [testAppPassword, setTestAppPassword] = useState<string>(initialCreds.appPassword || '');
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message?: string } | null>(null);
 
@@ -202,9 +214,14 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
       ? rawAccs
       : rawAccs.filter(a => a.userId !== 'USR-001' && a.userId !== 'USR-292' && a.email.toLowerCase() !== 'dllogtransporte15@gmail.com' && a.email.toLowerCase() !== 'demo@demo.com');
     const cfg = corporateEmailService.getServerConfig();
+    const creds = corporateEmailService.getGoogleWorkspaceCredentials();
     setAccounts(accs);
     setServerConfig(cfg);
     setConfigForm(cfg);
+    setVaultAuthEmail(creds.authEmail || 'contato@transcunhaoficial.com.br');
+    setVaultAppPassword(creds.appPassword || '');
+    setTestAppPassword(creds.appPassword || '');
+    setVaultMeta({ updatedAt: creds.updatedAt, updatedBy: creds.updatedBy });
 
     if (accs.length > 0 && !selectedSignatureAccountId) {
       setSelectedSignatureAccountId(accs[0].id);
@@ -408,27 +425,133 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
     }
   };
 
+  // Salvar Permanentemente Credenciais do Google Workspace (Local + Supabase)
+  const handleSaveGoogleVault = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanEmail = vaultAuthEmail.trim().toLowerCase();
+    const cleanPass = vaultAppPassword.replace(/\s+/g, '').trim();
+
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      showToast('Informe um e-mail Google Workspace válido (ex: contato@transcunhaoficial.com.br).', 'warning');
+      return;
+    }
+    if (!cleanPass || cleanPass.length < 16) {
+      showToast('A Senha de App do Google Workspace possui 16 letras (sem espaços). Verifique e tente novamente.', 'warning');
+      return;
+    }
+
+    setIsSavingVault(true);
+    try {
+      const saved = await corporateEmailService.saveGoogleWorkspaceCredentials({
+        authEmail: cleanEmail,
+        appPassword: cleanPass,
+        updatedBy: currentUser?.name || 'Administrador',
+      });
+      setVaultAuthEmail(saved.googleAuthEmail || cleanEmail);
+      setVaultAppPassword(saved.googleAppPassword || cleanPass);
+      setTestAppPassword(saved.googleAppPassword || cleanPass);
+      setVaultMeta({
+        updatedAt: saved.googleAppPasswordUpdatedAt,
+        updatedBy: saved.googleAppPasswordUpdatedBy,
+      });
+      setServerConfig(saved);
+      setConfigForm(saved);
+      showToast('Senha de App salva permanentemente na nuvem! Todos os dispositivos e automações já estão conectados.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao salvar credenciais do Google Workspace.', 'error');
+    } finally {
+      setIsSavingVault(false);
+    }
+  };
+
+  // Remover Senha Salva
+  const handleClearGoogleVault = async () => {
+    if (!confirm('Deseja realmente remover a Senha de App salva do Google Workspace?')) return;
+    setIsSavingVault(true);
+    try {
+      const saved = await corporateEmailService.clearGoogleWorkspaceCredentials();
+      setVaultAppPassword('');
+      setTestAppPassword('');
+      setImapTestResult(null);
+      setVaultMeta({ updatedAt: saved.googleAppPasswordUpdatedAt, updatedBy: saved.googleAppPasswordUpdatedBy });
+      showToast('Senha de App removida com sucesso.', 'info');
+    } finally {
+      setIsSavingVault(false);
+    }
+  };
+
+  // Testar Autenticação IMAP (Leitura Gmail) com a Senha do Cofre
+  const handleTestImapVault = async () => {
+    const cleanEmail = vaultAuthEmail.trim().toLowerCase();
+    const cleanPass = vaultAppPassword.replace(/\s+/g, '').trim();
+    if (!cleanEmail || !cleanPass) {
+      showToast('Informe a Conta Google e a Senha de App de 16 letras antes de testar o IMAP.', 'warning');
+      return;
+    }
+    setIsTestingImap(true);
+    setImapTestResult(null);
+    try {
+      // Salva antes para garantir sincronismo
+      await corporateEmailService.saveGoogleWorkspaceCredentials({
+        authEmail: cleanEmail,
+        appPassword: cleanPass,
+        updatedBy: currentUser?.name || 'Administrador',
+      });
+      const res = await corporateEmailService.syncFromGmailImap({
+        folder: 'inbox',
+        email: cleanEmail,
+        appPassword: cleanPass,
+        limit: 10,
+      });
+      if (res.error) {
+        setImapTestResult({ success: false, message: res.error });
+        showToast(res.error, 'warning', 7000);
+      } else {
+        setImapTestResult({
+          success: true,
+          message: `IMAP autenticado com sucesso em ${cleanEmail}! ${res.synced} mensagens sincronizadas na caixa de entrada.`,
+        });
+        showToast(`Conexão IMAP validada com sucesso (${res.synced} e-mails sincronizados)!`, 'success');
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Falha ao testar conexão IMAP.';
+      setImapTestResult({ success: false, message: msg });
+      showToast(msg, 'error');
+    } finally {
+      setIsTestingImap(false);
+    }
+  };
+
   // Testar Conectividade com o Google Workspace
   const handleTestGoogleWorkspaceConnection = async () => {
     if (!testRecipient || !testRecipient.trim()) {
       showToast('Informe o e-mail de destino para o teste.', 'warning');
       return;
     }
-    if (!testAppPassword || !testAppPassword.trim()) {
-      showToast('Informe a Senha de App do Google Workspace (16 letras).', 'warning');
+    const effectivePass = (testAppPassword || vaultAppPassword || '').replace(/\s+/g, '').trim();
+    const effectiveAuthEmail = (vaultAuthEmail || 'contato@transcunhaoficial.com.br').trim().toLowerCase();
+    if (!effectivePass) {
+      showToast('Informe ou salve a Senha de App do Google Workspace (16 letras) no cofre acima.', 'warning');
       return;
     }
     setIsTestingConnection(true);
     setTestResult(null);
     try {
-      const cleanPass = testAppPassword.replace(/\s+/g, '');
-      localStorage.setItem('transcunha_gworkspace_app_password', cleanPass);
-      const res = await corporateEmailService.testGoogleWorkspaceConnection(testRecipient.trim(), cleanPass);
+      await corporateEmailService.saveGoogleWorkspaceCredentials({
+        authEmail: effectiveAuthEmail,
+        appPassword: effectivePass,
+        updatedBy: currentUser?.name || 'Administrador',
+      });
+      const res = await corporateEmailService.testGoogleWorkspaceConnection(
+        testRecipient.trim(),
+        effectivePass,
+        effectiveAuthEmail
+      );
       setTestResult({
         success: true,
         message: res.details || `E-mail de teste entregue ao Google Workspace (Message-ID: ${res.messageId || 'OK'})`,
       });
-      showToast('Conexão Google Workspace validada com sucesso! O e-mail de teste foi disparado.', 'success');
+      showToast('Conexão Google Workspace validada e senha salva permanentemente na nuvem!', 'success');
     } catch (err: any) {
       console.error('Falha no teste Google Workspace:', err);
       setTestResult({
@@ -1123,6 +1246,206 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
               </div>
             </div>
 
+            {/* COFRE DEDICADO: SENHA DE APP SALVA PERMANENTEMENTE (NUVEM + TODOS OS DISPOSITIVOS) */}
+            <form
+              onSubmit={handleSaveGoogleVault}
+              className="bg-white dark:bg-slate-800 p-6 rounded-2xl border-2 border-blue-500/30 dark:border-blue-500/40 shadow-md space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-700">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded-xl border border-blue-200 dark:border-blue-800">
+                    <Key className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                        Senha de App Salva do Google Workspace (SMTP &amp; IMAP)
+                      </h4>
+                      {serverConfig.googleAppPassword ? (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Salva na Nuvem (Todos os Dispositivos)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          Nenhuma Senha Salva
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Informe e salve <strong>apenas uma vez</strong> a conta Google e a Senha de App de 16 letras. Ela ficará gravada permanentemente no banco de dados e será usada automaticamente no Webmail (IMAP), Dossiê Fiscal, envios manuais e disparos automáticos de cargas em qualquer computador.
+                    </p>
+                  </div>
+                </div>
+
+                {vaultMeta.updatedAt && serverConfig.googleAppPassword && (
+                  <div className="text-[11px] text-slate-400 text-left sm:text-right shrink-0">
+                    <div>Última atualização:</div>
+                    <div className="font-semibold text-slate-600 dark:text-slate-300">
+                      {new Date(vaultMeta.updatedAt).toLocaleString('pt-BR')}
+                      {vaultMeta.updatedBy ? ` • ${vaultMeta.updatedBy}` : ''}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    Conta Google Autenticadora (Dona da Senha de App) *
+                  </label>
+                  <input
+                    type="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-no-uppercase="true"
+                    value={vaultAuthEmail}
+                    onChange={(e) => setVaultAuthEmail(e.target.value)}
+                    placeholder="contato@transcunhaoficial.com.br"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40 normal-case"
+                    required
+                  />
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    Deve ser <strong>exatamente</strong> o mesmo e-mail em que você gerou a Senha de App no Google (para evitar erro de autenticação IMAP/SMTP).
+                  </span>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                      Senha de App de 16 Letras (Google Workspace) *
+                    </label>
+                    <span
+                      className={`text-[11px] font-bold font-mono ${
+                        vaultAppPassword.replace(/\s+/g, '').length === 16
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {vaultAppPassword.replace(/\s+/g, '').length} / 16 letras
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showVaultPassword ? 'text' : 'password'}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-no-uppercase="true"
+                      value={vaultAppPassword}
+                      onChange={(e) => {
+                        setVaultAppPassword(e.target.value);
+                        setTestAppPassword(e.target.value);
+                      }}
+                      placeholder="xxxx xxxx xxxx xxxx (cole as 16 letras aqui)"
+                      className="w-full pl-3.5 pr-20 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40 normal-case"
+                    />
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowVaultPassword(prev => !prev)}
+                        title={showVaultPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                        className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        {showVaultPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                      {vaultAppPassword && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(vaultAppPassword.replace(/\s+/g, ''), 'vault_app_pwd')}
+                          title="Copiar senha salva"
+                          className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                        >
+                          {copiedKey === 'vault_app_pwd' ? (
+                            <Check className="w-4 h-4 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    Espaços são removidos automaticamente ao salvar. Letras minúsculas preservadas exatamente como geradas pelo Google.
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-700/70">
+                <div className="flex items-center gap-2">
+                  {serverConfig.googleAppPassword && (
+                    <button
+                      type="button"
+                      onClick={handleClearGoogleVault}
+                      disabled={isSavingVault}
+                      className="px-3.5 py-2 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl border border-rose-200 dark:border-rose-800/60 transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remover Senha</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
+                  <button
+                    type="button"
+                    onClick={handleTestImapVault}
+                    disabled={isTestingImap || isSavingVault}
+                    className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2"
+                  >
+                    {isTestingImap ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Validando IMAP...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Inbox className="w-4 h-4 text-blue-500" />
+                        <span>Salvar e Testar IMAP (Gmail)</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={isSavingVault}
+                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white rounded-xl text-xs sm:text-sm font-black shadow-lg shadow-blue-600/30 transition-all cursor-pointer flex items-center gap-2"
+                  >
+                    {isSavingVault ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Salvando na Nuvem...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Salvar Senha Permanentemente</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {imapTestResult && (
+                <div
+                  className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                    imapTestResult.success
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                  }`}
+                >
+                  {imapTestResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  )}
+                  <span className="leading-relaxed font-medium">{imapTestResult.message}</span>
+                </div>
+              )}
+            </form>
+
             {/* DIAGNÓSTICO E TESTE DE DISPARO REAL GOOGLE WORKSPACE */}
             <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
@@ -1132,10 +1455,10 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                   </div>
                   <div>
                     <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                      Diagnóstico de Envio & Teste de Conexão Google Workspace
+                      Diagnóstico de Envio &amp; Teste de Conexão Google Workspace
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Dispare uma mensagem de verificação para confirmar se a autenticação SMTP e a entrega para o destinatário estão operacionais.
+                      Dispare uma mensagem de verificação usando a senha salva acima para confirmar que o envio SMTP está operacional.
                     </p>
                   </div>
                 </div>
@@ -1148,10 +1471,14 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
                   </label>
                   <input
                     type="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-no-uppercase="true"
                     value={testRecipient}
                     onChange={(e) => setTestRecipient(e.target.value)}
                     placeholder="seuemail@gmail.com ou destino@empresa.com"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40 normal-case"
                   />
                   <span className="text-[11px] text-slate-400 mt-1 block">
                     Informe a caixa postal onde você deseja verificar a chegada do e-mail de teste.
@@ -1160,24 +1487,32 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
 
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                    Senha de App do Google Workspace (16 letras) *
+                    Credencial Utilizada no Teste
                   </label>
-                  <input
-                    type="password"
-                    value={testAppPassword}
-                    onChange={(e) => setTestAppPassword(e.target.value)}
-                    placeholder="potz dpjp jkdg perv"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                  />
+                  <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm flex items-center justify-between gap-2">
+                    <span className="font-mono text-slate-700 dark:text-slate-200 truncate">
+                      {vaultAuthEmail || 'contato@transcunhaoficial.com.br'}
+                    </span>
+                    {vaultAppPassword.replace(/\s+/g, '').length >= 16 ? (
+                      <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0 flex items-center gap-1">
+                        <Check className="w-3.5 h-3.5" />
+                        Senha salva pronta
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 shrink-0">
+                        Salve a senha acima
+                      </span>
+                    )}
+                  </div>
                   <span className="text-[11px] text-slate-400 mt-1 block">
-                    Gerada em <code>myaccount.google.com/apppasswords</code> logado como <code>contato@transcunhaoficial.com.br</code>.
+                    Puxada automaticamente do cofre de credenciais acima (não precisa digitar novamente).
                   </span>
                 </div>
               </div>
 
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Remetente oficial configurado: <strong className="text-blue-600">contato@transcunhaoficial.com.br</strong>
+                  Remetente oficial configurado: <strong className="text-blue-600">{vaultAuthEmail || 'contato@transcunhaoficial.com.br'}</strong>
                 </span>
 
                 <button

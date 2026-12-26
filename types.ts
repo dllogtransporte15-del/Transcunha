@@ -85,6 +85,10 @@ export interface CorporateEmailServerConfig {
   popPort?: number;
   defaultQuotaMb: number;
   providerPreset: 'cpanel' | 'google_workspace' | 'microsoft_365' | 'zoho' | 'titan' | 'custom';
+  googleAuthEmail?: string;
+  googleAppPassword?: string;
+  googleAppPasswordUpdatedAt?: string;
+  googleAppPasswordUpdatedBy?: string;
 }
 
 export type CorporateEmailFolder = 'inbox' | 'sent' | 'drafts' | 'starred' | 'trash';

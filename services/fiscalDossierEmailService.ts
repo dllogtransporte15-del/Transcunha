@@ -7,22 +7,39 @@ export const DEFAULT_GWORKSPACE_SENDER = 'contato@transcunhaoficial.com.br';
 
 export function getSavedAppPassword(): string {
   if (typeof window === 'undefined') return '';
-  return localStorage.getItem(GWORKSPACE_APP_PASSWORD_KEY) || '';
+  return corporateEmailService.getGoogleWorkspaceCredentials().appPassword || localStorage.getItem(GWORKSPACE_APP_PASSWORD_KEY) || '';
 }
 
 export function saveAppPassword(password: string): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(GWORKSPACE_APP_PASSWORD_KEY, password.trim());
+  const clean = password.replace(/\s+/g, '').trim();
+  if (clean) {
+    localStorage.setItem(GWORKSPACE_APP_PASSWORD_KEY, clean);
+  } else {
+    localStorage.removeItem(GWORKSPACE_APP_PASSWORD_KEY);
+  }
+  const current = corporateEmailService.getServerConfig();
+  corporateEmailService.saveServerConfig({
+    ...current,
+    googleAppPassword: clean,
+    googleAppPasswordUpdatedAt: new Date().toISOString(),
+  });
 }
 
 export function getSavedSenderEmail(): string {
   if (typeof window === 'undefined') return DEFAULT_GWORKSPACE_SENDER;
-  return localStorage.getItem(GWORKSPACE_SENDER_EMAIL_KEY) || DEFAULT_GWORKSPACE_SENDER;
+  return corporateEmailService.getGoogleWorkspaceCredentials().authEmail || localStorage.getItem(GWORKSPACE_SENDER_EMAIL_KEY) || DEFAULT_GWORKSPACE_SENDER;
 }
 
 export function saveSenderEmail(email: string): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(GWORKSPACE_SENDER_EMAIL_KEY, email.trim());
+  const clean = email.trim().toLowerCase();
+  localStorage.setItem(GWORKSPACE_SENDER_EMAIL_KEY, clean);
+  const current = corporateEmailService.getServerConfig();
+  corporateEmailService.saveServerConfig({
+    ...current,
+    googleAuthEmail: clean,
+  });
 }
 
 /**

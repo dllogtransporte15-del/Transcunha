@@ -115,6 +115,7 @@ export const ComposeEmailModal: React.FC<ComposeEmailModalProps> = ({
   const [attachments, setAttachments] = useState<CorporateEmailAttachment[]>([]);
   const [appPassword, setAppPassword] = useState<string>(() => getSavedAppPassword());
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [isEditingSavedPassword, setIsEditingSavedPassword] = useState<boolean>(false);
   const [isSending, setIsSending] = useState<boolean>(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const wasOpenRef = React.useRef<boolean>(false);
@@ -122,8 +123,16 @@ export const ComposeEmailModal: React.FC<ComposeEmailModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       wasOpenRef.current = false;
+      setIsEditingSavedPassword(false);
       return;
     }
+
+    // Carrega credenciais salvas da nuvem ao abrir o modal
+    void corporateEmailService.ensureCredentialsLoaded().then((creds) => {
+      if (creds.appPassword) {
+        setAppPassword(creds.appPassword);
+      }
+    });
 
     // Só inicializa os campos na abertura do modal (evita apagar o que o usuário está digitando quando o pai re-renderiza)
     if (wasOpenRef.current && !replyToMessage) {
@@ -398,53 +407,79 @@ export const ComposeEmailModal: React.FC<ComposeEmailModalProps> = ({
           </div>
 
           {/* SENHA DE APP DO GOOGLE WORKSPACE */}
-          <div className="p-3 rounded-2xl bg-slate-950/60 border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Key className="w-4 h-4 text-blue-400 shrink-0" />
-              <div>
-                <span className="text-xs font-bold text-slate-300">
-                  Senha de App do Google Workspace (SMTP)
-                </span>
-                <span className="text-[10px] text-slate-500 block">
-                  Necessária para disparar via smtp.gmail.com:465
-                </span>
+          {appPassword.replace(/\s+/g, '').length >= 16 && !isEditingSavedPassword ? (
+            <div className="px-3.5 py-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-emerald-300 font-semibold">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Senha de App do Google Workspace salva e sincronizada na nuvem</span>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <div className="relative flex-1 sm:w-60">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  data-no-uppercase="true"
-                  placeholder="16 letras do Google"
-                  value={appPassword}
-                  onChange={(e) => handlePasswordChange(e.target.value)}
-                  className="w-full pl-3 pr-8 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-700 bg-slate-900 text-white placeholder-slate-600 outline-none focus:border-blue-500 normal-case"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                >
-                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-
-              <a
-                href="https://myaccount.google.com/apppasswords"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[11px] font-bold text-sky-400 hover:underline shrink-0 flex items-center gap-1"
-                title="Gerar Senha de App no Google"
+              <button
+                type="button"
+                onClick={() => setIsEditingSavedPassword(true)}
+                className="text-[11px] font-bold text-slate-300 hover:text-white underline cursor-pointer shrink-0"
               >
-                <ExternalLink className="w-3 h-3" />
-                Gerar
-              </a>
+                Alterar senha
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="p-3 rounded-2xl bg-slate-950/60 border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Key className="w-4 h-4 text-blue-400 shrink-0" />
+                <div>
+                  <span className="text-xs font-bold text-slate-300">
+                    Senha de App do Google Workspace (SMTP)
+                  </span>
+                  <span className="text-[10px] text-slate-500 block">
+                    Salva automaticamente na nuvem para não precisar informar novamente
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-60">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-no-uppercase="true"
+                    placeholder="16 letras do Google"
+                    value={appPassword}
+                    onChange={(e) => handlePasswordChange(e.target.value)}
+                    className="w-full pl-3 pr-8 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-700 bg-slate-900 text-white placeholder-slate-600 outline-none focus:border-blue-500 normal-case"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  >
+                    {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                {appPassword.replace(/\s+/g, '').length >= 16 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingSavedPassword(false)}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                  >
+                    Pronto
+                  </button>
+                )}
+
+                <a
+                  href="https://myaccount.google.com/apppasswords"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] font-bold text-sky-400 hover:underline shrink-0 flex items-center gap-1"
+                  title="Gerar Senha de App no Google"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  Gerar
+                </a>
+              </div>
+            </div>
+          )}
 
           {/* CORPO DO E-MAIL */}
           <div className="space-y-1.5">

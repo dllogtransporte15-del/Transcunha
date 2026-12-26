@@ -540,12 +540,9 @@ export async function dispatchShipmentStatusTransitionEmail(
       attachmentLabels: resolvedAttachments.labels,
     });
 
-    const savedSender =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('transcunha_gworkspace_sender_email')
-        : null;
+    const savedCreds = await corporateEmailService.ensureCredentialsLoaded();
     const accountEmail = (
-      (savedSender && savedSender.trim()) ||
+      (savedCreds.authEmail && savedCreds.authEmail.trim()) ||
       user?.corporateEmail ||
       'operacional@transcunhaoficial.com.br'
     ).trim();
@@ -556,6 +553,7 @@ export async function dispatchShipmentStatusTransitionEmail(
       bodyHtml,
       bodyText,
       accountEmail,
+      appPassword: savedCreds.appPassword || undefined,
       attachments: resolvedAttachments.attachments,
     });
 

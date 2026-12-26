@@ -125,14 +125,23 @@ export const FiscalHomologationModal: React.FC<FiscalHomologationModalProps> = (
   // Estados de Integração Google Workspace (Envio Direto com Anexos)
   const [appPassword, setAppPassword] = useState<string>(() => getSavedAppPassword());
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [isEditingCredentials, setIsEditingCredentials] = useState<boolean>(false);
   const [senderEmail, setSenderEmail] = useState<string>(() => getSavedSenderEmail());
   const [isSendingDirect, setIsSendingDirect] = useState<boolean>(false);
   const [sendingStatus, setSendingStatus] = useState<string>('');
   const [sendSuccessInfo, setSendSuccessInfo] = useState<{ messageId?: string; count: number } | null>(null);
 
-  // Inicializa documentos selecionados ao abrir o modal
+  // Inicializa documentos selecionados e sincroniza credenciais salvas da nuvem ao abrir o modal
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setIsEditingCredentials(false);
+      return;
+    }
+
+    void corporateEmailService.ensureCredentialsLoaded().then((creds) => {
+      if (creds.appPassword) setAppPassword(creds.appPassword);
+      if (creds.authEmail) setSenderEmail(creds.authEmail);
+    });
 
     if (preselectedDocId) {
       // Se veio de um clique específico em um documento
@@ -683,59 +692,77 @@ ${senderEmail || DEFAULT_GWORKSPACE_SENDER}`;
               </a>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              {/* Remetente Oficial */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">
-                  E-mail Remetente do Workspace
-                </label>
-                <input
-                  type="email"
-                  name="senderEmail"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  data-no-uppercase="true"
-                  value={senderEmail}
-                  onChange={(e) => handleSenderEmailChange(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-700 bg-slate-900 text-white outline-none focus:border-blue-500 normal-case"
-                />
-              </div>
-
-              {/* Senha de App */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider">
-                    Senha de App do Google (16 dígitos) *
-                  </label>
-                  <span className="text-[10px] text-slate-400">
-                    Salva automaticamente no navegador
+            {appPassword.replace(/\s+/g, '').length >= 16 && !isEditingCredentials ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs">
+                <div className="flex items-center gap-2 text-emerald-300 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    Conectado com <strong className="font-mono text-white">{senderEmail || DEFAULT_GWORKSPACE_SENDER}</strong> • Senha de App salva na nuvem
                   </span>
                 </div>
-                <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingCredentials(true)}
+                  className="text-[11px] font-bold text-slate-300 hover:text-white underline cursor-pointer"
+                >
+                  Alterar credenciais
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {/* Remetente Oficial */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">
+                    E-mail Remetente do Workspace
+                  </label>
                   <input
-                    type={showPassword ? 'text' : 'password'}
-                    name="appPassword"
+                    type="email"
+                    name="senderEmail"
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
                     data-no-uppercase="true"
-                    placeholder="ex: abcd efgh ijkl mnop"
-                    value={appPassword}
-                    onChange={(e) => handlePasswordChange(e.target.value)}
-                    className="w-full pl-3 pr-10 py-2 text-xs font-mono font-bold rounded-xl border border-slate-700 bg-slate-900 text-white placeholder-slate-500 outline-none focus:border-blue-500 normal-case"
+                    value={senderEmail}
+                    onChange={(e) => handleSenderEmailChange(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-700 bg-slate-900 text-white outline-none focus:border-blue-500 normal-case"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
-                    title={showPassword ? 'Ocultar senha' : 'Exibir senha'}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                </div>
+
+                {/* Senha de App */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                      Senha de App do Google (16 dígitos) *
+                    </label>
+                    <span className="text-[10px] text-emerald-400 font-semibold">
+                      Salva automaticamente na nuvem
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      name="appPassword"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-no-uppercase="true"
+                      placeholder="ex: abcd efgh ijkl mnop"
+                      value={appPassword}
+                      onChange={(e) => handlePasswordChange(e.target.value)}
+                      className="w-full pl-3 pr-10 py-2 text-xs font-mono font-bold rounded-xl border border-slate-700 bg-slate-900 text-white placeholder-slate-500 outline-none focus:border-blue-500 normal-case"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                      title={showPassword ? 'Ocultar senha' : 'Exibir senha'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* SEÇÃO 3: SELEÇÃO DE DOCUMENTOS DO DOSSIÊ */}

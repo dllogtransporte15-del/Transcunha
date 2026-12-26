@@ -337,16 +337,130 @@ class CorporateEmailService {
   }
 
   /**
-   * Salva a configuração do servidor de e-mail corporativo.
+   * Salva a configuração do servidor de e-mail corporativo (local + sincronização em nuvem).
    */
-  saveServerConfig(config: CorporateEmailServerConfig): CorporateEmailServerConfig {
+  saveServerConfig(config: CorporateEmailServerConfig, options?: { immediateCloud?: boolean }): CorporateEmailServerConfig {
     try {
       localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(config));
+      if (config.googleAuthEmail) {
+        localStorage.setItem('transcunha_gworkspace_sender_email', config.googleAuthEmail.trim().toLowerCase());
+      }
+      if (typeof config.googleAppPassword === 'string') {
+        const cleanPass = config.googleAppPassword.replace(/\s+/g, '').trim();
+        if (cleanPass) {
+          localStorage.setItem('transcunha_gworkspace_app_password', cleanPass);
+        } else {
+          localStorage.removeItem('transcunha_gworkspace_app_password');
+        }
+      }
       window.dispatchEvent(new CustomEvent('corporate_email_config_updated', { detail: config }));
+      this.broadcastLocalSync('config');
+      if (options?.immediateCloud) {
+        void this.persistToCloud('config_saved');
+      } else {
+        this.scheduleCloudPersist('config');
+      }
     } catch (e) {
       console.error('[CorporateEmailService] Erro ao salvar configuração:', e);
     }
     return config;
+  }
+
+  /**
+   * Retorna as credenciais oficiais salvas do Google Workspace (E-mail Autenticador + Senha de App 16 letras).
+   */
+  getGoogleWorkspaceCredentials(): {
+    authEmail: string;
+    appPassword: string;
+    updatedAt?: string;
+    updatedBy?: string;
+  } {
+    const cfg = this.getServerConfig();
+    const lsEmail =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('transcunha_gworkspace_sender_email') || ''
+        : '';
+    const lsPass =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('transcunha_gworkspace_app_password') || ''
+        : '';
+
+    const authEmail = (cfg.googleAuthEmail || lsEmail || 'contato@transcunhaoficial.com.br')
+      .trim()
+      .toLowerCase();
+    const appPassword = (cfg.googleAppPassword || lsPass || '').replace(/\s+/g, '').trim();
+
+    return {
+      authEmail,
+      appPassword,
+      updatedAt: cfg.googleAppPasswordUpdatedAt,
+      updatedBy: cfg.googleAppPasswordUpdatedBy,
+    };
+  }
+
+  /**
+   * Salva permanentemente a Conta Autenticadora e a Senha de App de 16 letras
+   * localmente e na nuvem (Supabase) para todos os dispositivos e operadores.
+   */
+  async saveGoogleWorkspaceCredentials(params: {
+    authEmail?: string;
+    appPassword: string;
+    updatedBy?: string;
+  }): Promise<CorporateEmailServerConfig> {
+    const current = this.getServerConfig();
+    const existingCreds = this.getGoogleWorkspaceCredentials();
+    const cleanEmail = (params.authEmail ?? existingCreds.authEmail ?? 'contato@transcunhaoficial.com.br')
+      .trim()
+      .toLowerCase();
+    const cleanPass = (params.appPassword || '').replace(/\s+/g, '').trim();
+    const sessionUser = this.getCurrentSessionUser();
+
+    const updated: CorporateEmailServerConfig = {
+      ...current,
+      googleAuthEmail: cleanEmail,
+      googleAppPassword: cleanPass,
+      googleAppPasswordUpdatedAt: new Date().toISOString(),
+      googleAppPasswordUpdatedBy: params.updatedBy || sessionUser?.name || 'Administrador',
+    };
+
+    try {
+      localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(updated));
+      localStorage.setItem('transcunha_gworkspace_sender_email', cleanEmail);
+      if (cleanPass) {
+        localStorage.setItem('transcunha_gworkspace_app_password', cleanPass);
+      } else {
+        localStorage.removeItem('transcunha_gworkspace_app_password');
+      }
+      window.dispatchEvent(new CustomEvent('corporate_email_config_updated', { detail: updated }));
+      this.broadcastLocalSync('config');
+      await this.persistToCloud('google_credentials_saved');
+    } catch (e) {
+      console.error('[CorporateEmailService] Erro ao salvar credenciais Google Workspace:', e);
+    }
+
+    return updated;
+  }
+
+  /**
+   * Remove a Senha de App salva (local e nuvem).
+   */
+  async clearGoogleWorkspaceCredentials(): Promise<CorporateEmailServerConfig> {
+    return this.saveGoogleWorkspaceCredentials({
+      authEmail: this.getGoogleWorkspaceCredentials().authEmail,
+      appPassword: '',
+    });
+  }
+
+  /**
+   * Garante que as credenciais salvas na nuvem (Supabase) foram carregadas caso ainda não estejam no localStorage.
+   */
+  async ensureCredentialsLoaded(): Promise<{ authEmail: string; appPassword: string }> {
+    let creds = this.getGoogleWorkspaceCredentials();
+    if (!creds.appPassword) {
+      await this.syncFromCloud();
+      creds = this.getGoogleWorkspaceCredentials();
+    }
+    return { authEmail: creds.authEmail, appPassword: creds.appPassword };
   }
 
   /**
@@ -814,15 +928,14 @@ class CorporateEmailService {
 
     let messageId: string | undefined;
 
-    // Tenta envio real via /api/send-email (usa appPassword local ou GWORKSPACE_APP_PASSWORD do servidor)
-    const effectivePass = (appPassword || (typeof window !== 'undefined' ? localStorage.getItem('transcunha_gworkspace_app_password') : '') || '').replace(/\s+/g, '').trim();
+    // Garante que credenciais salvas na nuvem estejam disponíveis mesmo em um novo dispositivo
+    const cloudCreds = await this.ensureCredentialsLoaded();
+
+    // Tenta envio real via /api/send-email (usa appPassword informado, salvo na nuvem/local ou GWORKSPACE_APP_PASSWORD do servidor)
+    const effectivePass = (appPassword || cloudCreds.appPassword || '').replace(/\s+/g, '').trim();
     const allTo = to.filter(Boolean).join(', ');
     const allCc = cc && cc.length > 0 ? cc.filter(Boolean).join(', ') : undefined;
-    const savedAuthUser =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('transcunha_gworkspace_sender_email')
-        : null;
-    const authUser = (savedAuthUser && savedAuthUser.trim()) || accountEmail;
+    const authUser = (cloudCreds.authEmail && cloudCreds.authEmail.trim()) || accountEmail;
 
     const res = await fetch('/api/send-email', {
       method: 'POST',
@@ -912,11 +1025,13 @@ class CorporateEmailService {
   async testGoogleWorkspaceConnection(
     testRecipient: string,
     appPassword?: string,
-    senderEmail = 'contato@transcunhaoficial.com.br'
+    senderEmail?: string
   ): Promise<{ success: boolean; messageId?: string; accepted?: string[]; details?: string }> {
-    const cleanPass = (appPassword || localStorage.getItem('transcunha_gworkspace_app_password') || '').replace(/\s+/g, '');
+    const savedCreds = await this.ensureCredentialsLoaded();
+    const effectiveSender = (senderEmail || savedCreds.authEmail || 'contato@transcunhaoficial.com.br').trim();
+    const cleanPass = (appPassword || savedCreds.appPassword || '').replace(/\s+/g, '').trim();
     if (!cleanPass) {
-      throw new Error('Informe a Senha de App de 16 caracteres do Google Workspace para realizar o teste.');
+      throw new Error('Informe ou salve a Senha de App de 16 caracteres do Google Workspace para realizar o teste.');
     }
 
     const testSubject = `[DIAGNÓSTICO TRANSCUNHA] Teste de Conexão Google Workspace — ${new Date().toLocaleDateString('pt-BR')} ${new Date().toLocaleTimeString('pt-BR')}`;
@@ -927,7 +1042,7 @@ class CorporateEmailService {
           Este e-mail confirma que a integração direta do sistema <strong>Transcunha Logística</strong> com o servidor SMTP do <strong>Google Workspace</strong> (<code>smtp.gmail.com:465 / 587</code>) está ativa e funcionando perfeitamente.
         </p>
         <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px; margin: 16px 0; font-family: monospace; font-size: 13px;">
-          <div><strong>Remetente Oficial:</strong> ${senderEmail}</div>
+          <div><strong>Remetente Oficial:</strong> ${effectiveSender}</div>
           <div><strong>Destinatário de Teste:</strong> ${testRecipient}</div>
           <div><strong>Data/Hora do Disparo:</strong> ${new Date().toISOString()}</div>
         </div>
@@ -945,8 +1060,8 @@ class CorporateEmailService {
         subject: testSubject,
         html: testHtml,
         text: `Teste de Conexão Google Workspace Transcunha realizado com sucesso em ${new Date().toISOString()}`,
-        senderEmail: senderEmail.trim(),
-        authUser: 'contato@transcunhaoficial.com.br',
+        senderEmail: effectiveSender,
+        authUser: effectiveSender,
         senderName: 'Transcunha Logística (Diagnóstico Google Workspace)',
         appPassword: cleanPass,
       }),
@@ -1117,6 +1232,17 @@ class CorporateEmailService {
         const remoteCfgStr = JSON.stringify(remote.config);
         if (localCfgRaw !== remoteCfgStr) {
           localStorage.setItem(STORAGE_CONFIG_KEY, remoteCfgStr);
+          if (remote.config.googleAuthEmail) {
+            localStorage.setItem('transcunha_gworkspace_sender_email', remote.config.googleAuthEmail.trim().toLowerCase());
+          }
+          if (typeof remote.config.googleAppPassword === 'string') {
+            const cleanRemotePass = remote.config.googleAppPassword.replace(/\s+/g, '').trim();
+            if (cleanRemotePass) {
+              localStorage.setItem('transcunha_gworkspace_app_password', cleanRemotePass);
+            } else {
+              localStorage.removeItem('transcunha_gworkspace_app_password');
+            }
+          }
           window.dispatchEvent(new CustomEvent('corporate_email_config_updated', { detail: remote.config }));
           changed = true;
         }
@@ -1141,21 +1267,21 @@ class CorporateEmailService {
     try {
       if (typeof window === 'undefined') return { synced: 0, newUnread: 0 };
 
+      const savedCreds = await this.ensureCredentialsLoaded();
       const appPassword = (
         options?.appPassword ||
-        localStorage.getItem('transcunha_gworkspace_app_password') ||
+        savedCreds.appPassword ||
         ''
       )
         .replace(/\s+/g, '')
         .trim();
 
-      const sessionUser = this.getCurrentSessionUser();
+      // Autentica sempre com a conta Google dona da Senha de App (evita falha IMAP ao filtrar outra caixa postal)
       const email = (
         options?.email ||
-        localStorage.getItem('transcunha_gworkspace_sender_email') ||
-        sessionUser?.corporateEmail ||
+        savedCreds.authEmail ||
         'contato@transcunhaoficial.com.br'
-      ).trim();
+      ).trim().toLowerCase();
 
       const folder = options?.folder || 'inbox';
 
@@ -1288,16 +1414,15 @@ class CorporateEmailService {
         return { success: false, error: 'Não foi possível identificar o UID da mensagem no servidor.' };
       }
 
-      const appPassword = (localStorage.getItem('transcunha_gworkspace_app_password') || '')
+      const savedCreds = await this.ensureCredentialsLoaded();
+      const appPassword = (savedCreds.appPassword || '')
         .replace(/\s+/g, '')
         .trim();
-      const sessionUser = this.getCurrentSessionUser();
       const email = (
+        savedCreds.authEmail ||
         message.accountEmail ||
-        localStorage.getItem('transcunha_gworkspace_sender_email') ||
-        sessionUser?.corporateEmail ||
         'contato@transcunhaoficial.com.br'
-      ).trim();
+      ).trim().toLowerCase();
 
       const res = await fetch('/api/fetch-emails', {
         method: 'POST',
