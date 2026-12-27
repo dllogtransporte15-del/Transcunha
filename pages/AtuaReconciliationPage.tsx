@@ -250,6 +250,8 @@ interface AtuaReconciliationPageProps {
   stays: StayRecord[];
   companyLogo?: string | null;
   onOpenShipmentDetail?: (shipment: Shipment) => void;
+  onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => Promise<void> | void;
+  onRefreshData?: (isBackground?: boolean) => Promise<void> | void;
 }
 
 export type ReconciliationStatus = 'CONCILIATED' | 'DIVERGENT' | 'ORPHAN_ATUA' | 'PENDING_ATUA';
@@ -392,6 +394,8 @@ export interface ReconciliationItem {
     companyRatePerTon: number;
     driverFreight: number;
     driverRatePerTon: number;
+    offSystemDriverPayment: number;
+    offSystemDriverPaymentNote?: string;
     toll: number;
     freightDifference: number;
     icms: number;
@@ -456,14 +460,8 @@ const findDisagreement = (
     }
   }
 
-  if (normPlate && item.date) {
-    const byPlate = Object.values(disagreements).find(d => 
-      normalizePlate(d.plate || '') === normPlate && 
-      (d.date ? normalizeDate(d.date) === normalizeDate(item.date!) : true)
-    );
-    if (byPlate) return byPlate;
-  }
-
+  // Não fazer fallback por placa+data sem conferir o número do CT-e, pois o CT-e substituto
+  // (ex: CT-e 2091) compartilha a mesma placa e data do CT-e em desacordo (ex: CT-e 2089).
   return undefined;
 };
 
@@ -478,7 +476,9 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
   branches,
   stays,
   companyLogo,
-  onOpenShipmentDetail
+  onOpenShipmentDetail,
+  onUpdateShipmentData,
+  onRefreshData
 }) => {
   const [atuaResult, setAtuaResult] = useState<AtuaReportParseResult | null>(null);
   const [uploadedTranscunhaRecords, setUploadedTranscunhaRecords] = useState<TranscunhaReportRecord[] | null>(null);
@@ -511,30 +511,13 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
   const [viewMode, setViewMode] = useState<'compact' | 'side-by-side'>('side-by-side');
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
 
-  // Modal e Gestão de Desacordo Comercial
+  // Gestão de Desacordo Comercial desativada (todos os CT-es entram diretamente na conciliação Atua x Transcunha)
   const [selectedDisagreementItem, setSelectedDisagreementItem] = useState<ReconciliationItem | null>(null);
   const [informedDisagreements, setInformedDisagreements] = useState<Record<string, InformedDisagreement>>(() => {
     try {
-      const saved = localStorage.getItem('atua_reconciliation_disagreements');
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch (err) {
-      console.warn('Erro ao ler desacordos do localStorage:', err);
-    }
-    // Inicializa com o desacordo informado pelo usuário para o CT-e 2089 (Placa TCI2C30, 17/10/2026)
-    return {
-      '2089': {
-        cteNumber: '2089',
-        plate: 'TCI2C30',
-        date: '2026-10-17',
-        reason: 'Prestação de serviço em desacordo (SEFAZ)',
-        substituteCte: '',
-        notes: 'Desacordo comercial formalizado para o CT-e 2089',
-        informedAt: '2026-10-17T12:00:00.000Z',
-        informedBy: 'Operacional'
-      }
-    };
+      localStorage.removeItem('atua_reconciliation_disagreements');
+    } catch {}
+    return {};
   });
 
   // Ajustes / Replicações manuais de valores durante a conciliação (ex: pagamento avulso não lançado no Atua)
@@ -564,6 +547,23 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
   const [isSavingClosure, setIsSavingClosure] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [expandedClosureId, setExpandedClosureId] = useState<string | null>(null);
+  const [isSyncingDivergents, setIsSyncingDivergents] = useState(false);
+  const [isImportingOrphans, setIsImportingOrphans] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [offSystemEditItem, setOffSystemEditItem] = useState<ReconciliationItem | null>(null);
+  const [offSystemInputVal, setOffSystemInputVal] = useState<string>('');
+  const [offSystemInputNote, setOffSystemInputNote] = useState<string>('');
+  const [isSavingOffSystem, setIsSavingOffSystem] = useState(false);
+
+  const canManageSync = useMemo(() => {
+    const p = currentUser?.profile;
+    return (
+      p === UserProfile.Desenvolvedor ||
+      p === UserProfile.Admin ||
+      p === UserProfile.Diretor ||
+      p === UserProfile.Financeiro
+    );
+  }, [currentUser]);
 
   useEffect(() => {
     let isMounted = true;
@@ -685,6 +685,359 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       next[itemId] = { ...existing, fields: nextFields };
     }
     persistManualOverrides(next);
+  };
+
+  // Move frete motorista para o campo independente "Valor Pago por Fora (Fora do Atua)"
+  const handleMoveToOffSystemPayment = async (item: ReconciliationItem) => {
+    if (!item.shipment || !item.transcunha) return;
+    const amount = Number(item.transcunha.driverFreight || 0);
+    if (amount <= 0) return;
+
+    setIsSavingOffSystem(true);
+    try {
+      const s = item.shipment;
+      const existingOffSystem = Number(s.offSystemDriverPayment ?? (s.documents as any)?.off_system_driver_payment ?? 0) || 0;
+      const nextOffSystem = Number((existingOffSystem + amount).toFixed(2));
+      const nextNote = s.offSystemDriverPaymentNote || `Pagamento ao motorista por fora do Atua (CT-e ${item.cteNumberAtua || item.cteNumber})`;
+      const nextRealProfit = {
+        ...(s.realProfitData || {}),
+        companyFreight: item.atua?.companyFreight ?? s.realProfitData?.companyFreight ?? item.transcunha.companyFreight,
+        driverFreight: 0,
+        offSystemDriverPayment: nextOffSystem,
+      };
+      const nextDocs = {
+        ...(s.documents || {}),
+        is_complementar: true,
+        off_system_driver_payment: nextOffSystem,
+        off_system_driver_payment_note: nextNote,
+        real_profit_data: nextRealProfit,
+      };
+
+      if (onUpdateShipmentData) {
+        await onUpdateShipmentData(
+          s.id,
+          {
+            driverFreightValue: 0,
+            driverFreightRateSnapshot: 0,
+            isComplementar: true,
+            offSystemDriverPayment: nextOffSystem,
+            offSystemDriverPaymentNote: nextNote,
+            realProfitData: nextRealProfit as any,
+            documents: nextDocs,
+          },
+          { silent: true }
+        );
+      } else {
+        await supabase
+          .from('shipments')
+          .update({
+            driver_freight_value: 0,
+            driver_freight_rate_snapshot: 0,
+            documents: nextDocs,
+          })
+          .eq('id', s.id);
+      }
+
+      setSyncFeedback({
+        type: 'success',
+        message: `CT-e ${item.cteNumberAtua || item.cteNumber} (${s.id}): R$ ${amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} movido para "Valor Pago por Fora" e conciliado com o Atua (R$ 0,00).`,
+      });
+      await onRefreshData?.(true);
+    } catch (err: any) {
+      setSyncFeedback({ type: 'error', message: `Erro ao mover para Pago por Fora: ${err?.message || 'falha inesperada'}` });
+    } finally {
+      setIsSavingOffSystem(false);
+    }
+  };
+
+  const handleSaveOffSystemEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!offSystemEditItem?.shipment) return;
+    const parsedVal = Math.max(0, Number(String(offSystemInputVal || '0').replace(/\./g, '').replace(',', '.')) || 0);
+    const s = offSystemEditItem.shipment;
+    setIsSavingOffSystem(true);
+    try {
+      const nextRealProfit = {
+        ...(s.realProfitData || {}),
+        offSystemDriverPayment: parsedVal,
+      };
+      const nextDocs = {
+        ...(s.documents || {}),
+        off_system_driver_payment: parsedVal,
+        off_system_driver_payment_note: offSystemInputNote.trim() || null,
+        real_profit_data: nextRealProfit,
+      };
+      if (onUpdateShipmentData) {
+        await onUpdateShipmentData(
+          s.id,
+          {
+            offSystemDriverPayment: parsedVal,
+            offSystemDriverPaymentNote: offSystemInputNote.trim() || undefined,
+            realProfitData: nextRealProfit as any,
+            documents: nextDocs,
+          },
+          { silent: true }
+        );
+      } else {
+        await supabase.from('shipments').update({ documents: nextDocs }).eq('id', s.id);
+      }
+      setSyncFeedback({
+        type: 'success',
+        message: `Valor Pago por Fora atualizado para R$ ${parsedVal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} no embarque ${s.id}.`,
+      });
+      setOffSystemEditItem(null);
+      await onRefreshData?.(true);
+    } catch (err: any) {
+      setSyncFeedback({ type: 'error', message: `Erro ao salvar Valor Pago por Fora: ${err?.message || 'falha'}` });
+    } finally {
+      setIsSavingOffSystem(false);
+    }
+  };
+
+  // Sincronização em lote dos itens DIVERGENTES (Atua → Transcunha) preservando pagamentos por fora
+  const handleSyncDivergentsToSupabase = async () => {
+    const divergentItems = reconciliationItems.filter(
+      it => it.status === 'DIVERGENT' && !it.isInformedDisagreement && it.shipment && it.atua && it.transcunha
+    );
+    if (divergentItems.length === 0) {
+      setSyncFeedback({ type: 'info', message: 'Nenhum embarque divergente encontrado para sincronizar.' });
+      return;
+    }
+
+    const paidOutsideCount = divergentItems.filter(
+      it => (it.atua?.driverFreight || 0) === 0 && (it.transcunha?.driverFreight || 0) > 0
+    ).length;
+
+    const confirmed = window.confirm(
+      `Confirmar sincronização de ${divergentItems.length} embarque(s) divergente(s) com o Atua TMS?\n\n` +
+      `• ${paidOutsideCount} complementar(es) com Frete Mot. = R$ 0,00 no Atua terão o valor preservado em "Valor Pago por Fora" (sem alterar Pago/A Pagar).\n` +
+      `• Os demais terão Frete Motorista / Empresa / ICMS / CT-e alinhados ao Atua.\n` +
+      `• Nenhuma duplicidade será criada em Contas a Receber ou a Pagar.`
+    );
+    if (!confirmed) return;
+
+    setIsSyncingDivergents(true);
+    setSyncFeedback(null);
+    let updatedCount = 0;
+    let movedOffSystemCount = 0;
+    const errors: string[] = [];
+
+    try {
+      for (const item of divergentItems) {
+        const s = item.shipment!;
+        const at = item.atua!;
+        const tr = item.transcunha!;
+
+        const isMultiCte = (item.allCteNumbers && item.allCteNumbers.length > 1) && item.cteNumberAtua;
+        const nextDocs: any = { ...(s.documents || {}) };
+        const nextRealProfit: any = { ...(s.realProfitData || nextDocs.real_profit_data || {}) };
+        const patch: Record<string, any> = {};
+
+        if (isMultiCte) {
+          // Atualiza sub_ctes específico sem alterar o total do embarque pai
+          const prevSubs = Array.isArray(s.subCtes) ? [...s.subCtes] : (Array.isArray(nextDocs.sub_ctes) ? [...nextDocs.sub_ctes] : []);
+          const cleanAtCte = String(item.cteNumberAtua).replace(/^0+/, '');
+          const idx = prevSubs.findIndex((sc: any) => String(sc?.cteNumber || '').replace(/^0+/, '') === cleanAtCte);
+          const subPayload = {
+            cteNumber: cleanAtCte,
+            weight: at.weight,
+            companyFreight: at.companyFreight,
+            driverFreight: at.driverFreight,
+            toll: at.toll,
+            icms: at.icms,
+          };
+          if (idx >= 0) prevSubs[idx] = { ...prevSubs[idx], ...subPayload };
+          else prevSubs.push(subPayload);
+          nextDocs.sub_ctes = prevSubs;
+          patch.documents = nextDocs;
+        } else {
+          if (item.isCteDivergent && item.cteNumberAtua) {
+            nextDocs.cte_number = item.cteNumberAtua;
+          }
+
+          if (item.isCompanyFreightDivergent || item.isCompanyRateDivergent) {
+            nextRealProfit.companyFreight = at.companyFreight;
+            if (at.weight > 0) {
+              patch.company_freight_rate_snapshot = Number((at.companyFreight / at.weight).toFixed(4));
+            }
+          }
+
+          if (item.isDriverFreightDivergent || item.isDriverRateDivergent) {
+            if (at.driverFreight === 0 && tr.driverFreight > 0) {
+              const prevOff = Number(s.offSystemDriverPayment ?? nextDocs.off_system_driver_payment ?? 0) || 0;
+              const nextOff = Number((prevOff + tr.driverFreight).toFixed(2));
+              nextDocs.off_system_driver_payment = nextOff;
+              nextDocs.off_system_driver_payment_note = nextDocs.off_system_driver_payment_note || `Pago por fora do Atua (CT-e ${item.cteNumberAtua || item.cteNumber})`;
+              nextDocs.is_complementar = true;
+              nextRealProfit.driverFreight = 0;
+              nextRealProfit.offSystemDriverPayment = nextOff;
+              patch.driver_freight_value = 0;
+              patch.driver_freight_rate_snapshot = 0;
+              movedOffSystemCount++;
+            } else {
+              patch.driver_freight_value = at.driverFreight;
+              patch.driver_freight_rate_snapshot = at.weight > 0 ? Number((at.driverFreight / at.weight).toFixed(4)) : 0;
+              nextRealProfit.driverFreight = at.driverFreight;
+            }
+          }
+
+          if (item.isIcmsDivergent) {
+            nextDocs.icms_value = at.icms;
+            nextDocs.is_icms_exempt = at.icms <= 0;
+            nextRealProfit.icmsDifference = at.icms;
+            nextRealProfit.isIcmsExempt = at.icms <= 0;
+          }
+
+          nextDocs.real_profit_data = nextRealProfit;
+          patch.documents = nextDocs;
+        }
+
+        const { error } = await supabase.from('shipments').update(patch).eq('id', s.id);
+        if (error) {
+          errors.push(`${s.id}: ${error.message}`);
+        } else {
+          updatedCount++;
+        }
+      }
+
+      setSyncFeedback({
+        type: errors.length > 0 ? 'error' : 'success',
+        message: `Sincronização concluída: ${updatedCount} embarque(s) atualizado(s) (${movedOffSystemCount} preservado(s) em "Pago por Fora")${errors.length > 0 ? ` • ${errors.length} erro(s)` : ''}.`,
+      });
+      await onRefreshData?.(true);
+    } catch (err: any) {
+      setSyncFeedback({ type: 'error', message: `Falha na sincronização: ${err?.message || 'erro desconhecido'}` });
+    } finally {
+      setIsSyncingDivergents(false);
+    }
+  };
+
+  // Importação segura e idempotente de Órfãos do Atua (exclui Desacordos Comerciais e evita duplicidade)
+  const handleImportOrphansToSupabase = async () => {
+    const importableOrphans = reconciliationItems.filter(
+      it => it.status === 'ORPHAN_ATUA' && !it.isInformedDisagreement && it.atua
+    );
+    if (importableOrphans.length === 0) {
+      setSyncFeedback({ type: 'info', message: 'Nenhum CT-e órfão elegível para importação (desacordos comerciais são ignorados).' });
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Importar ${importableOrphans.length} CT-e(s) Órfão(s) do Atua TMS para o Transcunha?\n\n` +
+      `• Cada CT-e será criado como embarque "Finalizado" com ID idempotente (sem duplicidade).\n` +
+      `• Desacordos Comerciais formalizados são preservados e NÃO importados.\n` +
+      `• Contas a Receber não será duplicado.`
+    );
+    if (!confirmed) return;
+
+    setIsImportingOrphans(true);
+    setSyncFeedback(null);
+    let importedCount = 0;
+    const errors: string[] = [];
+
+    try {
+      const defaultCargo = cargos[0];
+      const defaultBranchId = branches[0]?.id || null;
+
+      for (const item of importableOrphans) {
+        const at = item.atua!;
+        const cleanCte = String(item.cteNumberAtua || item.cteNumber || '').replace(/[^0-9]/g, '');
+        const cleanPlate = normalizePlate(item.plate || '');
+        const dateYmd = item.date || new Date().toISOString().split('T')[0];
+        const shipId = `ATUA-CTRC-IMP-${cleanCte}-${cleanPlate || 'SPL'}-${dateYmd.replace(/-/g, '')}`;
+
+        // Checa idempotência por ID e por CT-e + Placa + Data
+        const alreadyExists = shipments.some(s =>
+          s.id === shipId ||
+          (normalizePlate(s.horsePlate) === cleanPlate &&
+            String(s.cteNumber || (s.documents as any)?.cte_number || '').replace(/[^0-9]/g, '') === cleanCte &&
+            (!s.scheduledDate || Math.abs(new Date(s.scheduledDate).getTime() - new Date(dateYmd).getTime()) <= 15 * 86400000))
+        );
+        if (alreadyExists) continue;
+
+        const isComp = Boolean(item.isComplementary || (at.weight === 0 && at.companyFreight > 0));
+        const matchedClient = clients.find(c => {
+          const payerUpper = (at.payer || item.clientName || '').toUpperCase();
+          if (!payerUpper) return false;
+          const razao = (c.razaoSocial || '').toUpperCase();
+          const fant = (c.nomeFantasia || '').toUpperCase();
+          return (fant && payerUpper.includes(fant.slice(0, 8))) || (razao && payerUpper.includes(razao.slice(0, 8)));
+        });
+
+        const matchedCargo =
+          cargos.find(c => matchedClient && c.clientId === matchedClient.id && c.origin && item.origin && c.origin.toUpperCase().includes(item.origin.split('/')[0].trim().toUpperCase().slice(0, 6))) ||
+          cargos.find(c => matchedClient && c.clientId === matchedClient.id) ||
+          defaultCargo;
+
+        const payload = {
+          id: shipId,
+          order_id: `ATUA-${cleanCte}`,
+          cargo_id: matchedCargo?.id || null,
+          driver_name: 'MOTORISTA ATUA TMS',
+          driver_contact: '',
+          driver_cpf: '',
+          embarcador_id: currentUser?.id || 'USR-101',
+          horse_plate: cleanPlate || 'SEMPLAC',
+          shipment_tonnage: at.weight,
+          driver_freight_value: at.driverFreight,
+          status: 'Finalizado',
+          scheduled_date: dateYmd,
+          created_at: `${dateYmd}T12:00:00.000Z`,
+          created_by_id: currentUser?.id || 'USR-101',
+          company_freight_rate_snapshot: at.weight > 0 ? Number((at.companyFreight / at.weight).toFixed(4)) : 0,
+          driver_freight_rate_snapshot: at.weight > 0 && at.driverFreight > 0 ? Number((at.driverFreight / at.weight).toFixed(4)) : 0,
+          toll_value: at.toll || 0,
+          branch_id: defaultBranchId,
+          route: `${item.origin || ''} -> ${item.destination || ''}`,
+          documents: {
+            cte_number: cleanCte,
+            cte_emission_date: dateYmd,
+            cte_tomador: at.payer || item.clientName || undefined,
+            is_complementar: isComp,
+            is_icms_exempt: at.icms <= 0,
+            icms_value: at.icms,
+            atua_orphan_import: true,
+            atua_imported_at: new Date().toISOString(),
+            real_profit_data: {
+              companyFreight: at.companyFreight,
+              driverFreight: at.driverFreight,
+              icmsDifference: at.icms,
+              isIcmsExempt: at.icms <= 0,
+              toll: at.toll || 0,
+              federalTax: at.federalTax || 0,
+            },
+          },
+          history: [
+            {
+              id: `log_atua_imp_${Date.now()}_${cleanCte}`,
+              userId: currentUser?.id || 'system',
+              timestamp: new Date().toISOString(),
+              description: `Importado automaticamente da Conciliação Atua TMS (CT-e ${cleanCte}, ${isComp ? 'Complementar' : `${at.weight} t`}).`,
+            },
+          ],
+          status_history: [
+            { status: 'Finalizado', timestamp: `${dateYmd}T12:00:00.000Z`, userId: currentUser?.id || 'system' },
+          ],
+        };
+
+        const { error } = await supabase.from('shipments').upsert(payload, { onConflict: 'id' });
+        if (error) {
+          errors.push(`CT-e ${cleanCte}: ${error.message}`);
+        } else {
+          importedCount++;
+        }
+      }
+
+      setSyncFeedback({
+        type: errors.length > 0 ? 'error' : 'success',
+        message: `Importação concluída: ${importedCount} CT-e(s) órfão(s) sincronizado(s) com o Transcunha${errors.length > 0 ? ` • ${errors.length} erro(s)` : ''}.`,
+      });
+      await onRefreshData?.(true);
+    } catch (err: any) {
+      setSyncFeedback({ type: 'error', message: `Falha ao importar órfãos: ${err?.message || 'erro desconhecido'}` });
+    } finally {
+      setIsImportingOrphans(false);
+    }
   };
 
   const handleConfirmClosure = async () => {
@@ -996,7 +1349,8 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       const parts = String(txt).split(/[/,;|\s\n\r-]+/);
       for (const p of parts) {
         const clean = p.replace(/[^0-9]/g, '');
-        if (clean && clean !== '0' && clean.length < 10 && !clean.startsWith('178') && !clean.startsWith('179')) {
+        // Timestamps Unix em ms têm 13 dígitos (clean.length >= 10); CT-es reais têm até 9 dígitos (incluindo 1780..1799!)
+        if (clean && clean !== '0' && clean.length < 10) {
           numbersFound.add(clean);
         }
       }
@@ -1156,6 +1510,8 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       companyRatePerTon: number;
       driverFreight: number;
       driverRatePerTon: number;
+      offSystemDriverPayment: number;
+      offSystemDriverPaymentNote?: string;
       toll: number;
       freightDifference: number;
       icms: number;
@@ -1190,17 +1546,46 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       const demurrageProfit = demurrageRevenue - demurrageDriverPaid;
       const hasComplement = Boolean((demurrageRevenue > 0 || demurrageDriverPaid > 0) || shipmentStays.length > 0);
 
-      // Valores base do Frete Original
-      const baseCompanyFreight = (s.realProfitData?.companyFreight !== undefined && s.realProfitData?.companyFreight !== null)
+      // Valores base do Frete Original + Pagamento Por Fora do Atua (campo independente)
+      const offSystemDriverPayment = Number(
+        s.offSystemDriverPayment ??
+        (s.documents as any)?.off_system_driver_payment ??
+        s.realProfitData?.offSystemDriverPayment ??
+        0
+      ) || 0;
+      const offSystemDriverPaymentNote =
+        s.offSystemDriverPaymentNote ||
+        (s.documents as any)?.off_system_driver_payment_note ||
+        undefined;
+
+      const baseCompanyFreight = (s.realProfitData?.companyFreight !== undefined && s.realProfitData?.companyFreight !== null && Number(s.realProfitData.companyFreight) > 0)
         ? Number(s.realProfitData.companyFreight)
         : calculatedExpenses.companyFreight;
-      const baseDriverFreight = (s.realProfitData?.driverFreight !== undefined && s.realProfitData?.driverFreight !== null)
-        ? Number(s.realProfitData.driverFreight)
-        : calculatedExpenses.driverFreight;
+      const isZeroAtuaDriver = Boolean(
+        s.driverFreightValue === 0 &&
+        (Boolean(s.isComplementar || (s.documents as any)?.is_complementar) || offSystemDriverPayment > 0 || s.driverFreightRateSnapshot === 0 || s.realProfitData?.driverFreight === 0)
+      );
+      const baseDriverFreight = isZeroAtuaDriver
+        ? 0
+        : ((s.realProfitData?.driverFreight !== undefined && s.realProfitData?.driverFreight !== null)
+            ? Number(s.realProfitData.driverFreight)
+            : calculatedExpenses.driverFreight);
       const baseFreightDifference = baseCompanyFreight - baseDriverFreight;
       const baseNetProfit = Number(calculatedExpenses.netProfit.toFixed(2));
 
       const icms = (() => {
+        const hasExplicitPositiveIcms = Boolean(
+          (s as any)?.isIcmsExempt === false ||
+          (s.documents as any)?.is_icms_exempt === false ||
+          s.realProfitData?.isIcmsExempt === false
+        ) && (
+          Number(s.realProfitData?.icmsDifference || 0) > 0 ||
+          Number((s.documents as any)?.icms_value || 0) > 0 ||
+          Number(s.icmsValue || 0) > 0
+        );
+        if (hasExplicitPositiveIcms) {
+          return Number((Number(s.realProfitData?.icmsDifference || (s.documents as any)?.icms_value || s.icmsValue || 0)).toFixed(2));
+        }
         const isCargoWithoutIcms = Boolean(
           cargo &&
           !cargo.hasIcms &&
@@ -1228,9 +1613,28 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
       // Peso de referência da emissão do CT-e (Coluna Peso Carregado):
       // No confronto fiscal do CT-e com o Atua TMS, o CT-e é emitido com o Peso Carregado (shipmentTonnage).
-      // Se não houver peso de carregamento, utiliza a descarga.
-      const baseLoadedWeight = normalizeWeightTonnage(s.shipmentTonnage || (s as any).loadedTonnage || (s as any).shipment_tonnage || cargo?.totalVolume || 0);
-      const rawUnloadedWeight = normalizeWeightTonnage(s.unloadedTonnage || (s as any).unloaded_tonnage || 0);
+      // IMPORTANTE: Nunca herdar cargo.totalVolume (volume total da carga) quando o embarque tiver peso 0 (CT-e complementar)!
+      const isExplicitComp = Boolean(
+        s.isComplementar ||
+        (s as any)?.is_complementar ||
+        (s.documents as any)?.is_complementar ||
+        (s.documents as any)?.isComplementar ||
+        (s as any)?.complementarOriginType ||
+        (s as any)?.complementar_origin_type ||
+        (s as any)?.id?.endsWith('-COMP')
+      );
+      const rawShipTon =
+        s.shipmentTonnage !== undefined && s.shipmentTonnage !== null
+          ? Number(s.shipmentTonnage)
+          : ((s as any).loadedTonnage !== undefined && (s as any).loadedTonnage !== null
+              ? Number((s as any).loadedTonnage)
+              : ((s as any).shipment_tonnage !== undefined && (s as any).shipment_tonnage !== null
+                  ? Number((s as any).shipment_tonnage)
+                  : null));
+      const baseLoadedWeight = isExplicitComp
+        ? 0
+        : normalizeWeightTonnage(rawShipTon !== null ? rawShipTon : (cargo?.totalVolume || 0));
+      const rawUnloadedWeight = isExplicitComp ? 0 : normalizeWeightTonnage(s.unloadedTonnage || (s as any).unloaded_tonnage || 0);
       const weight = baseLoadedWeight > 0 ? baseLoadedWeight : rawUnloadedWeight;
 
       // Tarifa por tonelada no Transcunha
@@ -1244,25 +1648,21 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       }
 
       let driverRatePerTon = 0;
-      if (s.driverFreightRateSnapshot && s.driverFreightRateSnapshot > 0) {
+      if (baseDriverFreight <= 0) {
+        driverRatePerTon = 0;
+      } else if (weight > 0) {
+        driverRatePerTon = Number((baseDriverFreight / weight).toFixed(2));
+      } else if (s.driverFreightRateSnapshot && s.driverFreightRateSnapshot > 0) {
         driverRatePerTon = Number(s.driverFreightRateSnapshot);
       } else if (cargo?.driverFreightValuePerTon && cargo.driverFreightValuePerTon > 0) {
         driverRatePerTon = Number(cargo.driverFreightValuePerTon);
-      } else if (s.freightCalculationType === FreightCalculationType.PerTon && s.driverFreightValue && weight > 0) {
-        driverRatePerTon = Number((s.driverFreightValue / weight).toFixed(2));
-      } else if (weight > 0 && baseDriverFreight > 0) {
-        driverRatePerTon = Number((baseDriverFreight / weight).toFixed(2));
       }
 
       const cteEmissionDateStr = normalizeDate(getShipmentCteEmissionDate(s) || '');
       const shipmentEffectiveDate = normalizeDate(cteEmissionDateStr || getShipmentEffectiveDate(s) || s.scheduledDate || '');
 
       const isShipmentComp = Boolean(
-        (s as any)?.isComplementar || 
-        (s as any)?.is_complementar || 
-        (s as any)?.complementarOriginType ||
-        (s as any)?.complementar_origin_type ||
-        (s as any)?.id?.endsWith('-COMP') ||
+        isExplicitComp ||
         (weight === 0 && baseCompanyFreight > 0)
       );
 
@@ -1282,6 +1682,8 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
           companyRatePerTon,
           driverFreight: baseDriverFreight,
           driverRatePerTon,
+          offSystemDriverPayment,
+          offSystemDriverPaymentNote,
           toll,
           freightDifference: baseFreightDifference,
           icms,
@@ -1345,22 +1747,33 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             branchName: branchName || ''
           });
         } else {
-          // Bipartição real (ex: FEL-818 com 2111 e 2112 para BAX6I08)
+          // Bipartição real (ex: FEL-818 com 2111 e 2112 para BAX6I08, FEL-810 com 2114 e 2115 para CUD3583)
+          const subCtesList = Array.isArray(s.subCtes)
+            ? s.subCtes
+            : (Array.isArray((s.documents as any)?.sub_ctes) ? (s.documents as any).sub_ctes : []);
+
           cteInfo.list.forEach((cteNum, idx) => {
+            const explicitSub = subCtesList.find((sc: any) =>
+              String(sc?.cteNumber || '').replace(/[^0-9]/g, '').replace(/^0+/, '') === String(cteNum).replace(/^0+/, '')
+            );
             const atuaRecForCte = (atuaResult?.records || []).find(r => 
               r.cteNumber.replace(/[^0-9]/g, '') === cteNum &&
               arePlatesMatching(r.plate, s.horsePlate || (s as any)?.horse_plate)
             ) || (atuaResult?.records || []).find(r => r.cteNumber.replace(/[^0-9]/g, '') === cteNum);
           
             let cteWeight = 0;
-            if (atuaRecForCte && atuaRecForCte.weight > 0) {
+            if (explicitSub && explicitSub.weight !== undefined && explicitSub.weight !== null) {
+              cteWeight = Number(explicitSub.weight) || 0;
+            } else if (atuaRecForCte && atuaRecForCte.weight > 0) {
               cteWeight = atuaRecForCte.weight;
             } else if (weight > 0) {
               cteWeight = Number((weight / cteInfo.list.length).toFixed(3));
             }
 
             let cteCompanyFreight = 0;
-            if (companyRatePerTon > 0 && cteWeight > 0) {
+            if (explicitSub && explicitSub.companyFreight !== undefined && explicitSub.companyFreight !== null) {
+              cteCompanyFreight = Number(explicitSub.companyFreight) || 0;
+            } else if (companyRatePerTon > 0 && cteWeight > 0) {
               cteCompanyFreight = Number((cteWeight * companyRatePerTon).toFixed(2));
             } else if (weight > 0 && cteWeight > 0) {
               cteCompanyFreight = Number((baseCompanyFreight * (cteWeight / weight)).toFixed(2));
@@ -1369,7 +1782,9 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             }
 
             let cteDriverFreight = 0;
-            if (driverRatePerTon > 0 && cteWeight > 0) {
+            if (explicitSub && explicitSub.driverFreight !== undefined && explicitSub.driverFreight !== null) {
+              cteDriverFreight = Number(explicitSub.driverFreight) || 0;
+            } else if (driverRatePerTon > 0 && cteWeight > 0) {
               cteDriverFreight = Number((cteWeight * driverRatePerTon).toFixed(2));
             } else if (weight > 0 && cteWeight > 0) {
               cteDriverFreight = Number((baseDriverFreight * (cteWeight / weight)).toFixed(2));
@@ -1377,18 +1792,24 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
               cteDriverFreight = Number((baseDriverFreight / cteInfo.list.length).toFixed(2));
             }
 
-            const cteToll = (weight > 0 && cteWeight > 0)
-              ? Number((toll * (cteWeight / weight)).toFixed(2))
-              : Number((toll / cteInfo.list.length).toFixed(2));
+            const cteToll = (explicitSub && explicitSub.toll !== undefined && explicitSub.toll !== null)
+              ? Number(explicitSub.toll) || 0
+              : ((weight > 0 && cteWeight > 0)
+                  ? Number((toll * (cteWeight / weight)).toFixed(2))
+                  : Number((toll / cteInfo.list.length).toFixed(2)));
 
-            const cteIcms = (weight > 0 && cteWeight > 0)
-              ? Number((icms * (cteWeight / weight)).toFixed(2))
-              : Number((icms / cteInfo.list.length).toFixed(2));
+            const cteIcms = (explicitSub && explicitSub.icms !== undefined && explicitSub.icms !== null)
+              ? Number(explicitSub.icms) || 0
+              : ((weight > 0 && cteWeight > 0)
+                  ? Number((icms * (cteWeight / weight)).toFixed(2))
+                  : Number((icms / cteInfo.list.length).toFixed(2)));
 
             const cteFederalTax = (weight > 0 && cteWeight > 0)
               ? Number((federalTax * (cteWeight / weight)).toFixed(2))
               : Number((federalTax / cteInfo.list.length).toFixed(2));
 
+            const cteDriverRate = cteDriverFreight > 0 && cteWeight > 0 ? Number((cteDriverFreight / cteWeight).toFixed(2)) : 0;
+            const cteCompanyRate = cteCompanyFreight > 0 && cteWeight > 0 ? Number((cteCompanyFreight / cteWeight).toFixed(2)) : companyRatePerTon;
             const cteFreightDifference = cteCompanyFreight - cteDriverFreight;
             const cteNetProfit = cteFreightDifference - cteToll - cteIcms - cteFederalTax;
 
@@ -1402,9 +1823,11 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
               isComplementary: isShipmentComp,
               weight: cteWeight,
               companyFreight: cteCompanyFreight,
-              companyRatePerTon,
+              companyRatePerTon: cteCompanyRate,
               driverFreight: cteDriverFreight,
-              driverRatePerTon,
+              driverRatePerTon: cteDriverRate,
+              offSystemDriverPayment: idx === 0 ? offSystemDriverPayment : 0,
+              offSystemDriverPaymentNote: idx === 0 ? offSystemDriverPaymentNote : undefined,
               toll: cteToll,
               freightDifference: cteFreightDifference,
               icms: cteIcms,
@@ -1424,12 +1847,20 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
         }
       }
 
-      // Sub-linha de CT-e Complementar de Estadia (apenas se possuir CT-e complementar emitido)
+      // Sub-linha de CT-e Complementar de Estadia (apenas se possuir CT-e complementar emitido e ainda não existir como embarque próprio)
       if (hasComplement) {
         shipmentStays.forEach((stay, idx) => {
           const rawCompCte = stay.cteNumber || extractCteNumberFromStay(stay) || '';
-          const compCte = rawCompCte.replace(/[^0-9]/g, '');
+          const compCte = rawCompCte.replace(/[^0-9]/g, '').replace(/^0+/, '');
           if (!compCte) return; // Só inclui se possuir CT-e complementar emitido
+
+          // Evita duplicidade quando o CT-e complementar já existe como embarque próprio no Transcunha
+          // (incluindo o próprio embarque `s` quando a estadia sem shipment_id casa pela placa com o próprio CT-e complementar, ex: CT-e 2105)
+          const alreadyExistsAsShipment = validShipments.some(vs => {
+            const vsCtes = extractShipmentCteNumbers(vs).list.map(c => c.replace(/^0+/, ''));
+            return vsCtes.includes(compCte);
+          });
+          if (alreadyExistsAsShipment) return;
 
           const stayRev = stay.approvedValue || 0;
           const stayDriver = stay.driverPaidValue || 0;
@@ -1446,6 +1877,7 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             companyRatePerTon: 0,
             driverFreight: stayDriver,
             driverRatePerTon: 0,
+            offSystemDriverPayment: 0,
             toll: 0,
             freightDifference: stayDiff,
             icms: 0,
@@ -1508,6 +1940,7 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             companyRatePerTon: compRate,
             driverFreight: tr.driverFreight,
             driverRatePerTon: drivRate,
+            offSystemDriverPayment: 0,
             toll: tr.toll,
             freightDifference: tr.companyFreight - tr.driverFreight,
             icms: tr.icms,
@@ -1581,9 +2014,11 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
         ? atuaRec.companyTariff
         : (atuaWeight > 0 ? Number((atuaRec.companyFreight / atuaWeight).toFixed(2)) : 0);
 
-      const atuaDriverRate = (atuaRec.driverTariff && atuaRec.driverTariff > 0)
-        ? atuaRec.driverTariff
-        : (atuaWeight > 0 ? Number((atuaRec.driverFreight / atuaWeight).toFixed(2)) : 0);
+      const atuaDriverRate = atuaRec.driverFreight === 0
+        ? 0
+        : ((atuaRec.driverTariff && atuaRec.driverTariff > 0)
+            ? atuaRec.driverTariff
+            : (atuaWeight > 0 ? Number((atuaRec.driverFreight / atuaWeight).toFixed(2)) : 0));
 
       let match: typeof enrichedTranscunhaData[0] | undefined;
 
@@ -1634,21 +2069,34 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                 return diffCur < diffBest ? cur : best;
               });
             } else if (cteCandidates.length === 1) {
-              // Apenas 1 candidato no período com este número de CT-e -> Match direto!
-              match = cteCandidates[0];
+              // Proteção contra CT-es homônimos de séries/filiais distintas (ex: CT-e 3 de Julho vs CT-e 3 de Outubro):
+              // Sem placa compatível, só aceita pareamento direto se a diferença de data for <= 15 dias.
+              const cand = cteCandidates[0];
+              const diffDays = (cand.date && atuaDateClean)
+                ? Math.abs((new Date(cand.date).getTime() - new Date(atuaDateClean).getTime()) / (1000 * 60 * 60 * 24))
+                : 999;
+              if (!atuaPlateClean || diffDays <= 15) {
+                match = cand;
+              }
             } else {
-              // Múltiplos candidatos: prioriza filial compatível ou cidade de origem, depois menor delta de valores
-              const sameUfCandidates = atuaUf ? cteCandidates.filter(t => t.branchUf === atuaUf) : [];
-              const sameOriginCandidates = atuaUfInfo.originUf ? cteCandidates.filter(t => t.branchUf === atuaUfInfo.originUf) : [];
-              const pool = sameUfCandidates.length > 0 
-                ? sameUfCandidates 
-                : (sameOriginCandidates.length > 0 ? sameOriginCandidates : cteCandidates);
-              
-              match = pool.reduce((best, cur) => {
-                const diffBest = Math.abs(best.weight - atuaWeight) + Math.abs(best.companyFreight - atuaRec.companyFreight) / 1000;
-                const diffCur = Math.abs(cur.weight - atuaWeight) + Math.abs(cur.companyFreight - atuaRec.companyFreight) / 1000;
-                return diffCur < diffBest ? cur : best;
+              // Múltiplos candidatos sem placa igual: só aceita candidatos dentro de 15 dias para evitar roubo entre filiais
+              const nearCands = cteCandidates.filter(t => {
+                if (!t.date || !atuaDateClean) return false;
+                return Math.abs((new Date(t.date).getTime() - new Date(atuaDateClean).getTime()) / (1000 * 60 * 60 * 24)) <= 15;
               });
+              if (nearCands.length > 0) {
+                const sameUfCandidates = atuaUf ? nearCands.filter(t => t.branchUf === atuaUf) : [];
+                const sameOriginCandidates = atuaUfInfo.originUf ? nearCands.filter(t => t.branchUf === atuaUfInfo.originUf) : [];
+                const pool = sameUfCandidates.length > 0
+                  ? sameUfCandidates
+                  : (sameOriginCandidates.length > 0 ? sameOriginCandidates : nearCands);
+
+                match = pool.reduce((best, cur) => {
+                  const diffBest = Math.abs(best.weight - atuaWeight) + Math.abs(best.companyFreight - atuaRec.companyFreight) / 1000;
+                  const diffCur = Math.abs(cur.weight - atuaWeight) + Math.abs(cur.companyFreight - atuaRec.companyFreight) / 1000;
+                  return diffCur < diffBest ? cur : best;
+                });
+              }
             }
           }
         }
@@ -1820,12 +2268,14 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
         const deltaCompanyFreight = isCompanyFreightReconciledByToll ? 0 : rawDeltaCompanyFreight;
 
         // REGRA DE EMBARQUE COMPLEMENTAR: Em complementares, compara APENAS o frete total, NÃO o R$/ton
+        // Além disso, se o Frete Total Empresa e o Peso já batem dentro da tolerância, uma diferença apenas de tarifa impressa (ex: carga bipartida) não é divergência real
+        const isCompanyTotalExact = !isCompanyFreightDivergent && Math.abs(match.weight - atuaRec.weight) <= weightTolerance;
         const rawDeltaCompanyRate = Number((match.companyRatePerTon - atuaCompanyRate).toFixed(2));
         const directDiffCompanyRate = Math.abs(rawDeltaCompanyRate);
         const diffCompanyRateWithToll = Math.abs(directDiffCompanyRate - tollPerTon);
         const isCompanyRateReconciledByToll = isCompanyFreightReconciledByToll || (tollPerTon > 0 && diffCompanyRateWithToll <= rateTolerance);
-        const isCompanyRateDivergent = !isComplementary && (directDiffCompanyRate > rateTolerance && !isCompanyRateReconciledByToll);
-        const deltaCompanyRate = (isComplementary || isCompanyRateReconciledByToll) ? 0 : rawDeltaCompanyRate;
+        const isCompanyRateDivergent = !isComplementary && !isCompanyTotalExact && (directDiffCompanyRate > rateTolerance && !isCompanyRateReconciledByToll);
+        const deltaCompanyRate = (isComplementary || isCompanyTotalExact || isCompanyRateReconciledByToll) ? 0 : rawDeltaCompanyRate;
 
         // 3. Auditoria do Frete Motorista (com conciliação inteligente de pedágio incluso vs destacado)
         const rawDeltaDriverFreight = Number((match.driverFreight - atuaRec.driverFreight).toFixed(2));
@@ -1838,13 +2288,17 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
         const isDriverFreightDivergent = directDiffDriver > tolerance && !isDriverFreightReconciledByToll;
         const deltaDriverFreight = isDriverFreightReconciledByToll ? 0 : rawDeltaDriverFreight;
 
-        // REGRA DE EMBARQUE COMPLEMENTAR: Em complementares, compara APENAS o frete total, NÃO o R$/ton
-        const rawDeltaDriverRate = Number((match.driverRatePerTon - atuaDriverRate).toFixed(2));
+        // REGRA DE EMBARQUE COMPLEMENTAR E FRETE MOTORISTA ZERADO / TOTAL EXATO:
+        // Quando o Total de Frete Motorista já está 100% conciliado com o Atua (ex: R$ 0,00 ou viagem bipartida com 2 CT-es onde o Atua concentra o frete em 1 CT-e),
+        // não gera divergência artificial de tarifa/ton.
+        const bothZeroDriver = match.driverFreight <= 0 && atuaRec.driverFreight <= 0;
+        const isDriverTotalExact = !isDriverFreightDivergent && Math.abs(match.weight - atuaRec.weight) <= weightTolerance;
+        const rawDeltaDriverRate = (bothZeroDriver || isDriverTotalExact) ? 0 : Number((match.driverRatePerTon - atuaDriverRate).toFixed(2));
         const directDiffDriverRate = Math.abs(rawDeltaDriverRate);
         const diffDriverRateWithToll = Math.abs(directDiffDriverRate - tollPerTon);
         const isDriverRateReconciledByToll = isDriverFreightReconciledByToll || (tollPerTon > 0 && diffDriverRateWithToll <= rateTolerance);
-        const isDriverRateDivergent = !isComplementary && (directDiffDriverRate > rateTolerance && !isDriverRateReconciledByToll);
-        const deltaDriverRate = (isComplementary || isDriverRateReconciledByToll) ? 0 : rawDeltaDriverRate;
+        const isDriverRateDivergent = !isComplementary && !bothZeroDriver && !isDriverTotalExact && (directDiffDriverRate > rateTolerance && !isDriverRateReconciledByToll);
+        const deltaDriverRate = (isComplementary || bothZeroDriver || isDriverTotalExact || isDriverRateReconciledByToll) ? 0 : rawDeltaDriverRate;
 
         // 4. Auditoria do Peso Carregado
         // Em embarques complementares o peso fiscal é financeiro ou zero, portanto não gera divergência de peso
@@ -1943,6 +2397,8 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             companyRatePerTon: match.companyRatePerTon,
             driverFreight: match.driverFreight,
             driverRatePerTon: match.driverRatePerTon,
+            offSystemDriverPayment: match.offSystemDriverPayment,
+            offSystemDriverPaymentNote: match.offSystemDriverPaymentNote,
             toll: match.toll,
             freightDifference: match.freightDifference,
             icms: match.icms,
@@ -2083,6 +2539,8 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             companyRatePerTon: t.companyRatePerTon,
             driverFreight: t.driverFreight,
             driverRatePerTon: t.driverRatePerTon,
+            offSystemDriverPayment: t.offSystemDriverPayment,
+            offSystemDriverPaymentNote: t.offSystemDriverPaymentNote,
             toll: t.toll,
             freightDifference: t.freightDifference,
             icms: t.icms,
@@ -2449,15 +2907,27 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
     const divergentToll = reconciliationItems.filter(i => !i.isInformedDisagreement && i.status === 'DIVERGENT' && i.isTollDivergent).length;
     const divergentIcms = reconciliationItems.filter(i => !i.isInformedDisagreement && i.status === 'DIVERGENT' && i.isIcmsDivergent).length;
 
-    // Totais Atua x Transcunha desconsiderando desacordos comerciais registrados
-    const activeItems = reconciliationItems.filter(i => !i.isInformedDisagreement);
-
-    const totalCompanyFreightAtua = activeItems.reduce((acc, i) => acc + (i.atua?.companyFreight || 0), 0);
-    const totalCompanyFreightTrans = activeItems.reduce((acc, i) => acc + (i.transcunha?.companyFreight || 0), 0);
+    // Totais Atua x Transcunha:
+    // Os totais do Atua SOMAM TODOS os registros do relatório oficial (incluindo CT-es em Desacordo Comercial)
+    // para bater 100% centavo por centavo com o rodapé do Relatório Detalhado do CTRC do Atua TMS.
+    const totalCompanyFreightAtua = reconciliationItems.reduce((acc, i) => acc + (i.atua?.companyFreight || 0), 0);
+    const totalCompanyFreightTrans = reconciliationItems.reduce((acc, i) => {
+      const cf = i.transcunha?.companyFreight || 0;
+      if (i.isCompanyFreightReconciledByToll && i.atua && cf > 0) {
+        const effectiveToll = (i.transcunha?.toll || 0) > 0 ? (i.transcunha?.toll || 0) : (i.atua?.toll || 0);
+        if (effectiveToll > 0 && Math.abs((cf + effectiveToll) - i.atua.companyFreight) <= tolerance) {
+          return acc + (cf + effectiveToll);
+        }
+        if (effectiveToll > 0 && Math.abs((cf - effectiveToll) - i.atua.companyFreight) <= tolerance) {
+          return acc + Math.max(0, cf - effectiveToll);
+        }
+      }
+      return acc + cf;
+    }, 0);
     const sumDeltaCompany = totalCompanyFreightTrans - totalCompanyFreightAtua;
 
-    const totalDriverFreightAtua = activeItems.reduce((acc, i) => acc + (i.atua?.driverFreight || 0), 0);
-    const totalDriverFreightTrans = activeItems.reduce((acc, i) => {
+    const totalDriverFreightAtua = reconciliationItems.reduce((acc, i) => acc + (i.atua?.driverFreight || 0), 0);
+    const totalDriverFreightTrans = reconciliationItems.reduce((acc, i) => {
       const df = i.transcunha?.driverFreight || 0;
       const transToll = i.transcunha?.toll || 0;
       const effectiveToll = transToll > 0 ? transToll : (i.atua?.toll || 0);
@@ -2475,14 +2945,14 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
     }, 0);
     const sumDeltaDriver = totalDriverFreightTrans - totalDriverFreightAtua;
 
-    const totalWeightAtua = activeItems.reduce((acc, i) => acc + (i.isComplementary ? 0 : (i.atua?.weight || 0)), 0);
-    const totalWeightTrans = activeItems.reduce((acc, i) => acc + (i.isComplementary ? 0 : (i.transcunha?.weight || 0)), 0);
+    const totalWeightAtua = reconciliationItems.reduce((acc, i) => acc + (i.isComplementary ? 0 : (i.atua?.weight || 0)), 0);
+    const totalWeightTrans = reconciliationItems.reduce((acc, i) => acc + (i.isComplementary ? 0 : (i.transcunha?.weight || 0)), 0);
     const sumDeltaWeight = totalWeightTrans - totalWeightAtua;
 
-    const totalNetProfitAtua = activeItems.reduce((acc, i) => acc + (i.atua?.netProfit || 0), 0);
-    const totalNetProfitTrans = activeItems.reduce((acc, i) => acc + (i.transcunha?.netProfit || 0), 0);
+    const totalNetProfitAtua = reconciliationItems.reduce((acc, i) => acc + (i.atua?.netProfit || 0), 0);
+    const totalNetProfitTrans = reconciliationItems.reduce((acc, i) => acc + (i.transcunha?.netProfit || 0), 0);
     const sumDeltaResult = totalNetProfitTrans - totalNetProfitAtua;
-    const sumDeltaToll = activeItems.reduce((acc, i) => acc + (i.delta.toll || 0), 0);
+    const sumDeltaToll = reconciliationItems.reduce((acc, i) => acc + (i.delta.toll || 0), 0);
     const sumDisagreementFreight = reconciliationItems.filter(i => i.isInformedDisagreement).reduce((acc, i) => acc + (i.atua?.companyFreight || i.transcunha?.companyFreight || 0), 0);
 
     return {
@@ -2912,6 +3382,32 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
 
           {reconciliationItems.length > 0 && (
             <>
+              {canManageSync && kpis.divergent > 0 && (
+                <button
+                  type="button"
+                  disabled={isSyncingDivergents}
+                  onClick={handleSyncDivergentsToSupabase}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-md shadow-blue-600/20 text-xs font-bold transition-colors cursor-pointer"
+                  title="Sincronizar embarques divergentes com o Atua TMS (preservando valores pagos por fora)"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isSyncingDivergents ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingDivergents ? 'Sincronizando...' : `Sincronizar Divergentes (${kpis.divergent})`}</span>
+                </button>
+              )}
+
+              {canManageSync && kpis.orphanAtua > 0 && (
+                <button
+                  type="button"
+                  disabled={isImportingOrphans}
+                  onClick={handleImportOrphansToSupabase}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white shadow-md shadow-purple-600/20 text-xs font-bold transition-colors cursor-pointer"
+                  title="Importar CT-es órfãos do Atua para o Transcunha sem duplicar financeiro"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>{isImportingOrphans ? 'Importando...' : `Importar Órfãos Atua (${kpis.orphanAtua})`}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setIsClosureModalOpen(true)}
@@ -2947,6 +3443,20 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
       </div>
 
       {/* FEEDBACK DE CARREGAMENTO OU ERRO */}
+      {syncFeedback && (
+        <div className={`p-3 rounded-xl border flex items-center justify-between gap-3 text-xs font-bold ${
+          syncFeedback.type === 'success'
+            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+            : syncFeedback.type === 'error'
+            ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200'
+            : 'bg-blue-50 dark:bg-blue-950/40 border-blue-300 dark:border-blue-700 text-blue-800 dark:text-blue-200'
+        }`}>
+          <span>{syncFeedback.message}</span>
+          <button type="button" onClick={() => setSyncFeedback(null)} className="opacity-70 hover:opacity-100 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {isParsing && (
         <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 flex items-center gap-3 animate-pulse">
           <RefreshCw className="w-5 h-5 animate-spin" />
@@ -3376,22 +3886,6 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             Pendentes Atua ({kpis.pendingAtua})
           </button>
 
-          {kpis.disagreementCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setFilterStatus(filterStatus === 'DISAGREEMENT' ? 'ALL' : 'DISAGREEMENT')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                filterStatus === 'DISAGREEMENT'
-                  ? 'bg-purple-700 text-white shadow-xs'
-                  : 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 border border-purple-200/50'
-              }`}
-              title="CT-es com desacordo comercial formalizado"
-            >
-              <FileWarning className="w-3 h-3 text-purple-600 dark:text-purple-400" />
-              Desacordo Comercial ({kpis.disagreementCount})
-            </button>
-          )}
-
           {kpis.similarCount > 0 && (
             <button
               type="button"
@@ -3716,6 +4210,22 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                 Complementar (Valor Fixo)
                               </span>
                             )}
+                            {(item.transcunha?.offSystemDriverPayment || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOffSystemEditItem(item);
+                                  setOffSystemInputVal(String(item.transcunha?.offSystemDriverPayment || 0).replace('.', ','));
+                                  setOffSystemInputNote(item.transcunha?.offSystemDriverPaymentNote || '');
+                                }}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-100 hover:bg-teal-200 text-teal-900 dark:bg-teal-950/70 dark:hover:bg-teal-900/70 dark:text-teal-200 border border-teal-300 dark:border-teal-700 text-[8.5px] font-black transition-colors cursor-pointer"
+                                title={item.transcunha?.offSystemDriverPaymentNote || 'Valor pago ao motorista por fora do Atua (clique para editar)'}
+                              >
+                                <DollarSign className="w-2.5 h-2.5" />
+                                Pago por Fora: R$ {(item.transcunha?.offSystemDriverPayment || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </button>
+                            )}
                           </div>
                           {(item.isDriverFreightDivergent || item.isDriverRateDivergent) ? (
                             <div className="space-y-1 mt-0.5">
@@ -3723,20 +4233,37 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                                 {item.isDriverFreightDivergent && `Δ Tot: R$ ${item.delta.driverFreight.toFixed(2)} `}
                                 {item.isDriverRateDivergent && `| Δ Tar: R$ ${item.delta.driverRatePerTon.toFixed(2)}/t`}
                               </p>
-                              {item.transcunha && item.atua && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleReplicateField(item, 'driverFreight', 'atua');
-                                  }}
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[8.5px] font-bold transition-colors cursor-pointer"
-                                  title="Copiar valor pago no Transcunha para o Atua TMS e conciliar"
-                                >
-                                  <Copy className="w-2.5 h-2.5" />
-                                  Replicar TR → AT
-                                </button>
-                              )}
+                              <div className="flex flex-wrap items-center justify-end gap-1">
+                                {item.transcunha && item.atua && item.atua.driverFreight === 0 && item.transcunha.driverFreight > 0 && item.shipment && (
+                                  <button
+                                    type="button"
+                                    disabled={isSavingOffSystem}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleMoveToOffSystemPayment(item);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[8.5px] font-bold transition-colors cursor-pointer"
+                                    title="Mover este frete para o campo independente 'Valor Pago por Fora (Fora do Atua)' e zerar o Frete Mot. Atua"
+                                  >
+                                    <DollarSign className="w-2.5 h-2.5" />
+                                    Mover p/ Pago por Fora
+                                  </button>
+                                )}
+                                {item.transcunha && item.atua && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleReplicateField(item, 'driverFreight', 'atua');
+                                    }}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[8.5px] font-bold transition-colors cursor-pointer"
+                                    title="Copiar valor pago no Transcunha para o Atua TMS e conciliar"
+                                  >
+                                    <Copy className="w-2.5 h-2.5" />
+                                    Replicar TR → AT
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           ) : item.manualOverride?.fields?.driverFreight ? (
                             <p className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">
@@ -3786,24 +4313,6 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                               title="Expandir auditoria dos 6 pilares"
                             >
                               {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                            </button>
-
-                            {/* Botão Informar / Gerenciar Desacordo Comercial */}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedDisagreementItem(item)}
-                              className={`p-1 rounded-lg transition-colors cursor-pointer ${
-                                item.isInformedDisagreement
-                                  ? 'bg-purple-100 text-purple-900 dark:bg-purple-900/60 dark:text-purple-200 border border-purple-300 dark:border-purple-700 shadow-xs'
-                                  : 'bg-slate-100 hover:bg-purple-50 text-slate-500 hover:text-purple-700 dark:bg-slate-700 dark:hover:bg-purple-950/40 dark:hover:text-purple-300'
-                              }`}
-                              title={
-                                item.isInformedDisagreement
-                                  ? `Desacordo Comercial informado: ${item.informedDisagreement?.reason}. Clique para gerenciar.`
-                                  : 'Informar Desacordo Comercial para este CT-e'
-                              }
-                            >
-                              <FileWarning className="w-4 h-4" />
                             </button>
 
                             {item.shipment && onOpenShipmentDetail && (
@@ -4542,6 +5051,77 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
                 Fechar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE EDITAR VALOR PAGO POR FORA (FORA DO ATUA) */}
+      {offSystemEditItem && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-teal-600" />
+                  Valor Pago por Fora (Fora do Atua)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  CT-e {offSystemEditItem.cteNumberAtua || offSystemEditItem.cteNumber} • Placa {offSystemEditItem.plate} • ID {offSystemEditItem.shipmentId}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOffSystemEditItem(null)}
+                className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveOffSystemEdit} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Valor Pago ao Motorista por Fora do Atua (R$)
+                </label>
+                <input
+                  type="text"
+                  value={offSystemInputVal}
+                  onChange={(e) => setOffSystemInputVal(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl text-sm font-mono font-bold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                  placeholder="Ex: 1541,10"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Este valor é contabilizado no financeiro e Lucro Real sem gerar divergência contra o Frete Motorista (R$ 0,00) do Atua TMS.
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Observação / Motivo (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={offSystemInputNote}
+                  onChange={(e) => setOffSystemInputNote(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                  placeholder="Ex: Pagamento complementar pago por fora do Atua"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setOffSystemEditItem(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingOffSystem}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white cursor-pointer"
+                >
+                  {isSavingOffSystem ? 'Salvando...' : 'Salvar Valor'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

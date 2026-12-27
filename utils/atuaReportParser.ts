@@ -328,8 +328,10 @@ export const parseAtuaTextLine = (line: string): AtuaCteRecord | null => {
   const companyFreight = numbersFound[1] ?? 0;
   const driverFreight = numbersFound[2] ?? 0;
   const companyTariff = numbersFound[3];
-  const driverTariff = numbersFound[4];
-  const freightDiffPercent = numbersFound[5];
+  // Quando driverFreight === 0 no relatório Atua, a coluna "Tarifa Mot." vem em branco e o próximo número
+  // é "Dif. Fr. %" (ex: 100,00 ou 8,26). Nunca ler Dif. Fr. % como Tarifa Mot.!
+  const driverTariff = driverFreight === 0 ? 0 : numbersFound[4];
+  const freightDiffPercent = driverFreight === 0 ? numbersFound[4] : numbersFound[5];
 
   let icmsIssqn = 0;
   let toll = 0;
@@ -661,8 +663,10 @@ const extractAtuaFromCoordinates = (allPagesItems: any[][]): AtuaCteRecord[] => 
       const branchItem = validItems.find(it => it.transform[4] >= 120 && it.transform[4] <= 165 && /^\d+\s*\//.test(it.str.trim()));
       const branch = branchItem ? branchItem.str.trim() : 'Transcunha';
 
-      // Pagador / Tomador do Frete (X entre 160 e 285, antecede a placa)
-      const payerItem = validItems.find(it => it.transform[4] >= 160 && it.transform[4] < 285 && !/^\d+$/.test(it.str.trim()) && !/\d{2}\/\d{2}/.test(it.str));
+      // Pagador / Tomador do Frete (prioriza coluna Pagador X 235..285; fallback 160..285)
+      const payerItem =
+        validItems.find(it => it.transform[4] >= 235 && it.transform[4] < 285 && !/^\d+$/.test(it.str.trim()) && !/\d{2}\/\d{2}/.test(it.str)) ||
+        validItems.find(it => it.transform[4] >= 160 && it.transform[4] < 285 && !/^\d+$/.test(it.str.trim()) && !/\d{2}\/\d{2}/.test(it.str));
       const payer = payerItem ? payerItem.str.trim() : '';
 
       // Data de Emissão (X entre 60 e 130)
@@ -715,20 +719,22 @@ const extractAtuaFromCoordinates = (allPagesItems: any[][]): AtuaCteRecord[] => 
       const compTariffItem = validItems.find(it => it.transform[4] > 415 && it.transform[4] <= 448);
       const companyTariff = compTariffItem ? parseBrazilianNumber(compTariffItem.str) : (weight > 0 && companyFreight > 0 ? Number((companyFreight / weight).toFixed(2)) : undefined);
 
-      // Tarifa Motorista: 445..475
-      const drivTariffItem = validItems.find(it => it.transform[4] > 445 && it.transform[4] <= 475);
-      const driverTariff = drivTariffItem ? parseBrazilianNumber(drivTariffItem.str) : (weight > 0 && driverFreight > 0 ? Number((driverFreight / weight).toFixed(2)) : undefined);
+      // Tarifa Motorista: 445..470 (Dif. Fr. % fica em X >= 471; quando Fr. Mot. = 0,00 a tarifa é sempre 0)
+      const drivTariffItem = validItems.find(it => it.transform[4] > 445 && it.transform[4] <= 470 && /^[0-9.,]+$/.test(it.str.trim()));
+      const driverTariff = driverFreight === 0
+        ? 0
+        : (drivTariffItem ? parseBrazilianNumber(drivTariffItem.str) : (weight > 0 && driverFreight > 0 ? Number((driverFreight / weight).toFixed(2)) : 0));
 
       // Dif. Fr. %: 470..495
       const diffFrItem = validItems.find(it => it.transform[4] > 470 && it.transform[4] <= 495);
       const freightDiffPercent = diffFrItem ? parseBrazilianNumber(diffFrItem.str) : undefined;
 
-      // ICMS ISSQN: 515..550
-      const icmsItem = validItems.find(it => it.transform[4] >= 515 && it.transform[4] <= 550);
+      // ICMS ISSQN: 520..548 (ex: X=539)
+      const icmsItem = validItems.find(it => it.transform[4] >= 520 && it.transform[4] <= 548 && /^[0-9.,-]+$/.test(it.str.trim()));
       const icmsIssqn = icmsItem ? parseBrazilianNumber(icmsItem.str) : 0;
 
-      // Vl. Pedágio: 545..590
-      const tollItem = validItems.find(it => it.transform[4] > 545 && it.transform[4] <= 590);
+      // Vl. Pedágio: 549..576 (ex: X=558..565; Vl. Corretor fica em X >= 580 e nunca deve ser lido como Pedágio ou ICMS)
+      const tollItem = validItems.find(it => it.transform[4] > 548 && it.transform[4] <= 576 && /^[0-9.,-]+$/.test(it.str.trim()));
       const toll = tollItem ? parseBrazilianNumber(tollItem.str) : 0;
 
       // Imposto Federal: 645..685
@@ -888,17 +894,22 @@ export const parseAtuaPdfFile = async (file: File): Promise<AtuaReportParseResul
       (r.emissionDate === tRec.emissionDate || !r.emissionDate || !tRec.emissionDate)
     );
     if (existing) {
+      // A extração geométrica por coordenadas (X) já lê com precisão exata colunas numéricas como ICMS (X~539),
+      // Pedágio (X~558) e Vl. Corretor (X~586), mesmo quando colunas intermediárias (ex: Tarifa Mot.) vêm em branco.
+      // Portanto, o fallback textual só completa metadados textuais faltantes (nunca sobrescreve ICMS=0 com Vl. Corretor!).
       if (!existing.plate && tRec.plate) existing.plate = tRec.plate;
-      if (existing.weight === 0 && tRec.weight > 0) existing.weight = tRec.weight;
-      if (existing.companyFreight === 0 && tRec.companyFreight > 0) existing.companyFreight = tRec.companyFreight;
-      if (existing.driverFreight === 0 && tRec.driverFreight > 0) existing.driverFreight = tRec.driverFreight;
       if (!existing.originCity && tRec.originCity) existing.originCity = tRec.originCity;
       if (!existing.destinationCity && tRec.destinationCity) existing.destinationCity = tRec.destinationCity;
       if (!existing.emissionDate && tRec.emissionDate) existing.emissionDate = tRec.emissionDate;
-      if (existing.toll === 0 && tRec.toll > 0) existing.toll = tRec.toll;
-      if (existing.icmsIssqn === 0 && tRec.icmsIssqn > 0) existing.icmsIssqn = tRec.icmsIssqn;
-      if (existing.federalTax === 0 && tRec.federalTax > 0) existing.federalTax = tRec.federalTax;
-      if (existing.result === 0 && tRec.result !== 0) existing.result = tRec.result;
+      if (existing.weight === 0 && existing.companyFreight === 0) {
+        if (tRec.weight > 0) existing.weight = tRec.weight;
+        if (tRec.companyFreight > 0) existing.companyFreight = tRec.companyFreight;
+        if (tRec.driverFreight > 0) existing.driverFreight = tRec.driverFreight;
+        if (tRec.toll > 0) existing.toll = tRec.toll;
+        if (tRec.icmsIssqn > 0) existing.icmsIssqn = tRec.icmsIssqn;
+        if (tRec.federalTax > 0) existing.federalTax = tRec.federalTax;
+        if (tRec.result !== 0) existing.result = tRec.result;
+      }
     } else {
       // Se porventura uma linha só foi encontrada no parser textual, adiciona se não houver mesmo CT-e e placa
       const alreadyPresent = finalRecords.some(r => 

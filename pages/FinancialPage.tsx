@@ -882,10 +882,16 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       // 2A. Fretes Motoristas (A Pagar vs Pago) — somente dentro do período filtrado
       if (!isInSummaryRange(sDate)) continue;
 
-      const driverRate = s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0;
-      const driverFreightTotal = (s.driverFreightValue && Number(s.driverFreightValue) > 0)
+      const offSystemDriverPaid = Number(s.offSystemDriverPayment ?? (s.documents as any)?.off_system_driver_payment ?? 0) || 0;
+      const isZeroAtuaDriver = Boolean(
+        s.driverFreightValue === 0 &&
+        (s.isComplementar || (s.documents as any)?.is_complementar || offSystemDriverPaid > 0 || s.driverFreightRateSnapshot === 0)
+      );
+      const driverRate = isZeroAtuaDriver ? 0 : (s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+      const driverFreightBase = (s.driverFreightValue && Number(s.driverFreightValue) > 0)
         ? Number(s.driverFreightValue)
         : (driverRate > 0 ? driverRate * ton : 0);
+      const driverFreightTotal = Number((driverFreightBase + offSystemDriverPaid).toFixed(2));
 
       if (driverFreightTotal <= 0) continue;
 

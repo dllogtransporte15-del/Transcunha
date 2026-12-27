@@ -785,6 +785,7 @@ export interface RealProfitData {
   shipperCommissionRatePerTon?: number;
   shipperCommissionEnabled?: boolean;
   driverExtraPaymentsTotal?: number;
+  offSystemDriverPayment?: number; // Valor pago ao motorista por fora do sistema Atua (ex: CT-e complementar)
   financialCost?: number;
   financialCostRate?: number;
   financialCostDaysTerm?: number;
@@ -940,6 +941,8 @@ export interface Shipment {
   shipperCommissionValue?: number;
   driverExtraPayments?: DriverExtraPayment[];
   driverExtraPaymentsTotal?: number;
+  offSystemDriverPayment?: number;      // Valor pago ao motorista por fora do Atua (não entra na divergência Atua)
+  offSystemDriverPaymentNote?: string;  // Observação do pagamento por fora do Atua
   financialCostValue?: number;
   financialCostRate?: number;
   financialCostDaysTerm?: number;

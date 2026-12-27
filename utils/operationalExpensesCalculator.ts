@@ -52,6 +52,7 @@ export interface CalculatedOperationalExpenses {
   shipperCommission: number;
   agencyCommission: number;
   driverExtraPayments?: number;
+  offSystemDriverPayment?: number;
   demurrageRevenue?: number;
   demurrageDriverPaid?: number;
   demurrageProfit?: number;
@@ -109,23 +110,40 @@ export function calculateShipmentExpenses(
         : (calculatedCompanyFreight > 0 ? calculatedCompanyFreight : (shipment.driverFreightValue || 0)));
 
   // 2. Frete Motorista (Frete Fechado usa o valor total direto; por tonelada ignora realProfitData.driverFreight defasado após alteração de peso)
-  const driverRate = shipment.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || 0;
-  const calculatedDriverFreight = (!isFixedFreight && driverRate > 0 && tonnage > 0)
+  const offSystemDriverPayment = Number(
+    shipment.offSystemDriverPayment ??
+    (shipment.documents as any)?.off_system_driver_payment ??
+    shipment.realProfitData?.offSystemDriverPayment ??
+    0
+  ) || 0;
+  const isZeroDriverExplicit = Boolean(
+    shipment.driverFreightValue === 0 &&
+    (
+      Boolean(shipment.isComplementar || (shipment.documents as any)?.is_complementar || (shipment.documents as any)?.isComplementar) ||
+      offSystemDriverPayment > 0 ||
+      shipment.driverFreightRateSnapshot === 0 ||
+      shipment.realProfitData?.driverFreight === 0
+    )
+  );
+  const driverRate = isZeroDriverExplicit ? 0 : (shipment.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+  const calculatedDriverFreight = (!isFixedFreight && !isZeroDriverExplicit && driverRate > 0 && tonnage > 0)
     ? Number((driverRate * tonnage).toFixed(2))
     : 0;
   const savedRealDriverFreight = shipment.realProfitData?.driverFreight !== undefined && Number(shipment.realProfitData.driverFreight) > 0
     ? Number(shipment.realProfitData.driverFreight)
     : 0;
   const isRealDriverFreightStale = !isFixedFreight && calculatedDriverFreight > 0 && savedRealDriverFreight > 0 && Math.abs(savedRealDriverFreight - calculatedDriverFreight) > 5.00;
-  const driverFreight = isFixedFreight
-    ? (savedRealDriverFreight > 0
-        ? savedRealDriverFreight
-        : (Number(shipment.driverFreightValue) || 0))
-    : (savedRealDriverFreight > 0 && !isRealDriverFreightStale
-        ? savedRealDriverFreight
-        : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
-            ? calculatedDriverFreight
-            : (Number(shipment.driverFreightValue) || calculatedDriverFreight)));
+  const driverFreight = isZeroDriverExplicit
+    ? 0
+    : isFixedFreight
+      ? (savedRealDriverFreight > 0
+          ? savedRealDriverFreight
+          : (Number(shipment.driverFreightValue) || 0))
+      : (savedRealDriverFreight > 0 && !isRealDriverFreightStale
+          ? savedRealDriverFreight
+          : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
+              ? calculatedDriverFreight
+              : (Number(shipment.driverFreightValue) || calculatedDriverFreight)));
 
   // Perfil PF vs PJ (PJ / ETC é 100% isento de INSS Patronal / CPRB)
   const isExplicitPj = shipment.driverFreightType === 'PJ' || 
@@ -171,8 +189,18 @@ export function calculateShipmentExpenses(
     !(shipment as any)?.hasIcms
   );
 
-  // Prioridade 1: Carga sem ICMS, isenção explícita ou ICMS zerado
-  const isIcmsExemptExplicit = Boolean(
+  // Prioridade 1: Se o embarque tiver ICMS explicitamente destacado (ex: CT-e interestadual / Atua) com isenção explicitamente false, respeita o valor fiscal do embarque
+  const hasExplicitPositiveIcms = Boolean(
+    (shipment as any)?.isIcmsExempt === false ||
+    (shipment.documents as any)?.is_icms_exempt === false ||
+    shipment.realProfitData?.isIcmsExempt === false
+  ) && (
+    (shipment.realProfitData?.icmsDifference !== undefined && Number(shipment.realProfitData.icmsDifference) > 0) ||
+    Number((shipment.documents as any)?.icms_value) > 0 ||
+    Number(shipment.icmsValue) > 0
+  );
+
+  const isIcmsExemptExplicit = !hasExplicitPositiveIcms && Boolean(
     isCargoWithoutIcms ||
     (shipment as any)?.isIcmsExempt ||
     (shipment.documents as any)?.is_icms_exempt ||
@@ -760,6 +788,17 @@ export function calculateShipmentExpenses(
     }
   }
 
+  if (offSystemDriverPayment > 0) {
+    const hasExistingOffSystem = expenseItems.some(i => i.name.toLowerCase().includes('fora do atua'));
+    if (!hasExistingOffSystem) {
+      expenseItems.push({
+        name: 'Pagamento Motorista (Por Fora do Atua)',
+        value: Number(offSystemDriverPayment.toFixed(2)),
+        type: 'negative'
+      });
+    }
+  }
+
   // Total das deduções operacionais (sem frete motorista)
   const totalExpenses = Number(
     expenseItems.reduce((acc, curr) => acc + (Number(curr.value) || 0), 0).toFixed(2)
@@ -809,6 +848,7 @@ export function calculateShipmentExpenses(
     shipperCommission,
     agencyCommission,
     driverExtraPayments: effectiveDriverExtra,
+    offSystemDriverPayment: Number(offSystemDriverPayment.toFixed(2)),
     demurrageRevenue,
     demurrageDriverPaid,
     demurrageProfit,

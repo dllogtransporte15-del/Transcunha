@@ -973,6 +973,14 @@ export const toShipment = (row: any): Shipment => {
     driverExtraPaymentsTotal: row.driver_extra_payments_total !== null && row.driver_extra_payments_total !== undefined 
       ? Number(row.driver_extra_payments_total) 
       : (docs.driver_extra_payments_total !== undefined ? Number(docs.driver_extra_payments_total) : (docs.driverExtraPaymentsTotal !== undefined ? Number(docs.driverExtraPaymentsTotal) : undefined)),
+    offSystemDriverPayment: row.off_system_driver_payment !== null && row.off_system_driver_payment !== undefined
+      ? Number(row.off_system_driver_payment)
+      : (docs.off_system_driver_payment !== undefined && docs.off_system_driver_payment !== null
+          ? Number(docs.off_system_driver_payment)
+          : (realProfit?.offSystemDriverPayment !== undefined && realProfit?.offSystemDriverPayment !== null
+              ? Number(realProfit.offSystemDriverPayment)
+              : undefined)),
+    offSystemDriverPaymentNote: row.off_system_driver_payment_note || docs.off_system_driver_payment_note || undefined,
     financialCostValue: row.financial_cost_value !== null && row.financial_cost_value !== undefined 
       ? Number(row.financial_cost_value) 
       : (docs.financial_cost_value !== undefined && docs.financial_cost_value !== null 
@@ -998,6 +1006,11 @@ export const toShipment = (row: any): Shipment => {
           ? Number(docs.financial_cost_monthly_rate) 
           : undefined),
     statusPendingObservation: row.status_pending_observation || docs.status_pending_observation || docs.statusPendingObservation || undefined,
+    isComplementar: row.is_complementar !== null && row.is_complementar !== undefined
+      ? Boolean(row.is_complementar)
+      : (docs.is_complementar !== undefined && docs.is_complementar !== null
+          ? Boolean(docs.is_complementar)
+          : (docs.isComplementar !== undefined ? Boolean(docs.isComplementar) : undefined)),
     driverCnh: row.driver_cnh || docs.driver_cnh || docs.cnh || undefined,
     driverRg: row.driver_rg || docs.driver_rg || docs.rg || undefined,
     driverMotherName: row.driver_mother_name || row.mother_name || docs.driver_mother_name || docs.nome_da_mae || docs.mother_name || undefined,
@@ -1120,6 +1133,10 @@ const fromShipment = (s: Shipment) => {
     shipper_commission_value: s.shipperCommissionValue !== undefined ? s.shipperCommissionValue : (s.documents?.shipper_commission_value ?? null),
     driver_extra_payments: s.driverExtraPayments ?? (s.documents?.driver_extra_payments ?? null),
     driver_extra_payments_total: s.driverExtraPaymentsTotal !== undefined ? s.driverExtraPaymentsTotal : (s.documents?.driver_extra_payments_total ?? null),
+    off_system_driver_payment: s.offSystemDriverPayment !== undefined ? s.offSystemDriverPayment : (s.documents?.off_system_driver_payment ?? null),
+    off_system_driver_payment_note: s.offSystemDriverPaymentNote !== undefined ? (s.offSystemDriverPaymentNote || null) : (s.documents?.off_system_driver_payment_note ?? null),
+    is_complementar: s.isComplementar !== undefined ? Boolean(s.isComplementar) : (s.documents?.is_complementar ?? null),
+    sub_ctes: s.subCtes !== undefined ? s.subCtes : (s.documents?.sub_ctes ?? null),
     financial_cost_value: s.financialCostValue !== undefined ? s.financialCostValue : (s.documents?.financial_cost_value ?? null),
     financial_cost_rate: s.financialCostRate !== undefined ? s.financialCostRate : (s.documents?.financial_cost_rate ?? null),
     financial_cost_days_term: s.financialCostDaysTerm !== undefined ? s.financialCostDaysTerm : (s.documents?.financial_cost_days_term ?? null),

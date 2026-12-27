@@ -177,6 +177,8 @@ const FIELD_TRANSLATIONS: Record<string, string> = {
   netBalanceValue: 'Saldo Líquido',
   isBreakageWaived: 'Quebra Abonada',
   driverExtraPaymentsTotal: 'Acréscimos Avulsos ao Motorista',
+  offSystemDriverPayment: 'Valor Pago por Fora (Fora do Atua)',
+  offSystemDriverPaymentNote: 'Observação Pago por Fora',
   route: 'Rota do Motorista',
   paymentMethod: 'Forma de Pagamento',
   pixKey: 'Chave Pix',
@@ -4093,7 +4095,7 @@ const App: React.FC = () => {
       'riskQueryType', 'riskQueryCost', 'riskReleaseCode',
       'advancePercentage', 'advanceValue', 'tollValue',
       'balanceToReceiveValue', 'discountValue', 'netBalanceValue', 'isBreakageWaived',
-      'driverExtraPaymentsTotal',
+      'driverExtraPaymentsTotal', 'offSystemDriverPayment', 'offSystemDriverPaymentNote',
       'route', 'paymentMethod', 'pixKey', 'cancellationReason', 'statusPendingObservation'
     ];
 
@@ -4104,7 +4106,7 @@ const App: React.FC = () => {
         let oldVal = rawOld !== undefined && rawOld !== null && rawOld !== '' ? String(rawOld) : 'Não informado';
         let newVal = rawNew !== undefined && rawNew !== null && rawNew !== '' ? String(rawNew) : 'Não informado';
 
-        if (['driverFreightValue', 'driverExtraPaymentsTotal', 'advanceValue', 'tollValue', 'balanceToReceiveValue', 'discountValue', 'netBalanceValue', 'federalTax', 'generatedCredit', 'riskQueryCost', 'nfeValue'].includes(field)) {
+        if (['driverFreightValue', 'driverExtraPaymentsTotal', 'offSystemDriverPayment', 'advanceValue', 'tollValue', 'balanceToReceiveValue', 'discountValue', 'netBalanceValue', 'federalTax', 'generatedCredit', 'riskQueryCost', 'nfeValue'].includes(field)) {
           oldVal = rawOld !== undefined && rawOld !== null ? `R$ ${Number(rawOld).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : 'R$ 0,00';
           newVal = rawNew !== undefined && rawNew !== null ? `R$ ${Number(rawNew).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : 'R$ 0,00';
         } else if (['shipmentTonnage', 'unloadedTonnage'].includes(field)) {
@@ -6000,7 +6002,7 @@ const App: React.FC = () => {
           <Route path="/load-history" element={<LoadHistoryPage loads={closedLoads} allLoads={cargos} clients={clients} products={products} users={visibleUsers} currentUser={currentUser} shipments={shipments} branches={branches} locations={locations} profilePermissions={profilePermissions} onSaveLoad={handleSaveLoad} onDeleteLoad={handleDeleteCargo} onReactivateLoad={handleReactivateLoad} />} />
           <Route path="/layover-calculator" element={<LayoverCalculatorPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/freight-quote" element={<FreightQuotePage currentUser={currentUser} cargos={cargos} />} />
-          <Route path="/atua-reconciliation" element={!can('read', currentUser, 'atua-reconciliation', profilePermissions) ? <Navigate to="/" replace /> : <AtuaReconciliationPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} drivers={drivers} vehicles={vehicles} users={visibleUsers} branches={branches} stays={stays} companyLogo={companyLogo} />} />
+          <Route path="/atua-reconciliation" element={!can('read', currentUser, 'atua-reconciliation', profilePermissions) ? <Navigate to="/" replace /> : <AtuaReconciliationPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} drivers={drivers} vehicles={vehicles} users={visibleUsers} branches={branches} stays={stays} companyLogo={companyLogo} onUpdateShipmentData={handleUpdateShipmentData} onRefreshData={loadAllData} />} />
           <Route path="/farol-atr" element={!can('read', currentUser, 'farol-atr', profilePermissions) ? <Navigate to="/" replace /> : <FarolAtrPage currentUser={currentUser} companyLogo={companyLogo} shipments={shipments} cargos={cargos} clients={clients} products={products} drivers={drivers} vehicles={vehicles} owners={owners} users={users} branches={branches} stays={stays} />} />
           <Route path="/tools-history" element={<ToolsHistoryPage currentUser={currentUser} shipments={shipments} cargos={cargos} clients={clients} />} />
           <Route path="/branches" element={<BranchesPage branches={branches} onSaveBranch={handleSaveBranch} onDeleteBranch={handleDeleteBranch} currentUser={currentUser} profilePermissions={profilePermissions} users={visibleUsers} />} />

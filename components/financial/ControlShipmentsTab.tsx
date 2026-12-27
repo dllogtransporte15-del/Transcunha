@@ -660,7 +660,8 @@ export const SPREADSHEET_COLUMNS: SpreadsheetColDef[] = [
 
   // 7. Frete & Acerto Motorista
   { key: 'tarifaTonMotorista', label: 'TARIFA TON MOTORISTA', category: 'Frete & Acerto Motorista', categoryColor: 'bg-indigo-700', type: 'currency', width: 'min-w-[90px] max-w-[100px]', align: 'right' },
-  { key: 'valorFreteMotorista', label: 'VALOR FRETE MOTORISTA', tooltip: 'VALOR FRETE MOTORISTA: Valor em conta bancária (excluindo pedágio pago no tag)', category: 'Frete & Acerto Motorista', categoryColor: 'bg-indigo-700', type: 'currency', width: 'min-w-[95px] max-w-[105px]', align: 'right' },
+  { key: 'valorFreteMotorista', label: 'VALOR FRETE MOTORISTA', tooltip: 'VALOR FRETE MOTORISTA: Valor em conta bancária no CT-e/Atua (excluindo pedágio pago no tag)', category: 'Frete & Acerto Motorista', categoryColor: 'bg-indigo-700', type: 'currency', width: 'min-w-[95px] max-w-[105px]', align: 'right' },
+  { key: 'valorPagoPorFora', label: 'PAGO POR FORA (FORA ATUA)', tooltip: 'PAGO POR FORA: Valor pago ao motorista por fora do Atua (ex: CT-e complementar zerado no Atua). Não gera divergência na conciliação Atua.', category: 'Frete & Acerto Motorista', categoryColor: 'bg-indigo-700', type: 'currency', width: 'min-w-[105px] max-w-[125px]', align: 'right' },
   { key: 'nfCliente', label: 'NF CLIENTE', category: 'Frete & Acerto Motorista', categoryColor: 'bg-indigo-700', type: 'text', width: 'min-w-[80px] max-w-[90px]', align: 'center' },
   { key: 'valorNf', label: 'VALOR DA NF', category: 'Frete & Acerto Motorista', categoryColor: 'bg-indigo-700', type: 'currency', width: 'min-w-[85px] max-w-[95px]', align: 'right' },
   { key: 'status', label: 'STATUS EMBARQUE', category: 'Frete & Acerto Motorista', categoryColor: 'bg-indigo-700', type: 'text', width: 'min-w-[90px] max-w-[100px]', align: 'center' },
@@ -1499,8 +1500,13 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const peso = normalizeWeightTonnage(s.loadedTonnage || s.shipmentTonnage || 0);
       const tarifaEmpresa = s.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
       const freteBruto = Number((peso * tarifaEmpresa).toFixed(2));
-      const tarifaMotorista = s.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || (peso > 0 ? Number((s.driverFreightValue / peso).toFixed(2)) : 0);
-      const freteMotorista = s.driverFreightValue || Number((peso * tarifaMotorista).toFixed(2));
+      const valorPagoPorFora = Number(s.offSystemDriverPayment ?? (s.documents as any)?.off_system_driver_payment ?? 0) || 0;
+      const isZeroAtuaDriver = Boolean(
+        s.driverFreightValue === 0 &&
+        (s.isComplementar || (s.documents as any)?.is_complementar || valorPagoPorFora > 0 || s.driverFreightRateSnapshot === 0)
+      );
+      const tarifaMotorista = isZeroAtuaDriver ? 0 : (s.driverFreightRateSnapshot || cargo?.driverFreightValuePerTon || (peso > 0 ? Number((s.driverFreightValue / peso).toFixed(2)) : 0));
+      const freteMotorista = isZeroAtuaDriver ? 0 : (s.driverFreightValue || Number((peso * tarifaMotorista).toFixed(2)));
       const isExplicitPjRow = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
       const isPfRow = !isExplicitPjRow && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
       const isTollClientPaid = isDriverFreightPlusToll(cargo, isPfRow ? 'PF' : 'PJ', s);
@@ -1947,6 +1953,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
         tarifaTonMotorista: tarifaMotorista,
         valorFreteMotorista: freteMotoristaConta,
+        valorPagoPorFora,
         nfCliente: s.nfeNumber || (s.documents as any)?.nfe_number || (s.documents as any)?.numero_nfe || (s.documents as any)?.nfe || '-',
         valorNf: (s.nfeValue !== undefined && s.nfeValue > 0)
           ? s.nfeValue
@@ -2362,7 +2369,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   // Totais e KPIs
   const totalFreteEmpresa = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.freteBrutoEmpresa || 0), 0), [filteredRows]);
   const totalFreteMotorista = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.valorFreteMotorista || 0), 0), [filteredRows]);
-  const margemBruta = totalFreteEmpresa - totalFreteMotorista;
+  const totalPagoPorFora = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.valorPagoPorFora || 0), 0), [filteredRows]);
+  const margemBruta = totalFreteEmpresa - (totalFreteMotorista + totalPagoPorFora);
   const margemPercent = totalFreteEmpresa > 0 ? (margemBruta / totalFreteEmpresa) * 100 : 0;
   const totalTonnage = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.peso || 0), 0), [filteredRows]);
   const totalPedagio = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.pedagio || 0), 0), [filteredRows]);
@@ -2584,7 +2592,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 <th colSpan={7} className={`${isDark ? 'bg-gradient-to-r from-slate-700 to-slate-600' : 'bg-[#475569]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Cadastros & Controles</th>
                 <th colSpan={8} className={`${isDark ? 'bg-gradient-to-r from-amber-600 to-amber-500' : 'bg-[#b45309]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Tomador, Rota & Pesagem</th>
                 <th colSpan={9} className={`${isDark ? 'bg-gradient-to-r from-purple-700 to-purple-600' : 'bg-[#6b21a8]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Impostos & Deduções</th>
-                <th colSpan={5} className={`${isDark ? 'bg-gradient-to-r from-indigo-700 to-indigo-600' : 'bg-[#3730a3]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Frete & Acerto Motorista</th>
+                <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-indigo-700 to-indigo-600' : 'bg-[#3730a3]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Frete & Acerto Motorista</th>
                 <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-emerald-700 to-emerald-600' : 'bg-[#15803d]'} text-white py-2.5 px-3 border-r ${isDark ? 'border-white/20' : 'border-black/30'} shadow-xs drop-shadow-sm font-black`}>Adiantamentos & Saldo</th>
                 <th colSpan={6} className={`${isDark ? 'bg-gradient-to-r from-rose-700 to-rose-600' : 'bg-[#9f1239]'} text-white py-2.5 px-3 shadow-xs drop-shadow-sm font-black`}>Fechamento, CIOT, Quebra & Valor Total</th>
               </tr>
@@ -2656,6 +2664,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                   else if (col.key === 'inssSestSenat') totalDisplay = formatCurrency(totalInssSestSenat);
                   else if (col.key === 'valorTaxaCiot') totalDisplay = formatCurrency(totalValorTaxaCiot);
                   else if (col.key === 'valorFreteMotorista') totalDisplay = formatCurrency(totalFreteMotorista);
+                  else if (col.key === 'valorPagoPorFora') totalDisplay = totalPagoPorFora > 0 ? formatCurrency(totalPagoPorFora) : '-';
                   else if (col.key === 'valorNf') totalDisplay = formatCurrency(totalValorNf);
                   else if (col.key === 'valorAdiantamento') totalDisplay = formatCurrency(totalAdiantamentos);
                   else if (col.key === 'saldo') totalDisplay = formatCurrency(totalSaldos);

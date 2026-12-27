@@ -121,7 +121,8 @@ export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], sta
     const effectiveStayExtra = Math.max(0, stayExtra - stayAlreadyCounted);
     const effectiveDriverExtra = otherExtra + effectiveStayExtra;
 
-    totalDriverCosts += (s.driverFreightValue || 0) + demurrageDriverPaid + effectiveDriverExtra;
+    const offSystemPaid = Number(s.offSystemDriverPayment ?? (s.documents as any)?.off_system_driver_payment ?? 0) || 0;
+    totalDriverCosts += (s.driverFreightValue || 0) + offSystemPaid + demurrageDriverPaid + effectiveDriverExtra;
 
     // Pedágio com limite de sanidade
     const rawToll = Number(s.tollValue);

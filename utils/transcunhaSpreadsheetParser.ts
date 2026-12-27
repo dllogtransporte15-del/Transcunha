@@ -68,6 +68,7 @@ export interface TranscunhaSpreadsheetRow {
   // AP - AU: Custos de Frete do Motorista
   tarifaTonMotorista: number;
   valorFreteMotorista: number;
+  valorPagoPorFora?: number;
   nfCliente: string;
   valorNf: number;
   cte: string;
