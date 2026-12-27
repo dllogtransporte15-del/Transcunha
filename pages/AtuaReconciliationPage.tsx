@@ -3676,30 +3676,47 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
             </div>
           </div>
 
-          {/* Card 5: Δ Lucro / Resultado Líquido */}
-          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-900/50 shadow-2xs flex flex-col justify-between">
+          {/* Card 5: Resultado Líquido (Diferença entre Sistemas: Transcunha x Atua) */}
+          <div
+            className="p-3.5 rounded-2xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-900/50 shadow-2xs flex flex-col justify-between"
+            title="Comparativo entre o Lucro Real apurado no Transcunha e o Vl. Resultado do Atua TMS. A diferença reflete critérios distintos de cálculo entre os dois sistemas (ex: crédito de imposto federal no Atua, pagamentos por fora, GR e custos internos no Transcunha) — não representa prejuízo."
+          >
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
                   <DollarSign className="w-3.5 h-3.5 text-indigo-500" />
-                  Δ Lucro / Resultado
+                  Resultado Líquido
                 </p>
-                <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-900/50">
-                  Líquido
+                <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-900/50 whitespace-nowrap">
+                  Dif. Sistemas
                 </span>
               </div>
-              <div className="mt-2">
-                <p className={`text-base sm:text-lg font-black truncate ${
-                  kpis.sumDeltaResult > 0 ? 'text-emerald-600 dark:text-emerald-400' :
-                  kpis.sumDeltaResult < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'
-                }`}>
-                  {kpis.sumDeltaResult >= 0 ? '+' : ''}R$ {kpis.sumDeltaResult.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </p>
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <div className="bg-slate-50 dark:bg-slate-900/50 p-2 rounded-xl" title="Vl. Resultado total informado no relatório do Atua TMS">
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block">Atua</span>
+                  <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate block">
+                    R$ {kpis.totalNetProfitAtua.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-900/50 p-2 rounded-xl" title="Lucro Real total apurado no sistema Transcunha">
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block">Transcunha</span>
+                  <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate block">
+                    R$ {kpis.totalNetProfitTrans.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-              <span title="Lucro Real Transcunha">Trans: R$ {kpis.totalNetProfitTrans.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</span>
-              <span title="Resultado Atua">Atua: R$ {kpis.totalNetProfitAtua.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</span>
+            <div
+              className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-1 text-[11px]"
+              title="Diferença de cálculo entre Transcunha e Atua (Transcunha − Atua). Não indica prejuízo."
+            >
+              <span className="text-slate-400 font-medium truncate">Dif. Trans × Atua (Δ):</span>
+              <span className={`font-bold whitespace-nowrap ${
+                Math.abs(kpis.sumDeltaResult) < 0.01 ? 'text-emerald-500' :
+                kpis.sumDeltaResult > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+              }`}>
+                {kpis.sumDeltaResult >= 0 ? '+' : ''}R$ {kpis.sumDeltaResult.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
             </div>
           </div>
         </div>

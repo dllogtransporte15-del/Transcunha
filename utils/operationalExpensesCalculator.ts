@@ -176,8 +176,8 @@ export function calculateShipmentExpenses(
             ((shipment.documents as any)?.cfop === '6353' || (shipment.documents as any)?.cst === '40')
           ));
 
-  // 3. ICMS Destacado Completo
-  // Se a carga NÃO tem ICMS destacado no seu cadastro, nenhum embarque vinculado pode destacar/deduzir ICMS
+  // 3. ICMS Destacado Completo (mesma regra única da Planilha Controladoria)
+  // Se a carga NÃO tem ICMS destacado no seu cadastro, nenhum embarque vinculado destaca/deduz ICMS
   const isCargoWithoutIcms = Boolean(
     cargo &&
     !cargo.hasIcms &&
@@ -189,18 +189,7 @@ export function calculateShipmentExpenses(
     !(shipment as any)?.hasIcms
   );
 
-  // Prioridade 1: Se o embarque tiver ICMS explicitamente destacado (ex: CT-e interestadual / Atua) com isenção explicitamente false, respeita o valor fiscal do embarque
-  const hasExplicitPositiveIcms = Boolean(
-    (shipment as any)?.isIcmsExempt === false ||
-    (shipment.documents as any)?.is_icms_exempt === false ||
-    shipment.realProfitData?.isIcmsExempt === false
-  ) && (
-    (shipment.realProfitData?.icmsDifference !== undefined && Number(shipment.realProfitData.icmsDifference) > 0) ||
-    Number((shipment.documents as any)?.icms_value) > 0 ||
-    Number(shipment.icmsValue) > 0
-  );
-
-  const isIcmsExemptExplicit = !hasExplicitPositiveIcms && Boolean(
+  const isIcmsExemptExplicit = Boolean(
     isCargoWithoutIcms ||
     (shipment as any)?.isIcmsExempt ||
     (shipment.documents as any)?.is_icms_exempt ||
@@ -215,7 +204,14 @@ export function calculateShipmentExpenses(
 
   const icmsDocExplicit = !isIcmsExemptExplicit && (shipment.realProfitData?.icmsDifference !== undefined && shipment.realProfitData.icmsDifference !== null && Number(shipment.realProfitData.icmsDifference) > 0)
     ? Number(shipment.realProfitData.icmsDifference)
-    : (!isIcmsExemptExplicit ? (Number((shipment.documents as any)?.icms_value) || Number(shipment.icmsValue) || 0) : 0);
+    : (!isIcmsExemptExplicit
+        ? (Number((shipment.documents as any)?.icms_value) ||
+           Number((shipment.documents as any)?.vICMS) ||
+           Number((shipment.documents as any)?.valor_icms) ||
+           Number((shipment.documents as any)?.icms_destacado) ||
+           Number(shipment.icmsValue) ||
+           0)
+        : 0);
 
   const icmsPercentage = isIcmsExemptExplicit ? 0 : (cargo?.icmsPercentage || (cargo?.hasIcms ? 7 : ((shipment as any)?.icmsPercentage || 0)));
   const icmsCalculado = (!isIcmsExemptExplicit && cargo?.hasIcms && icmsPercentage > 0)

@@ -6,7 +6,6 @@ import {
   parseDateToYmd,
   getShipmentCte,
   isCteApplicableForStatus,
-  isStayForShipment,
   normalizeWeightTonnage,
 } from '../utils';
 import { calculateShipmentExpenses } from './operationalExpensesCalculator';
@@ -202,21 +201,21 @@ export function computeFinancialParityReport(params: {
     const resPedagio = tollPaidSeparately ? 0 : safeToll;
     addPair(acc.pedagio, s, cteNum, sheetPedagio, resPedagio);
 
-    // Frete Bruto Empresa (Planilha vs Resultado)
-    const sStays = (stays || []).filter(stay => isStayForShipment(stay, s));
-    const demurrageRev = sStays.reduce((sum, st) => sum + (st.approvedValue || 0), 0);
+    // Frete Bruto Empresa (Planilha vs Resultado — ambos usam a regra única da Planilha Controladoria, sem duplicar estadias)
     const sheetFreteBruto =
       s.realProfitData?.companyFreight !== undefined && s.realProfitData.companyFreight > 0
         ? s.realProfitData.companyFreight
         : exp.companyFreight > 0
         ? exp.companyFreight
         : freteBrutoLocal;
-    const resBaseFreteBruto =
-      exp.companyFreight ||
-      (s.companyFreightRateSnapshot
-        ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0)
-        : (s.driverFreightValue || 0) * 1.15);
-    const resFreteBruto = resBaseFreteBruto + demurrageRev;
+    const resFreteBruto =
+      s.realProfitData?.companyFreight !== undefined && Number(s.realProfitData.companyFreight) > 0
+        ? Number(s.realProfitData.companyFreight)
+        : exp.companyFreight > 0
+        ? exp.companyFreight
+        : (s.companyFreightRateSnapshot
+            ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0)
+            : (s.driverFreightValue || 0) * 1.15);
     addPair(acc.freteBruto, s, cteNum, sheetFreteBruto, resFreteBruto);
 
     // ICMS (Planilha vs Resultado)
@@ -258,7 +257,7 @@ export function computeFinancialParityReport(params: {
       if (icmsDoc > 0) return icmsDoc;
       return exp.icms || 0;
     })();
-    const resIcms = Number(exp.icms || s.icmsValue || 0);
+    const resIcms = Number(exp.icms || 0);
     addPair(acc.icms, s, cteNum, sheetIcms, resIcms);
 
     const uf = resolveBranchUf(s, cargo, branches);

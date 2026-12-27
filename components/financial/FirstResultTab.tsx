@@ -609,10 +609,15 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const demurrageRev = sStays.reduce((sum, st) => sum + (st.approvedValue || 0), 0);
       const demurragePaid = sStays.reduce((sum, st) => sum + (st.driverPaidValue || 0), 0);
 
-      // Faturamento e filiais (base + receita de estadias/complementares, igual ao Lucro Real)
+      // Faturamento e filiais (mesma regra única da Planilha Controladoria — CT-es complementares já entram como linhas próprias, sem somar estadia duplicada)
       const branchKey = classifyBranch(s, cargo);
-      const baseFreightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
-      const freightBruto = baseFreightBruto + demurrageRev;
+      const baseFreightBruto =
+        (s.realProfitData?.companyFreight !== undefined && Number(s.realProfitData.companyFreight) > 0)
+          ? Number(s.realProfitData.companyFreight)
+          : (exp.companyFreight > 0
+              ? exp.companyFreight
+              : (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15));
+      const freightBruto = baseFreightBruto;
 
       // Critério de Faturamento Efetivo: apurado mediante emissão do CT-e (conforme Relatório Comercial e de Filiais)
       const cteVal = getShipmentCte(s);
@@ -834,8 +839,8 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
       const freightBruto = exp.companyFreight || (s.companyFreightRateSnapshot ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0) : s.driverFreightValue * 1.15);
 
-      // ICMS dividido estritamente entre os 4 estados/filiais oficiais (GO, PR, SP, MG) — sem duplicidade
-      const icmsVal = Number(exp.icms || s.icmsValue || 0) + Number(exp.stayIcmsTotal || 0);
+      // ICMS dividido estritamente entre os 4 estados/filiais oficiais (GO, PR, SP, MG) — mesma regra única da Planilha Controladoria
+      const icmsVal = Number(exp.icms || 0);
       icmsTotal += icmsVal;
       const uf = resolveCteUf(s, cargo);
       const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);

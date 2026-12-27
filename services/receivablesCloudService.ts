@@ -779,6 +779,8 @@ export function upsertAtuaReceivablesBatch(params: {
   nextStatusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>;
   nextPaymentDates: Record<string, string>;
   deletedKeys: string[];
+  deletedStatusKeys: string[];
+  deletedPaymentDateKeys: string[];
   createdCount: number;
   updatedCount: number;
   paidSyncedCount: number;
@@ -796,6 +798,8 @@ export function upsertAtuaReceivablesBatch(params: {
   const nextStatusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = { ...currentStatusOverrides };
   const nextPaymentDates: Record<string, string> = { ...currentPaymentDates };
   const deletedKeys: string[] = [];
+  const deletedStatusKeys: string[] = [];
+  const deletedPaymentDateKeys: string[] = [];
   const nowIso = new Date().toISOString();
 
   // Remove registros falsos de rodapé de PDF (ex: "CLIENTE NÃO IDENTIFICADO" sem CT-es e sem PDFs)
@@ -810,8 +814,14 @@ export function upsertAtuaReceivablesBatch(params: {
       !rec.fileUrl
     ) {
       delete nextInvoicesMap[k];
-      delete nextStatusOverrides[k];
-      delete nextPaymentDates[k];
+      if (k in nextStatusOverrides) {
+        delete nextStatusOverrides[k];
+        deletedStatusKeys.push(k);
+      }
+      if (k in nextPaymentDates) {
+        delete nextPaymentDates[k];
+        deletedPaymentDateKeys.push(k);
+      }
       deletedKeys.push(k);
     }
   }
@@ -880,8 +890,9 @@ export function upsertAtuaReceivablesBatch(params: {
     // 1. Procura match exato por cd_titulo (re-importação idempotente do Excel)
     const exactCodeMatch = cleanTitleCode ? existingByTitleCode.get(cleanTitleCode) : undefined;
 
-    // 2. Procura match em registros existentes por Nr. Fatura (+ parcela) OU Nosso Número (bankNumber)
-    //    + Cliente + Filial + sobreposição de CT-e (para preservar PDFs já anexados e eliminar duplicidades legadas de PDF)
+    // 2. Procura match em registros existentes por Nr. Fatura (+ parcela), Nosso Número (bankNumber)
+    //    OU duplicata legada de PDF (mesmo cliente + mesmo vencimento + mesmo valor)
+    //    para preservar PDFs já anexados e eliminar duplicidades legadas de PDF
     let existingMatches: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
     const bankCandidates = (title.bankNumber && existingByBankNumber.get(String(title.bankNumber).trim())) || [];
     const combinedRawCandidates = new Map<string, { key: string; record: ReceivableInvoiceRecord }>();
@@ -890,6 +901,20 @@ export function upsertAtuaReceivablesBatch(params: {
     }
     for (const m of bankCandidates) {
       combinedRawCandidates.set(m.key, m);
+    }
+    if (cleanTitleCode && title.dueDate && title.totalAmount > 0) {
+      for (const [k, rec] of Object.entries(nextInvoicesMap)) {
+        if (!rec || rec.atuaTitleCode || claimedExistingKeys.has(k)) continue;
+        if (rec.atuaReportType !== 'a_vencer' && rec.atuaReportType !== 'vencido') continue;
+        const recAmt = Number(rec.balanceAmount || rec.amount || 0);
+        if (
+          rec.dueDate === title.dueDate &&
+          Math.abs(recAmt - Number(title.totalAmount)) < 0.05 &&
+          areReceivablePartiesCompatible(title.clientName, title.clientCnpj, rec.clientName, rec.clientCnpj)
+        ) {
+          combinedRawCandidates.set(k, { key: k, record: rec });
+        }
+      }
     }
 
     const filterCandidate = (m: { key: string; record: ReceivableInvoiceRecord }) => {
@@ -1027,6 +1052,14 @@ export function upsertAtuaReceivablesBatch(params: {
           } else {
             delete nextInvoicesMap[m.key];
             deletedKeys.push(m.key);
+            if (m.key in nextStatusOverrides) {
+              delete nextStatusOverrides[m.key];
+              deletedStatusKeys.push(m.key);
+            }
+            if (m.key in nextPaymentDates) {
+              delete nextPaymentDates[m.key];
+              deletedPaymentDateKeys.push(m.key);
+            }
           }
         }
       }
@@ -1044,12 +1077,16 @@ export function upsertAtuaReceivablesBatch(params: {
       } else if (title.reportType === 'titulo_credito_excel' && effectiveBalanceAmount > 0.009 && (!title.paidAmount || title.paidAmount <= 0.009)) {
         if (nextStatusOverrides[canonicalMapKey] === 'Recebido') {
           delete nextStatusOverrides[canonicalMapKey];
+          deletedStatusKeys.push(canonicalMapKey);
           delete nextPaymentDates[canonicalMapKey];
+          deletedPaymentDateKeys.push(canonicalMapKey);
         }
         for (const sid of mergedShipmentIds) {
           if (nextStatusOverrides[sid] === 'Recebido') {
             delete nextStatusOverrides[sid];
+            deletedStatusKeys.push(sid);
             delete nextPaymentDates[sid];
+            deletedPaymentDateKeys.push(sid);
           }
         }
       }
@@ -1103,6 +1140,8 @@ export function upsertAtuaReceivablesBatch(params: {
     nextStatusOverrides,
     nextPaymentDates,
     deletedKeys: Array.from(new Set(deletedKeys)),
+    deletedStatusKeys: Array.from(new Set(deletedStatusKeys)),
+    deletedPaymentDateKeys: Array.from(new Set(deletedPaymentDateKeys)),
     createdCount,
     updatedCount,
     paidSyncedCount,
@@ -1393,7 +1432,8 @@ export async function saveRemoteReceivablesState(
   localStatusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>,
   deletedInvoiceKeys: string[] = [],
   localPaymentDates?: Record<string, string>,
-  deletedPaymentDateKeys: string[] = []
+  deletedPaymentDateKeys: string[] = [],
+  deletedStatusKeys: string[] = []
 ): Promise<{ ok: boolean; state?: ReceivablesCloudState; error?: string }> {
   try {
     const remoteRes = await fetchRemoteReceivablesState();
@@ -1413,6 +1453,9 @@ export async function saveRemoteReceivablesState(
       ...remoteRes.state.statusOverrides,
       ...localStatusOverrides,
     };
+    for (const key of deletedStatusKeys) {
+      delete mergedStatuses[key];
+    }
 
     const mergedPaymentDates: Record<string, string> = {
       ...(remoteRes.state.paymentDates || {}),

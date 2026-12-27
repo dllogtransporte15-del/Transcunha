@@ -78,19 +78,45 @@ export function calculateFirstResult(shipments: Shipment[], cargos: Cargo[], sta
     const ton = s.shipmentTonnage || 0;
     totalTonnage += ton;
 
-    // Frete Empresa
+    // Frete Empresa (mesma regra da Planilha Controladoria)
     const companyRate = s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0;
-    const companyTotal = companyRate > 0 ? (companyRate * ton) : (s.driverFreightValue * 1.15); // Fallback saudável
+    const companyTotal = (s.realProfitData?.companyFreight !== undefined && Number(s.realProfitData.companyFreight) > 0)
+      ? Number(s.realProfitData.companyFreight)
+      : (companyRate > 0 ? (companyRate * ton) : (s.driverFreightValue * 1.15));
 
-    // Estadias / CT-e Complementar vinculados
+    // Estadias vinculadas (apenas referência de pagamento motorista; CT-es complementares já entram como embarques próprios)
     const sStays = stays ? stays.filter(st => isStayForShipment(st, s)) : [];
     const demurrageRevenue = sStays.reduce((sum: number, st: any) => sum + (Number(st.approvedValue ?? st.approved_value) || 0), 0);
     const demurrageDriverPaid = sStays.reduce((sum: number, st: any) => sum + (Number(st.driverPaidValue ?? st.driver_paid_value) || 0), 0);
 
-    totalGrossRevenue += companyTotal + demurrageRevenue;
+    totalGrossRevenue += companyTotal;
 
-    // Impostos
-    const icms = s.icmsValue ?? (cargo?.icmsPercentage ? (companyTotal * cargo.icmsPercentage / 100) : 0);
+    // Impostos (respeita isenção / carga sem ICMS igual à Planilha Controladoria)
+    const isCargoWithoutIcms = Boolean(
+      cargo &&
+      !cargo.hasIcms &&
+      !(cargo.icmsPercentage && Number(cargo.icmsPercentage) > 0) &&
+      !(cargo.freightLegs && cargo.freightLegs[0]?.hasIcms === true) &&
+      !(cargo.freightLegs && Number(cargo.freightLegs[0]?.icmsPercentage) > 0) &&
+      (cargo as any).freightCalculationType !== 'per_ton_plus_icms' &&
+      !(cargo.freightLegs && (cargo.freightLegs[0] as any)?.freightCalculationType === 'per_ton_plus_icms') &&
+      !(s as any)?.hasIcms
+    );
+    const isIcmsExempt = Boolean(
+      isCargoWithoutIcms ||
+      (s as any)?.isIcmsExempt ||
+      (s.documents as any)?.is_icms_exempt ||
+      (s.documents as any)?.isIcmsExempt ||
+      s.realProfitData?.isIcmsExempt ||
+      s.icmsValue === 0 ||
+      (s.documents as any)?.icms_value === 0 ||
+      s.realProfitData?.icmsDifference === 0
+    );
+    const icms = isIcmsExempt
+      ? 0
+      : (s.realProfitData?.icmsDifference && Number(s.realProfitData.icmsDifference) > 0
+          ? Number(s.realProfitData.icmsDifference)
+          : (Number((s.documents as any)?.icms_value) || s.icmsValue || (cargo?.icmsPercentage ? (companyTotal * cargo.icmsPercentage / 100) : 0)));
     totalTaxes += icms;
 
     // Frete Motorista + Acréscimos Avulsos (Diárias, Estadia, Bônus)

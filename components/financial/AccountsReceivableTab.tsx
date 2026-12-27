@@ -242,54 +242,74 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         return;
       }
 
-      let localInv: Record<string, CteInvoice> = {};
-      let localSt: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = {};
-      let localPay: Record<string, string> = {};
-      try {
-        const rawInv = localStorage.getItem(STORAGE_CTE_INVOICES_KEY);
-        if (rawInv) localInv = JSON.parse(rawInv);
-        const rawSt = localStorage.getItem(STORAGE_CTE_RECEIVABLES_STATUS_KEY);
-        if (rawSt) localSt = JSON.parse(rawSt);
-        const rawPay = localStorage.getItem(STORAGE_CTE_PAYMENT_DATES_KEY);
-        if (rawPay) localPay = JSON.parse(rawPay);
-      } catch {
-        // ignore localStorage parse error
-      }
+      const remoteHasAuthoritativeData =
+        Object.keys(remote.state.invoicesMap).length > 0 ||
+        Object.keys(remote.state.statusOverrides).length > 0 ||
+        Boolean(remote.state.updatedAt);
 
-      let migratedAny = false;
-      const migratedLocal: Record<string, CteInvoice> = { ...localInv };
-      for (const [key, inv] of Object.entries(migratedLocal)) {
-        if (inv && typeof inv.fileUrl === 'string' && inv.fileUrl.startsWith('data:')) {
-          const up = await uploadReceivableInvoiceAttachment(inv.fileUrl, key, inv.fileName, inv.fileType);
-          if (up.ok) {
-            migratedLocal[key] = { ...inv, fileUrl: up.url, fileName: up.fileName, fileType: up.fileType };
-            migratedAny = true;
+      let mergedInvoices: Record<string, CteInvoice>;
+      let mergedStatuses: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>;
+      let mergedPaymentDates: Record<string, string>;
+
+      if (remoteHasAuthoritativeData) {
+        // Nuvem (Supabase id=895) é a fonte única de verdade: NUNCA ressuscitar chaves
+        // excluídas/deduplicadas ou overrides obsoletos de localStorage antigo.
+        mergedInvoices = { ...remote.state.invoicesMap };
+        mergedStatuses = { ...remote.state.statusOverrides };
+        mergedPaymentDates = { ...(remote.state.paymentDates || {}) };
+
+        // Migra apenas eventuais anexos base64 (data:) que ainda existam na nuvem
+        let migratedBase64 = false;
+        for (const [key, inv] of Object.entries(mergedInvoices)) {
+          if (inv && typeof inv.fileUrl === 'string' && inv.fileUrl.startsWith('data:')) {
+            const up = await uploadReceivableInvoiceAttachment(inv.fileUrl, key, inv.fileName, inv.fileType);
+            if (up.ok) {
+              mergedInvoices[key] = { ...inv, fileUrl: up.url, fileName: up.fileName, fileType: up.fileType };
+              migratedBase64 = true;
+            }
           }
         }
-        if (!(key in remote.state.invoicesMap)) {
-          migratedAny = true;
-        }
-      }
-
-      for (const key of Object.keys(localSt)) {
-        if (!(key in remote.state.statusOverrides)) {
-          migratedAny = true;
-        }
-      }
-
-      const mergedInvoices: Record<string, CteInvoice> = { ...migratedLocal, ...remote.state.invoicesMap };
-      const mergedStatuses: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = { ...localSt, ...remote.state.statusOverrides };
-      const mergedPaymentDates: Record<string, string> = { ...localPay, ...(remote.state.paymentDates || {}) };
-
-      if (migratedAny) {
-        for (const [k, v] of Object.entries(migratedLocal)) {
-          if (!remote.state.invoicesMap[k] || (remote.state.invoicesMap[k].fileUrl?.startsWith('data:') && v.fileUrl && !v.fileUrl.startsWith('data:'))) {
-            mergedInvoices[k] = v;
+        if (migratedBase64) {
+          const saveRes = await saveRemoteReceivablesState(mergedInvoices, mergedStatuses, [], mergedPaymentDates);
+          if (!saveRes.ok && !cancelled) {
+            setCloudSyncError(`Falha ao migrar anexos para a nuvem: ${saveRes.error || 'erro desconhecido'}`);
           }
         }
-        const saveRes = await saveRemoteReceivablesState(mergedInvoices, mergedStatuses, [], mergedPaymentDates);
-        if (!saveRes.ok && !cancelled) {
-          setCloudSyncError(`Falha ao sincronizar faturas locais para a nuvem: ${saveRes.error || 'erro desconhecido'}`);
+      } else {
+        // Primeira carga (nuvem ainda vazia): migra eventual cache local legado
+        let localInv: Record<string, CteInvoice> = {};
+        let localSt: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = {};
+        let localPay: Record<string, string> = {};
+        try {
+          const rawInv = localStorage.getItem(STORAGE_CTE_INVOICES_KEY);
+          if (rawInv) localInv = JSON.parse(rawInv);
+          const rawSt = localStorage.getItem(STORAGE_CTE_RECEIVABLES_STATUS_KEY);
+          if (rawSt) localSt = JSON.parse(rawSt);
+          const rawPay = localStorage.getItem(STORAGE_CTE_PAYMENT_DATES_KEY);
+          if (rawPay) localPay = JSON.parse(rawPay);
+        } catch {
+          // ignore localStorage parse error
+        }
+
+        const migratedLocal: Record<string, CteInvoice> = { ...localInv };
+        for (const [key, inv] of Object.entries(migratedLocal)) {
+          if (inv && typeof inv.fileUrl === 'string' && inv.fileUrl.startsWith('data:')) {
+            const up = await uploadReceivableInvoiceAttachment(inv.fileUrl, key, inv.fileName, inv.fileType);
+            if (up.ok) {
+              migratedLocal[key] = { ...inv, fileUrl: up.url, fileName: up.fileName, fileType: up.fileType };
+            }
+          }
+        }
+
+        mergedInvoices = migratedLocal;
+        mergedStatuses = localSt;
+        mergedPaymentDates = localPay;
+
+        if (Object.keys(mergedInvoices).length > 0 || Object.keys(mergedStatuses).length > 0) {
+          const saveRes = await saveRemoteReceivablesState(mergedInvoices, mergedStatuses, [], mergedPaymentDates);
+          if (!saveRes.ok && !cancelled) {
+            setCloudSyncError(`Falha ao sincronizar faturas locais para a nuvem: ${saveRes.error || 'erro desconhecido'}`);
+          }
         }
       }
 
@@ -661,7 +681,9 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           batchRes.nextInvoicesMap,
           batchRes.nextStatusOverrides,
           batchRes.deletedKeys,
-          batchRes.nextPaymentDates
+          batchRes.nextPaymentDates,
+          batchRes.deletedPaymentDateKeys,
+          batchRes.deletedStatusKeys
         );
         if (!saveRes.ok) {
           setCloudSyncError(`Erro ao sincronizar títulos do Atua na nuvem: ${saveRes.error || 'tente novamente'}`);

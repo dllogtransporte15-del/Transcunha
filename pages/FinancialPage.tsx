@@ -68,6 +68,10 @@ import {
   extractNormalizedCtes,
   getLocalTodayYmd,
   normalizeDateToYmd,
+  safeSaveLocalStorageJson,
+  STORAGE_CTE_INVOICES_KEY,
+  STORAGE_CTE_RECEIVABLES_STATUS_KEY,
+  STORAGE_CTE_PAYMENT_DATES_KEY,
   type ReceivablesCloudState,
 } from '../services/receivablesCloudService';
 
@@ -176,6 +180,9 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     fetchRemoteReceivablesState().then(res => {
       if (active && res.ok && res.state) {
         setReceivablesState(res.state);
+        safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, res.state.invoicesMap || {});
+        safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, res.state.statusOverrides || {});
+        safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, res.state.paymentDates || {});
       }
     });
     const unsub = subscribeToReceivablesUpdates((incoming) => {

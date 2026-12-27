@@ -491,11 +491,14 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       const sStays = (stays || []).filter(st => isStayForShipment(st, s));
       const demurrageRev = sStays.reduce((sum, st) => sum + (st.approvedValue || 0), 0);
       const baseFrete =
-        exp.companyFreight ||
-        (s.companyFreightRateSnapshot
-          ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0)
-          : (s.driverFreightValue || 0) * 1.15);
-      const grossRev = Number((baseFrete + demurrageRev).toFixed(2));
+        (s.realProfitData?.companyFreight !== undefined && Number(s.realProfitData.companyFreight) > 0)
+          ? Number(s.realProfitData.companyFreight)
+          : (exp.companyFreight > 0
+              ? exp.companyFreight
+              : (s.companyFreightRateSnapshot
+                  ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0)
+                  : (s.driverFreightValue || 0) * 1.15));
+      const grossRev = Number(baseFrete.toFixed(2));
 
       // KPIs de referência (somente leitura)
       if (inPeriod(effDate)) {

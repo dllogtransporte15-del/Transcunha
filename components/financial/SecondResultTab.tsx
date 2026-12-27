@@ -393,12 +393,16 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       pedagioTotal += effectiveToll;
       pushBreakdown('pedagio', s, cargo, effectiveToll);
 
+      // Faturamento Bruto (mesma regra única da Planilha Controladoria — sem somar estadia duplicada)
       const baseFreightBruto =
-        exp.companyFreight ||
-        (s.companyFreightRateSnapshot
-          ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0)
-          : s.driverFreightValue * 1.15);
-      const freightBruto = baseFreightBruto + demurrageRev;
+        (s.realProfitData?.companyFreight !== undefined && Number(s.realProfitData.companyFreight) > 0)
+          ? Number(s.realProfitData.companyFreight)
+          : (exp.companyFreight > 0
+              ? exp.companyFreight
+              : (s.companyFreightRateSnapshot
+                  ? s.companyFreightRateSnapshot * (s.shipmentTonnage || 0)
+                  : s.driverFreightValue * 1.15));
+      const freightBruto = baseFreightBruto;
       faturamentoBruto += freightBruto;
       pushBreakdown('faturamento_bruto', s, cargo, freightBruto);
 
@@ -436,8 +440,8 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       pushBreakdown('adiantamento_liquido', s, cargo, advancePix);
       pushBreakdown('saldo_liquido', s, cargo, balancePix);
 
-      // ICMS por Filial Faturadora (Bruto); embarques de UF sem filial também entram no resumo informativo de Guia Antecipada
-      const icmsVal = Number(exp.icms || s.icmsValue || 0) + Number(exp.stayIcmsTotal || 0);
+      // ICMS por Filial Faturadora (Bruto — mesma regra única da Planilha Controladoria); embarques de UF sem filial também entram no resumo informativo de Guia Antecipada
+      const icmsVal = Number(exp.icms || 0);
       const uf = resolveCteUf(s, cargo);
       const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
       const guiaNote = guiaInfo.isGuiaAntecipada
