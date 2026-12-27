@@ -16,8 +16,6 @@ export interface ReceivableInvoiceRecord {
   // Vínculo 1:N (1 Fatura/Boleto ↔ N CT-es / Embarques)
   ctes?: string[];
   shipmentIds?: string[];
-  /** Embarques explicitamente verificados/vinculados a este título (mesmo quando Razão Social do Sacado difere do Tomador cadastrado) */
-  verifiedShipmentIds?: string[];
   transactionId?: string;
   invoiceNumber: string;
   /** Nr. Banco / Nosso Número (ex: 26/200412-1) */
@@ -495,20 +493,6 @@ export function areReceivablePartiesCompatible(
     return true;
   }
 
-  // 1.5 Grupos econômicos / equivalências conhecidas entre Tomador no sistema e Sacado no Atua
-  const normA = String(aName || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const normB = String(bName || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const KNOWN_PARTY_ALIASES: Array<[RegExp, RegExp]> = [
-    [/MASSARI/, /MORRO\s+VERDE/],
-    [/NSA\s+SENHORA\s+DE\s+FATIMA|NOSSA\s+SENHORA\s+DE\s+FATIMA/, /GELCI\s+ZANCANARO/],
-    [/GEFOSCAL/, /CENTRAL\s+ENERGETICA\s+CONTINENTAL/],
-  ];
-  for (const [rx1, rx2] of KNOWN_PARTY_ALIASES) {
-    if ((rx1.test(normA) && rx2.test(normB)) || (rx2.test(normA) && rx1.test(normB))) {
-      return true;
-    }
-  }
-
   // 2. Compara tokens distintivos da Razão Social / Nome Fantasia
   //    (suporta grupos econômicos com CNPJs distintos por filial/unidade, ex.:
   //     "ORGANICS (Sudoeste)" ↔ "ORGANICS SP NOROESTE / GO LESTE / TO SUL",
@@ -646,18 +630,16 @@ export function findReceivableEntry(
     return score;
   };
 
-  // 1ª passagem: match direto por shipmentId, verifiedShipmentIds[] ou shipmentIds[] COM validação estrita de cliente
+  // 1ª passagem: match direto por shipmentId ou shipmentIds[] COM validação estrita de cliente
   const shipmentCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
   if (shipmentId) {
     for (const [key, inv] of Object.entries(invoicesMap)) {
       if (!inv) continue;
-      const isVerifiedLink = Array.isArray(inv.verifiedShipmentIds) && inv.verifiedShipmentIds.includes(shipmentId);
       const matchesShip =
-        isVerifiedLink ||
         inv.shipmentId === shipmentId ||
         (Array.isArray(inv.shipmentIds) && inv.shipmentIds.includes(shipmentId));
       if (!matchesShip) continue;
-      if (!isVerifiedLink && !doesReceivableMatchClient(inv, context)) continue;
+      if (!doesReceivableMatchClient(inv, context)) continue;
 
       // Proteção extra: se o registro possui lista de CT-es e o embarque possui CT-e emitido, exige correspondência exata do CT-e
       const invCtes = getReceivableRecordCtes(inv);
@@ -1003,12 +985,7 @@ export function upsertAtuaReceivablesBatch(params: {
           ? 'BOLETO / FATURA'
           : (prev.isManualModality && prev.billingModality ? prev.billingModality : title.modality);
 
-      // Para importações autoritativas do Excel Atua com lista explícita de CT-es, usa a lista limpa do Excel
-      // (evitando manter tokens ruidosos legados de PDF como "1", "2", "3" dentro de ctes[])
-      const mergedCtes =
-        title.reportType === 'titulo_credito_excel' && normalizedCtes.length > 0
-          ? normalizedCtes
-          : Array.from(new Set([...getReceivableRecordCtes(prev), ...normalizedCtes]));
+      const mergedCtes = Array.from(new Set([...getReceivableRecordCtes(prev), ...normalizedCtes]));
       const sanitizedPrevShipmentIds = [
         ...(prev.shipmentIds || []),
         ...(prev.shipmentId ? [prev.shipmentId] : []),

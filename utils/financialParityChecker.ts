@@ -178,17 +178,11 @@ export function computeFinancialParityReport(params: {
     const peso = normalizeWeightTonnage(s.loadedTonnage || s.shipmentTonnage || 0);
     const tarifaEmpresa = s.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
     const freteBrutoLocal = round2(peso * tarifaEmpresa);
-    const valorPagoPorFora = Number(s.offSystemDriverPayment ?? (s.documents as any)?.off_system_driver_payment ?? 0) || 0;
-    const isZeroAtuaDriver = Boolean(
-      s.driverFreightValue === 0 &&
-      (s.isComplementar || (s.documents as any)?.is_complementar || valorPagoPorFora > 0 || s.driverFreightRateSnapshot === 0)
-    );
-    const tarifaMotorista = isZeroAtuaDriver
-      ? 0
-      : (s.driverFreightRateSnapshot ||
-         cargo?.driverFreightValuePerTon ||
-         (peso > 0 ? round2((s.driverFreightValue || 0) / peso) : 0));
-    const freteMotorista = isZeroAtuaDriver ? 0 : (s.driverFreightValue || round2(peso * tarifaMotorista));
+    const tarifaMotorista =
+      s.driverFreightRateSnapshot ||
+      cargo?.driverFreightValuePerTon ||
+      (peso > 0 ? round2((s.driverFreightValue || 0) / peso) : 0);
+    const freteMotorista = s.driverFreightValue || round2(peso * tarifaMotorista);
 
     const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
     const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');

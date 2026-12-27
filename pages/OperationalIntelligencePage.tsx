@@ -1813,7 +1813,6 @@ const OperationalIntelligencePage: React.FC<OperationalIntelligencePageProps> = 
           cargos={cargos}
           clients={clients}
           users={users}
-          stays={stays}
         />
       )}
 

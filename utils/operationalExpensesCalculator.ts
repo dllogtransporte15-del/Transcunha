@@ -132,13 +132,18 @@ export function calculateShipmentExpenses(
   const savedRealDriverFreight = shipment.realProfitData?.driverFreight !== undefined && Number(shipment.realProfitData.driverFreight) > 0
     ? Number(shipment.realProfitData.driverFreight)
     : 0;
-  // Mesma regra única da Planilha Controladoria: respeita o valor real salvo em driverFreightValue
-  // (que reflete o frete motorista real/Atua sem ser sobrescrito por snapRate × peso quando há pedágio/ajuste)
+  const isRealDriverFreightStale = !isFixedFreight && calculatedDriverFreight > 0 && savedRealDriverFreight > 0 && Math.abs(savedRealDriverFreight - calculatedDriverFreight) > 5.00;
   const driverFreight = isZeroDriverExplicit
     ? 0
-    : (Number(shipment.driverFreightValue) > 0
-        ? Number(shipment.driverFreightValue)
-        : (savedRealDriverFreight > 0 ? savedRealDriverFreight : calculatedDriverFreight));
+    : isFixedFreight
+      ? (savedRealDriverFreight > 0
+          ? savedRealDriverFreight
+          : (Number(shipment.driverFreightValue) || 0))
+      : (savedRealDriverFreight > 0 && !isRealDriverFreightStale
+          ? savedRealDriverFreight
+          : ((calculatedDriverFreight > 0 && shipment.driverFreightValue && Math.abs(Number(shipment.driverFreightValue) - calculatedDriverFreight) > 5.00 && shipment.driverFreightRateSnapshot)
+              ? calculatedDriverFreight
+              : (Number(shipment.driverFreightValue) || calculatedDriverFreight)));
 
   // Perfil PF vs PJ (PJ / ETC é 100% isento de INSS Patronal / CPRB)
   const isExplicitPj = shipment.driverFreightType === 'PJ' || 
@@ -307,19 +312,12 @@ export function calculateShipmentExpenses(
     ? manualFederalTax
     : (isExportCargo ? 0 : impostoFederalMercadoInterno);
 
-  // 8. INSS Patronal / CPRB (mesma regra única da Planilha Controladoria: respeita valor salvo explicitamente; senão 4% sobre Frete Motorista - Pedágio se PF, Isento se PJ)
+  // 8. INSS Patronal / CPRB (4% sobre Frete Motorista - Pedágio se incluso e PF, Isento se PJ)
+  // No complementar, pedágio é sempre 0 e NÃO é descontado
   const baseInssPatronal = Math.max(0, driverFreight - effectiveDriverToll);
-  const savedInssPatronal =
-    (shipment.realProfitData?.inssPatronal !== undefined && Number(shipment.realProfitData.inssPatronal) > 0)
-      ? Number(shipment.realProfitData.inssPatronal)
-      : ((shipment as any).inssPatronal !== undefined && Number((shipment as any).inssPatronal) > 0
-          ? Number((shipment as any).inssPatronal)
-          : 0);
-  const inssPatronal = savedInssPatronal > 0
-    ? savedInssPatronal
-    : (isShipmentPf && baseInssPatronal > 0
-        ? Number((baseInssPatronal * config.patronalPfRate).toFixed(2))
-        : 0);
+  const inssPatronal = isShipmentPf && baseInssPatronal > 0 
+    ? Number((baseInssPatronal * config.patronalPfRate).toFixed(2)) 
+    : 0;
 
   // 8. Valor da NF e Base de Seguro (+18% somente em carga de exportação)
   const invoiceValue = shipment.nfeValue || 
@@ -347,24 +345,19 @@ export function calculateShipmentExpenses(
     : 0;
   const totalInsurance = Number((insuranceAcidente + insuranceRoubo + insuranceRcv).toFixed(2));
 
-  // 10. CIOT (0,20% s/ Frete Líquido do Motorista — mesma regra única da Planilha Controladoria)
+  // 10. CIOT (0,20% s/ Frete Líquido do Motorista: deduz pedágio somente se incluso e, para TAC/PF, retenções de INSS e SEST/SENAT)
   let baseCiot = Math.max(0, driverFreight - effectiveDriverToll);
   if (isShipmentPf && baseCiot > 0) {
     const tacTaxes = calculateTacTaxDeductions(driverFreight, effectiveDriverToll);
     baseCiot = Math.max(0, baseCiot - tacTaxes.inss - tacTaxes.sestSenat);
   }
   const isCiotManual = Boolean((shipment.realProfitData as any)?.isCiotManual);
-  const savedCiotFee =
-    (shipment as any).ciotFeeValue ||
-    (shipment.documents as any)?.taxa_ciot ||
-    (shipment.documents as any)?.ciotFeeValue ||
-    (shipment.realProfitData as any)?.ciotFeeValue ||
-    (isCiotManual ? (shipment.realProfitData as any)?.ciot : undefined);
-  // No complementar sem frete motorista, CIOT é R$ 0,00
+  const manualCiot = (shipment.realProfitData as any)?.ciot;
+  // No complementar, CIOT é SEMPRE R$ 0,00 (NÃO é descontado no Complementar)
   const ciot = isComplementar
     ? 0
-    : (savedCiotFee !== undefined && savedCiotFee !== null && Number(savedCiotFee) > 0
-        ? Number(savedCiotFee)
+    : (isCiotManual && manualCiot !== undefined
+        ? Number(manualCiot)
         : (baseCiot > 0 ? Number((baseCiot * config.ciotRate).toFixed(2)) : 0));
 
   // 11. Custo Fixo (0,35% s/ Frete Bruto)

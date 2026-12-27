@@ -1,15 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import type { Shipment, Cargo, Client, User } from '../types';
-import { ShipmentStatus } from '../types';
-import type { StayRecord } from '../utils/toolStorage';
-import {
-  getShipmentEffectiveDate,
-  parseDateToYmd,
-  getShipmentCte,
-  isCteApplicableForStatus,
-  normalizeWeightTonnage,
-} from '../utils';
-import { calculateShipmentExpenses } from '../utils/operationalExpensesCalculator';
+import { isShipmentEffective } from '../utils/shipmentEffective';
+import { getShipmentCompanyTotal } from '../utils/freightPricing';
 import { getShipmentRequesterUser } from '../utils/shipperUtils';
 import {
   Truck,
@@ -39,7 +31,6 @@ interface OperationalResultsPanelProps {
   cargos: Cargo[];
   clients: Client[];
   users: User[];
-  stays?: StayRecord[];
 }
 
 type PeriodSelection =
@@ -110,29 +101,17 @@ function formatCompactCurrency(value: number): string {
 }
 
 function formatFullCurrency(value: number): string {
-  return (value || 0).toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 }
 
 function getShipmentResultDateKey(s: Shipment): string | null {
-  return (
-    getShipmentEffectiveDate(s) ||
-    (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) ||
-    toDateKey(s.createdAt)
-  );
+  return toDateKey(s.scheduledDate) || toDateKey(s.createdAt);
 }
 
 interface PeriodStats {
   vehicles: number;
   revenue: number;
   driverCost: number;
-  icms: number;
-  netProfit: number;
-  netProfitPct: number;
   margin: number;
   marginPct: number;
   tonnage: number;
@@ -140,14 +119,10 @@ interface PeriodStats {
   activeDays: number;
 }
 
-function computeStats(
-  items: { s: Shipment; revenue: number; cost: number; icms: number; netProfit: number; tonnage: number; dateKey: string }[]
-): PeriodStats {
+function computeStats(items: { s: Shipment; revenue: number; cost: number; tonnage: number; dateKey: string }[]): PeriodStats {
   let vehicles = 0;
   let revenue = 0;
   let driverCost = 0;
-  let icms = 0;
-  let netProfit = 0;
   let tonnage = 0;
   const days = new Set<string>();
 
@@ -155,28 +130,18 @@ function computeStats(
     vehicles += 1;
     revenue += it.revenue;
     driverCost += it.cost;
-    icms += it.icms;
-    netProfit += it.netProfit;
     tonnage += it.tonnage;
     days.add(it.dateKey);
   }
 
-  revenue = Number(revenue.toFixed(2));
-  driverCost = Number(driverCost.toFixed(2));
-  icms = Number(icms.toFixed(2));
-  netProfit = Number(netProfit.toFixed(2));
-  const margin = Number((revenue - driverCost).toFixed(2));
+  const margin = revenue - driverCost;
   const marginPct = revenue > 0 ? (margin / revenue) * 100 : 0;
-  const netProfitPct = revenue > 0 ? (netProfit / revenue) * 100 : 0;
   const ticketMedio = vehicles > 0 ? revenue / vehicles : 0;
 
   return {
     vehicles,
     revenue,
     driverCost,
-    icms,
-    netProfit,
-    netProfitPct,
     margin,
     marginPct,
     tonnage,
@@ -191,12 +156,8 @@ function calcDeltaPct(current: number, previous: number): number | null {
 }
 
 function resolveShipmentModality(s: Shipment): 'PJ' | 'PF' | 'UNKNOWN' {
-  // Mesma regra oficial da Planilha Controladoria & Resultado Financeiro
-  if (s.driverFreightType === 'PJ' || s.anttModality === 'ETC') {
-    return 'PJ';
-  }
-  if (s.driverFreightType === 'PF' || s.anttModality === 'TAC') {
-    return 'PF';
+  if (s.driverFreightType === 'PJ' || s.driverFreightType === 'PF') {
+    return s.driverFreightType;
   }
   if (s.anttOwnerIdentifier) {
     const digits = s.anttOwnerIdentifier.replace(/\D/g, '');
@@ -211,7 +172,6 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
   cargos,
   clients,
   users,
-  stays = [],
 }) => {
   const now = useMemo(() => new Date(), []);
   const currentYear = now.getFullYear();
@@ -243,15 +203,12 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
   const cargoMap = useMemo(() => new Map(cargos.map(c => [c.id, c])), [cargos]);
   const clientMap = useMemo(() => new Map(clients.map(c => [c.id, c])), [clients]);
 
-  // Pré-calcula embarques faturados (com CT-e emitido) seguindo exatamente a regra única
-  // da Planilha Controladoria e dos Resultados Financeiros (1º e 2º Resultado)
+  // Pre-compute effective shipments with revenue, cost, tonnage, and dateKey
   const effectiveEntries = useMemo(() => {
     const list: {
       s: Shipment;
       revenue: number;
       cost: number;
-      icms: number;
-      netProfit: number;
       tonnage: number;
       dateKey: string;
       year: number;
@@ -259,47 +216,18 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
     }[] = [];
 
     for (const s of shipments) {
-      if (s.status === ShipmentStatus.Cancelado) continue;
-      const cteVal = getShipmentCte(s);
-      const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
-      if (!hasCte) continue;
-
+      if (!isShipmentEffective(s)) continue;
       const dateKey = getShipmentResultDateKey(s);
       if (!dateKey) continue;
       const cargo = cargoMap.get(s.cargoId);
-      const exp = calculateShipmentExpenses(s, cargo, undefined, stays);
-
-      // Peso normalizado (mesma regra da Planilha Controladoria)
-      const tonnage = normalizeWeightTonnage(s.loadedTonnage || s.shipmentTonnage || 0);
-      const tarifaEmpresa = s.companyFreightRateSnapshot || cargo?.companyFreightValuePerTon || 0;
-      const freteBrutoLocal = Number((tonnage * tarifaEmpresa).toFixed(2));
-
-      // Frete Bruto Empresa (mesma regra única da Planilha Controladoria & Resultados Financeiros, sem duplicar estadias)
-      const revenue =
-        s.realProfitData?.companyFreight !== undefined && Number(s.realProfitData.companyFreight) > 0
-          ? Number(s.realProfitData.companyFreight)
-          : exp.companyFreight > 0
-          ? exp.companyFreight
-          : freteBrutoLocal;
-
-      // Custo Motorista (inclui valor pago por fora do Atua, respeitando trava isZeroDriverExplicit)
-      const offSystemPaid = Number(
-        s.offSystemDriverPayment ??
-          (s.documents as any)?.off_system_driver_payment ??
-          s.realProfitData?.offSystemDriverPayment ??
-          0
-      ) || 0;
-      const cost = Number((Number(exp.driverFreight || 0) + offSystemPaid).toFixed(2));
-      const icms = Number(exp.icms || 0);
-      const netProfit = Number(exp.netProfit || 0);
-
+      const revenue = getShipmentCompanyTotal(s, cargo);
+      const cost = Number(s.driverFreightValue) || 0;
+      const tonnage = Number(s.shipmentTonnage) || 0;
       const [yStr, mStr] = dateKey.split('-');
       list.push({
         s,
         revenue,
         cost,
-        icms,
-        netProfit,
         tonnage,
         dateKey,
         year: Number(yStr),
@@ -307,7 +235,7 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
       });
     }
     return list;
-  }, [shipments, cargoMap, stays]);
+  }, [shipments, cargoMap]);
 
   // Available years
   const availableYears = useMemo(() => {
@@ -1111,13 +1039,8 @@ const OperationalResultsPanel: React.FC<OperationalResultsPanelProps> = ({
               {formatCompactCurrency(selectedPeriodInfo.stats.margin)}
             </div>
             <div className="mt-1.5 flex items-center justify-between gap-1">
-              <span
-                className="text-[10px] text-slate-400 truncate"
-                title={`ICMS: ${formatFullCurrency(selectedPeriodInfo.stats.icms)} • Lucro Líquido Real: ${formatFullCurrency(selectedPeriodInfo.stats.netProfit)} (${selectedPeriodInfo.stats.netProfitPct.toFixed(1)}%)`}
-              >
-                Líq. {formatCompactCurrency(selectedPeriodInfo.stats.netProfit)} ({selectedPeriodInfo.stats.netProfitPct.toFixed(1)}%)
-              </span>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
+              <span className="text-[10px] text-slate-400">Frete emp. − mot.</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                 {selectedPeriodInfo.stats.marginPct.toFixed(1)}%
               </span>
             </div>
