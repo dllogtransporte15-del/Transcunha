@@ -1261,6 +1261,11 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     const totalPaid = Number((driverFreightPaid + manualAndTaxPaid + paidInvoices + payrollPaid).toFixed(2));
     const roundedPendingReceivables = Number(pendingReceivables.toFixed(2));
     const roundedTotalReceived = Number(totalReceived.toFixed(2));
+    const overdueReceivablesItems = receivableItems.filter(item => item.status === 'Vencido');
+    const overdueReceivables = Number(
+      overdueReceivablesItems.reduce((sum, item) => sum + (item.amount || 0), 0).toFixed(2)
+    );
+    const overdueReceivablesCount = overdueReceivablesItems.length;
     const projectedCashBalance = Number((totalBankBalance + roundedPendingReceivables - pendingPayables).toFixed(2));
     const realizedCashFlow = Number((roundedTotalReceived - totalPaid).toFixed(2));
 
@@ -1305,6 +1310,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     return {
       totalBankBalance,
       pendingReceivables: roundedPendingReceivables,
+      overdueReceivables,
+      overdueReceivablesCount,
       totalReceived: roundedTotalReceived,
       pendingPayables,
       totalPaid,
@@ -1441,74 +1448,93 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               endDate={summaryDateRange.endDate}
             />
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-white/5 border border-white/10 rounded-2xl p-2 backdrop-blur-md">
+            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2 bg-white/5 border border-white/10 rounded-2xl p-2 backdrop-blur-md">
             <button
               type="button"
               onClick={() => handleTabChange('control-banking')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Controladoria Bancária"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 Saldo Bancário
               </span>
-              <span className="text-base sm:text-lg font-black text-emerald-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-emerald-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalBankBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('receivables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Contas a Receber"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-sky-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                 A Receber
               </span>
-              <span className="text-base sm:text-lg font-black text-sky-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-sky-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('receivables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Soma dos títulos vencidos em aberto em Contas a Receber"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-red-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                Vencidos
+              </span>
+              <span className="text-base sm:text-lg font-black text-red-400 block mt-0.5 whitespace-nowrap">
+                {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.overdueReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </span>
+              {!isDemo && (
+                <span className="text-[10px] font-bold text-red-300/80 block mt-0.5">
+                  {summaryKpis.overdueReceivablesCount} título{summaryKpis.overdueReceivablesCount === 1 ? '' : 's'}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('receivables')}
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Recebidos em Contas a Receber"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-teal-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
                 Recebido
               </span>
-              <span className="text-base sm:text-lg font-black text-teal-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-teal-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalReceived.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Contas a Pagar"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-rose-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
                 A Pagar
               </span>
-              <span className="text-base sm:text-lg font-black text-rose-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-rose-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingPayables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Pagos em Contas a Pagar"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-orange-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />
                 Pago
               </span>
-              <span className="text-base sm:text-lg font-black text-orange-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-orange-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalPaid.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
@@ -1517,7 +1543,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               onClick={() => {
                 if (!isDemo) setIsProjectedReportOpen(true);
               }}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Relatório Analítico do Saldo Projetado (composição detalhada + PDF/Excel)"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center justify-between gap-1 uppercase tracking-wider transition-colors">
@@ -1527,11 +1553,11 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 </span>
                 <FileText className="w-3 h-3 text-amber-300/80 group-hover:text-amber-200 shrink-0" />
               </span>
-              <span className={`text-base sm:text-lg font-black block mt-0.5 ${summaryKpis.projectedCashBalance < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
+              <span className={`text-base sm:text-lg font-black block mt-0.5 whitespace-nowrap ${summaryKpis.projectedCashBalance < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.projectedCashBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
               {!isDemo && (
-                <span className="text-[10px] font-bold text-amber-300/80 group-hover:text-amber-200 flex items-center gap-1 mt-0.5">
+                <span className="text-[10px] font-bold text-amber-300/80 group-hover:text-amber-200 flex items-center gap-1 mt-0.5 whitespace-nowrap">
                   Ver Relatório Analítico →
                 </span>
               )}
