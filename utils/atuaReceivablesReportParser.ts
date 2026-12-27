@@ -17,10 +17,10 @@ const setupPdfWorker = () => {
 
 setupPdfWorker();
 
-export type AtuaReceivablesReportType = 'a_vencer' | 'vencido' | 'misto';
+export type AtuaReceivablesReportType = 'a_vencer' | 'vencido' | 'misto' | 'titulo_credito_excel';
 
 export interface AtuaReceivableTitle {
-  /** Chave determinística para deduplicação e upsert (ex: "2155" ou "2155__2/3") */
+  /** Chave determinística para deduplicação e upsert (ex: "2155" ou "2155__2/3" ou "tit_3283") */
   canonicalKey: string;
   /** Número bruto da fatura (ex: "2155") */
   invoiceNumberRaw: string;
@@ -30,8 +30,20 @@ export interface AtuaReceivableTitle {
   dueDate: string;
   /** Data de Movimento / Emissão em YYYY-MM-DD (quando presente) */
   issueDate?: string;
+  /** Data efetiva da quitação / pagamento em YYYY-MM-DD (quando pago) */
+  paymentDate?: string;
+  /** Indica se o título consta como quitado / pago no Atua */
+  isPaid?: boolean;
+  /** Valor efetivamente pago (quando quitado) */
+  paidAmount?: number;
   /** Cliente / Pessoa */
   clientName: string;
+  /** CNPJ/CPF do pagador (quando disponível no Excel) */
+  clientCnpj?: string;
+  /** Filial emissora do título no Atua (TRANSCUNHA | TRANSCUNHA FILIAL SP | TRANSCUNHA FILIAL GO) */
+  filialName?: string;
+  /** Código único cd_titulo do Atua (impede colisões de nr_titulo entre filiais/faturas) */
+  atuaTitleCode?: string;
   /** Portador bruto do Atua (ex: "15/BOLETO", "12/DEPOSIT") */
   portador: string;
   /** Modalidade normalizada para Contas a Receber e Planilha */
@@ -392,8 +404,11 @@ function isHeaderOrFooterLine(lineText: string): boolean {
 
 function isTotalLine(lineText: string): boolean {
   const t = lineText.trim();
-  return /^(?:Total|Sub\s*-?\s*Total|Totais|Resumo|Qtde\.?\s*(?:de\s*)?T[íi]tulos)/i.test(t) ||
-    /\bTotal\s+(?:Geral|do\s+Dia|do\s+Vencimento|de\s+T[íi]tulos|Vencidos?|A\s+Vencer)\b/i.test(t);
+  // Captura linhas de totalização/rodapé explícitas ou linhas numéricas puras de resumo (ex: "60 1.153.047,14 0,00 0,00 ...")
+  if (/^(?:Total|Sub\s*-?\s*Total|Totais|Resumo|Qtde\.?\s*(?:de\s*)?T[íi]tulos)/i.test(t)) return true;
+  if (/\bTotal\s+(?:Geral|do\s+Dia|do\s+Vencimento|de\s+T[íi]tulos|Vencidos?|A\s+Vencer)\b/i.test(t)) return true;
+  if (/^\d{1,5}\s+(?:-?\d{1,3}(?:\.\d{3})*,\d{2}\s*){2,}$/.test(t)) return true;
+  return false;
 }
 
 /**
@@ -616,7 +631,14 @@ function parseTitleRow(
     clientName = clientName.replace(/^\d{1,6}\s*[-–]?\s*/, '').trim();
   }
 
-  // Se ainda não temos número da fatura nem cliente minimamente válido, rejeita linha (evita falsos positivos)
+  // Se não há cliente minimamente válido com letras (ex: linha de rodapé/totalizador com contagem + soma monetária), rejeita
+  const cleanClientLetters = clientName.replace(/[^A-Za-zÀ-ÿ]/g, '');
+  if (!cleanClientLetters || cleanClientLetters.length < 3) {
+    // Só aceita sem nome de cliente se houver identificação inequívoca de título (portador + banco ou data de emissão)
+    if (!portador && !bankNumber && !issueDate) {
+      return null;
+    }
+  }
   if (!invoiceRaw && !clientName) return null;
   if (!invoiceRaw) {
     // Fallback determinístico para título sem número de fatura explícito

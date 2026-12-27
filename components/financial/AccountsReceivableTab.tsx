@@ -7,7 +7,7 @@ import type {
   User,
   ReceivableBillingModality
 } from '../../types';
-import { FinancialTransactionStatus } from '../../types';
+import { FinancialTransactionStatus, ShipmentStatus } from '../../types';
 import { isDemoUser } from '../../auth';
 import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
@@ -54,6 +54,7 @@ import {
 } from '../../utils/invoiceExtractionService';
 import {
   areReceivablePartiesCompatible,
+  getAuthoritativeAtuaExcelCutoffDate,
   fetchRemoteReceivablesState,
   saveRemoteReceivablesState,
   uploadReceivableInvoiceAttachment,
@@ -423,13 +424,17 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
       const effectiveDue = normalizeDateToYmd(inv.dueDate) || todayStr;
       const effectiveIssue = normalizeDateToYmd(inv.issueDate) || effectiveDue;
-      const override = resolveReceivableStatusOverride(cteStatusOverrides, inv, inv.shipmentId);
+      const override = resolveReceivableStatusOverride(cteStatusOverrides, inv);
       const status = resolveReceivableDisplayStatus({
         invoice: inv,
         statusOverride: override,
         todayYmd: todayStr,
       });
-      const payDate = resolveReceivablePaymentDate(paymentDates, inv, inv.shipmentId);
+      const payDate = resolveReceivablePaymentDate(paymentDates, inv);
+
+      const effectiveAmount = status === 'Recebido'
+        ? Number(inv.paidAmount && inv.paidAmount > 0 ? inv.paidAmount : inv.amount) || 0
+        : Number(inv.balanceAmount && inv.balanceAmount > 0 ? inv.balanceAmount : inv.amount) || 0;
 
       results.push({
         id: `atua_${dedupId}`,
@@ -440,7 +445,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         dueDate: effectiveDue,
         issueDate: effectiveIssue,
         paymentDate: payDate,
-        receivableAmount: Number(inv.balanceAmount && inv.balanceAmount > 0 ? inv.balanceAmount : inv.amount) || 0,
+        receivableAmount: effectiveAmount,
         status,
         ctes,
         linkedShipments: Array.from(linkedShipmentsMap.values()),
@@ -633,17 +638,19 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
   };
 
-  // Confirmar Importação do Relatório Analítico do Atua (Upsert inteligente 1:N com validação estrita de cliente)
+  // Confirmar Importação do Relatório Analítico / Título de Crédito Detalhado do Atua (Upsert inteligente 1:N com validação estrita de cliente e filial)
   const handleConfirmAtuaImport = async (
     selectedTitles: AtuaReceivableTitle[],
     cteToShipmentIds: Map<string, string[]>,
-    shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string }>
+    shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string; filialName?: string }>
   ) => {
     setIsImportingAtua(true);
     setCloudSyncError(null);
     try {
       const batchRes = upsertAtuaReceivablesBatch({
         currentInvoicesMap: invoicesMap,
+        currentStatusOverrides: cteStatusOverrides,
+        currentPaymentDates: paymentDates,
         titles: selectedTitles,
         cteToShipmentIds,
         shipmentMetaMap,
@@ -652,9 +659,9 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       if (!isDemoUser(currentUser)) {
         const saveRes = await saveRemoteReceivablesState(
           batchRes.nextInvoicesMap,
-          cteStatusOverrides,
+          batchRes.nextStatusOverrides,
           batchRes.deletedKeys,
-          paymentDates
+          batchRes.nextPaymentDates
         );
         if (!saveRes.ok) {
           setCloudSyncError(`Erro ao sincronizar títulos do Atua na nuvem: ${saveRes.error || 'tente novamente'}`);
@@ -662,24 +669,37 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         }
         if (saveRes.state) {
           setInvoicesMap(saveRes.state.invoicesMap);
+          setCteStatusOverrides(saveRes.state.statusOverrides);
+          setPaymentDates(saveRes.state.paymentDates || {});
           safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, saveRes.state.invoicesMap);
+          safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, saveRes.state.statusOverrides);
+          safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, saveRes.state.paymentDates || {});
         } else {
           setInvoicesMap(batchRes.nextInvoicesMap);
+          setCteStatusOverrides(batchRes.nextStatusOverrides);
+          setPaymentDates(batchRes.nextPaymentDates);
           safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, batchRes.nextInvoicesMap);
+          safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, batchRes.nextStatusOverrides);
+          safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, batchRes.nextPaymentDates);
         }
       } else {
         setInvoicesMap(batchRes.nextInvoicesMap);
+        setCteStatusOverrides(batchRes.nextStatusOverrides);
+        setPaymentDates(batchRes.nextPaymentDates);
         safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, batchRes.nextInvoicesMap);
+        safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, batchRes.nextStatusOverrides);
+        safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, batchRes.nextPaymentDates);
         notifyReceivablesUpdated({
           invoicesMap: batchRes.nextInvoicesMap,
-          statusOverrides: cteStatusOverrides,
-          paymentDates,
+          statusOverrides: batchRes.nextStatusOverrides,
+          paymentDates: batchRes.nextPaymentDates,
           updatedAt: new Date().toISOString(),
         });
       }
 
+      const paidInfo = batchRes.paidSyncedCount > 0 ? `, ${batchRes.paidSyncedCount} quitado(s) com data de pagamento` : '';
       setImportSuccessBanner(
-        `Sincronização Atua concluída: ${batchRes.createdCount} novo(s), ${batchRes.updatedCount} atualizado(s) (PDFs existentes preservados) e ${batchRes.linkedShipmentsCount} embarque(s)/CT-e(s) vinculados automaticamente na Planilha.`
+        `Sincronização Atua concluída: ${batchRes.createdCount} novo(s), ${batchRes.updatedCount} atualizado(s)${paidInfo} (PDFs existentes preservados) e ${batchRes.linkedShipmentsCount} embarque(s)/CT-e(s) vinculados automaticamente na Planilha.`
       );
     } finally {
       setIsImportingAtua(false);
@@ -851,11 +871,21 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
 
     if (activeSection === 'all' || activeSection === 'cte') {
+      const atuaExcelCutoffYmd = getAuthoritativeAtuaExcelCutoffDate(invoicesMap);
       filteredCtes.forEach(cte => {
-        // Na visão consolidada "Todos", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N do MESMO cliente
+        // Na visão consolidada "Todos", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N
+        // ou embarques finalizados dentro do corte já coberto pelo Relatório Analítico de Títulos do Atua
         if (activeSection === 'all') {
           const normCtes = extractNormalizedCtes(cte.cteNumber);
+          const shipObj = (shipments || []).find(s => s.id === cte.shipmentId);
+          const coveredByCutoff = Boolean(
+            atuaExcelCutoffYmd &&
+            shipObj?.status === ShipmentStatus.Finalizado &&
+            cte.emissionDate &&
+            cte.emissionDate <= atuaExcelCutoffYmd
+          );
           const isCovered =
+            coveredByCutoff ||
             coveredByAtuaGroup.shipmentIds.has(cte.shipmentId) ||
             normCtes.some(n =>
               coveredByAtuaGroup.cteClientPairs.some(

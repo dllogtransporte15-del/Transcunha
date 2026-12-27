@@ -7,8 +7,10 @@ import HistoryModal from '../components/HistoryModal';
 import AttachmentModal from '../components/AttachmentModal';
 import CargoDetailsModal from '../components/CargoDetailsModal';
 import CancellationReasonChart from '../components/CancellationReasonChart';
-import type { Shipment, Cargo, User, Product, Client, Vehicle, Driver, RiskQueryOption } from '../types';
-import { ShipmentStatus } from '../types';
+import { AtuaCtrcHistoricalImportModal } from '../components/AtuaCtrcHistoricalImportModal';
+import type { Shipment, Cargo, User, Product, Client, Vehicle, Driver, RiskQueryOption, Branch } from '../types';
+import { ShipmentStatus, UserProfile } from '../types';
+import { FileSpreadsheet } from 'lucide-react';
 import { isCteApplicableForStatus, getShipmentCte, getShipmentEffectiveDate, isStayForShipment, findCargoById, findProductForCargo, checkRequiresRiskManagement } from '../utils';
 import { StayRecord } from '../utils/toolStorage';
 import { calculateShipmentExpenses } from '../utils/operationalExpensesCalculator';
@@ -31,12 +33,21 @@ interface ShipmentHistoryPageProps {
   stays?: StayRecord[];
   riskQueryOptions?: RiskQueryOption[];
   onCreateShipment?: (data: any) => Promise<void> | void;
+  branches?: Branch[];
+  onRefreshData?: () => Promise<void> | void;
 }
 
-const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, cargos, drivers, users, currentUser, clients, products, vehicles, onDeleteShipment, onRevertStatus, onDeleteAttachment, onUpdatePrice, onUpdateShipmentData, onUpdateAttachment, stays = [], riskQueryOptions, onCreateShipment }) => {
+const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, cargos, drivers, users, currentUser, clients, products, vehicles, onDeleteShipment, onRevertStatus, onDeleteAttachment, onUpdatePrice, onUpdateShipmentData, onUpdateAttachment, stays = [], riskQueryOptions, onCreateShipment, branches = [], onRefreshData }) => {
   const [activeStatus, setActiveStatus] = useState<ShipmentStatus>(ShipmentStatus.Finalizado);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [isAttachmentModalOpen, setAttachmentModalOpen] = useState(false);
+  const [isAtuaImportModalOpen, setIsAtuaImportModalOpen] = useState(false);
+  const canImportAtuaCtrc = [
+    UserProfile.Desenvolvedor,
+    UserProfile.Admin,
+    UserProfile.Diretor,
+    UserProfile.Financeiro,
+  ].includes(currentUser.profile);
   const [selectedShipment, setSelectedShipment] = useState<Shipment | null>(null);
   const [detailsModalCargo, setDetailsModalCargo] = useState<Cargo | null>(null);
   const [startDate, setStartDate] = useState<string>('');
@@ -188,7 +199,20 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
   return (
     <>
       <Header title="Histórico de Embarques">
-        <CancellationReasonChart data={cancellationReasonData} />
+        <div className="flex flex-wrap items-center gap-3">
+          {canImportAtuaCtrc && (
+            <button
+              type="button"
+              onClick={() => setIsAtuaImportModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 transition-all cursor-pointer active:scale-95 whitespace-nowrap"
+              title="Importar planilha CTRC Detalhado do Atua (.xls / .xlsx) para o Histórico de Embarques, Relatórios e Financeiro"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Importar CTRC Detalhado (Atua)</span>
+            </button>
+          )}
+          <CancellationReasonChart data={cancellationReasonData} />
+        </div>
       </Header>
       <ShipmentHistoryFilter 
         shipments={shipments} 
@@ -317,6 +341,18 @@ const ShipmentHistoryPage: React.FC<ShipmentHistoryPageProps> = ({ shipments, ca
             currentUser={currentUser}
           />
       )}
+
+      <AtuaCtrcHistoricalImportModal
+        isOpen={isAtuaImportModalOpen}
+        onClose={() => setIsAtuaImportModalOpen(false)}
+        clients={clients}
+        products={products}
+        cargos={cargos}
+        shipments={shipments}
+        branches={branches}
+        currentUser={currentUser}
+        onSyncCompleted={onRefreshData}
+      />
     </>
   );
 };

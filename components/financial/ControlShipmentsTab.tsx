@@ -1561,11 +1561,12 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const distKm = calculateRoadDistanceKm(cidadeOrigem, cidadeDestino, routeStr);
       const kmFormatado = distKm > 0 ? `${distKm} km` : (cidadeOrigem !== '-' && cidadeDestino !== '-' ? `${cidadeOrigem} → ${cidadeDestino}` : '-');
 
-      // Sincronização em tempo real com Contas a Receber (Fatura, Boleto, Vencimento e Baixa — suporta 1:1 e 1:N Atua com validação estrita de cliente)
+      // Sincronização em tempo real com Contas a Receber (Fatura, Boleto, Vencimento e Baixa — suporta 1:1 e 1:N Atua com validação estrita de cliente e filial)
       const recRecord = findReceivableRecord(receivablesState.invoicesMap, s.id, realCte, {
         clientName,
         clientCnpj: clientObj?.cnpj,
         expectedAmount: freteBruto,
+        filialName: tcBranch.unitName,
       });
       const resolvedRecDocs = resolveReceivableDocs(recRecord);
       const recStatusOverride = resolveReceivableStatusOverride(receivablesState.statusOverrides, recRecord, s.id);
@@ -1631,7 +1632,11 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         cteHoras: cteNum,
         dataHoraEmissao: emissionDateStr,
         jaFaturado: isJaFaturado ? 'SIM' : 'NÃO',
-        numeroFatura: resolvedRecDocs.faturaPdfUrl && recRecord?.invoiceNumber ? String(recRecord.invoiceNumber).trim() : '-',
+        numeroFatura:
+          recRecord?.invoiceNumber &&
+          (resolvedRecDocs.faturaPdfUrl || (recRecord.atuaReportType && recRecord.atuaReportType !== 'manual'))
+            ? String(recRecord.invoiceNumber).trim()
+            : '-',
         dataVencimento: syncedDueDateStr,
         formaPagamento: formaPagamentoCliente,
         dataPagamento: syncedPaymentDateStr,
@@ -3161,12 +3166,12 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                         );
                       }
 
-                      // Coluna Especial: Nº DA FATURA (exibe número somente quando há PDF da Fatura anexado + filtro no cabeçalho + edição inline / re-leitura)
+                      // Coluna Especial: Nº DA FATURA (exibe número quando há PDF da Fatura anexado OU título importado do Atua + filtro no cabeçalho + edição inline / re-leitura)
                       if (col.key === 'numeroFatura') {
                         const fatStr = String(raw || '').trim();
                         const hasFaturaPdf = Boolean(row.faturaFileUrl);
-                        const hasFat = Boolean(hasFaturaPdf && fatStr && fatStr !== '-');
-                        const isEditingThis = hasFaturaPdf && editingFaturaRowId === row.id;
+                        const hasFat = Boolean(fatStr && fatStr !== '-');
+                        const isEditingThis = (hasFaturaPdf || hasFat) && editingFaturaRowId === row.id;
                         const isBusyThis = savingFaturaRowId === row.id || reExtractingFaturaRowId === row.id;
                         const hasAnyPdf = Boolean(row.faturaFileUrl || row.boletoFileUrl);
                         const groupInfo =

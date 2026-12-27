@@ -26,10 +26,15 @@ import { AccountsReceivableTab } from '../components/financial/AccountsReceivabl
 import { FirstResultTab } from '../components/financial/FirstResultTab';
 import { SecondResultTab } from '../components/financial/SecondResultTab';
 import { ThirdResultTab } from '../components/financial/ThirdResultTab';
-import { ControlShipmentsTab } from '../components/financial/ControlShipmentsTab';
+import { ControlShipmentsTab, resolveTranscunhaBranch } from '../components/financial/ControlShipmentsTab';
 import { ControlBankingTab } from '../components/financial/ControlBankingTab';
 import { ControlFiscalTab } from '../components/financial/ControlFiscalTab';
 import { FinancialManagementTab } from '../components/financial/FinancialManagementTab';
+import {
+  ProjectedBalanceReportModal,
+  type ProjectedBalanceBreakdown,
+  type ProjectedBalanceLineItem,
+} from '../components/financial/ProjectedBalanceReportModal';
 
 import { 
   calculateFirstResult, 
@@ -48,6 +53,23 @@ import {
   subscribeToTreasuryConfig,
   type TreasuryManagementConfig,
 } from '../services/treasuryManagementService';
+import {
+  fetchRemoteReceivablesState,
+  getLocalReceivablesState,
+  subscribeToReceivablesUpdates,
+  findReceivableRecord,
+  resolveReceivableControlStatus,
+  resolveReceivableStatusOverride,
+  resolveReceivablePaymentDate,
+  isGroupedAtuaReceivable,
+  getReceivableRecordCtes,
+  getAuthoritativeAtuaExcelCutoffDate,
+  areReceivablePartiesCompatible,
+  extractNormalizedCtes,
+  getLocalTodayYmd,
+  normalizeDateToYmd,
+  type ReceivablesCloudState,
+} from '../services/receivablesCloudService';
 
 interface FinancialPageProps {
   shipments: Shipment[];
@@ -132,6 +154,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
   const [treasuryConfig, setTreasuryConfig] = useState<TreasuryManagementConfig>(() =>
     getLocalTreasuryConfig()
   );
+  // Estado em tempo real de Contas a Receber (Supabase id=895)
+  const [receivablesState, setReceivablesState] = useState<ReceivablesCloudState>(() =>
+    isDemo ? { invoicesMap: {}, statusOverrides: {}, paymentDates: {} } : getLocalReceivablesState()
+  );
+  // Modal do Relatório Analítico do Saldo Projetado
+  const [isProjectedReportOpen, setIsProjectedReportOpen] = useState(false);
 
   useEffect(() => {
     if (isDemo) return;
@@ -140,6 +168,30 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       fetchTreasuryConfig().then(setTreasuryConfig);
     });
     return unsub;
+  }, [isDemo]);
+
+  useEffect(() => {
+    if (isDemo) return;
+    let active = true;
+    fetchRemoteReceivablesState().then(res => {
+      if (active && res.ok && res.state) {
+        setReceivablesState(res.state);
+      }
+    });
+    const unsub = subscribeToReceivablesUpdates((incoming) => {
+      if (!active) return;
+      if (incoming) {
+        setReceivablesState(incoming);
+      } else {
+        fetchRemoteReceivablesState().then(res => {
+          if (active && res.ok && res.state) setReceivablesState(res.state);
+        });
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [isDemo]);
 
   // State: Transactions
@@ -560,13 +612,53 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     return getStandardPeriodRange(summaryPeriod, summaryCustomStart, summaryCustomEnd);
   }, [summaryPeriod, summaryCustomStart, summaryCustomEnd]);
 
-  // High level Financial KPIs
+  // High level Financial KPIs + Auditoria Analítica completa para o Relatório do Saldo Projetado
   const summaryKpis = useMemo(() => {
-    const treasuryBankTotal = isDemo
-      ? 0
-      : (treasuryConfig.bankAccounts || []).reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
-    const legacyBankTotal = bankAccounts.reduce((sum, a) => sum + (a.active ? a.currentBalance : 0), 0);
+    const bankItems: ProjectedBalanceLineItem[] = [];
+    const receivableItems: ProjectedBalanceLineItem[] = [];
+    const payableItems: ProjectedBalanceLineItem[] = [];
+    const receivedItems: ProjectedBalanceLineItem[] = [];
+    const paidItems: ProjectedBalanceLineItem[] = [];
+    const futureReceivableItems: ProjectedBalanceLineItem[] = [];
+
+    const todayYmd = getLocalTodayYmd();
+
+    const treasuryBanks = isDemo ? [] : (treasuryConfig.bankAccounts || []);
+    const treasuryBankTotal = treasuryBanks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    const activeLegacyBanks = isDemo ? [] : bankAccounts.filter(a => a.active);
+    const legacyBankTotal = activeLegacyBanks.reduce((sum, a) => sum + (Number(a.currentBalance) || 0), 0);
+    const useTreasuryBanks = treasuryBankTotal !== 0 || treasuryBanks.length > 0;
     const totalBankBalance = treasuryBankTotal !== 0 ? treasuryBankTotal : legacyBankTotal;
+
+    if (useTreasuryBanks && treasuryBanks.length > 0) {
+      for (const b of treasuryBanks) {
+        bankItems.push({
+          id: `bank_${b.id}`,
+          group: 'bank',
+          category: 'Conta Bancária (Tesouraria)',
+          document: b.bankName || b.name,
+          party: b.name,
+          description: b.lastStatementDate ? `Último extrato: ${b.lastStatementDate}` : 'Saldo configurado em Tesouraria',
+          date: b.lastStatementDate || todayYmd,
+          status: 'Ativa',
+          amount: Number(b.balance) || 0,
+        });
+      }
+    } else {
+      for (const a of activeLegacyBanks) {
+        bankItems.push({
+          id: `bank_${a.id}`,
+          group: 'bank',
+          category: 'Conta Bancária',
+          document: a.bankName || a.name,
+          party: a.name,
+          description: a.accountNumber ? `Ag ${a.agency || '-'} / CC ${a.accountNumber}` : 'Conta bancária',
+          date: todayYmd,
+          status: 'Ativa',
+          amount: Number(a.currentBalance) || 0,
+        });
+      }
+    }
 
     const isInSummaryRange = (dateStr?: string | null) => {
       if (!summaryDateRange.startDate && !summaryDateRange.endDate) return true;
@@ -578,16 +670,108 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     };
 
     const cargoMap = new Map(cargos.map(c => [c.id, c]));
-    let cteReceivableOverrides: Record<string, string> = {};
-    try {
-      const savedOverrides = localStorage.getItem('transcunha_cte_receivables_status_v1');
-      if (savedOverrides) cteReceivableOverrides = JSON.parse(savedOverrides);
-    } catch {}
+    const clientMap = new Map(clients.map(c => [c.id, c]));
 
-    // 1. A RECEBER: Todo Frete Empresa faturado (CT-e emitido e não cancelado/recebido) + lançamentos manuais a receber
+    const invoicesMap = isDemo ? {} : (receivablesState.invoicesMap || {});
+    const statusOverrides = isDemo ? {} : (receivablesState.statusOverrides || {});
+    const paymentDates = isDemo ? {} : (receivablesState.paymentDates || {});
+
+    // 1A. A RECEBER / RECEBIDO — Títulos Agrupados / Importados do Atua (1:N e Excel título_credito_detalhado)
     let billedCompanyFreightReceivable = 0;
     let receivedCompanyFreight = 0;
-    // 2. A PAGAR (parte 1): Todos os Fretes Motorista dos embarques faturados (não cancelados)
+    let futureReceivablesOutsidePeriod = 0;
+    const countedGroupedIds = new Set<string>();
+    const coveredShipmentIds = new Set<string>();
+    const coveredCteClientPairs: Array<{ cte: string; clientName?: string; clientCnpj?: string }> = [];
+    const atuaExcelCutoffYmd = getAuthoritativeAtuaExcelCutoffDate(invoicesMap);
+
+    for (const [mapKey, rec] of Object.entries(invoicesMap)) {
+      if (!rec || !isGroupedAtuaReceivable(rec)) continue;
+      const grpId = rec.id || mapKey;
+      if (countedGroupedIds.has(grpId)) continue;
+      countedGroupedIds.add(grpId);
+
+      const recCtes = getReceivableRecordCtes(rec);
+      recCtes.forEach(c =>
+        coveredCteClientPairs.push({ cte: c, clientName: rec.clientName, clientCnpj: rec.clientCnpj })
+      );
+      if (Array.isArray(rec.shipmentIds)) {
+        rec.shipmentIds.forEach(sid => coveredShipmentIds.add(sid));
+      }
+      if (rec.shipmentId) coveredShipmentIds.add(rec.shipmentId);
+
+      const override = resolveReceivableStatusOverride(statusOverrides, rec);
+      const controlStatus = resolveReceivableControlStatus({
+        invoice: rec,
+        statusOverride: override,
+        todayYmd,
+      });
+      const isReceived = controlStatus === 'RECEBIDO';
+      const payDateYmd = normalizeDateToYmd(resolveReceivablePaymentDate(paymentDates, rec));
+      const dueYmd = normalizeDateToYmd(rec.dueDate) || normalizeDateToYmd(rec.issueDate) || '';
+      const issueYmd = normalizeDateToYmd(rec.issueDate) || '';
+      const refDate = isReceived ? (payDateYmd || dueYmd) : dueYmd;
+      const amt = isReceived
+        ? Number(rec.paidAmount && rec.paidAmount > 0 ? rec.paidAmount : rec.amount) || 0
+        : Number(rec.balanceAmount && rec.balanceAmount > 0 ? rec.balanceAmount : rec.amount) || 0;
+      if (amt <= 0) continue;
+
+      const ctesDesc =
+        recCtes.length > 1
+          ? `${recCtes.length} CT-es (${recCtes.slice(0, 4).join(', ')}${recCtes.length > 4 ? '...' : ''})`
+          : recCtes.length === 1
+          ? `CT-e ${recCtes[0]}`
+          : 'Título Atua';
+
+      if (isReceived) {
+        if (isInSummaryRange(refDate)) {
+          receivedCompanyFreight += amt;
+          receivedItems.push({
+            id: `rec_paid_${grpId}`,
+            group: 'received',
+            category: 'Fatura / Boleto Atua',
+            document: rec.invoiceNumber || grpId,
+            party: rec.clientName || 'Cliente',
+            description: ctesDesc,
+            date: refDate,
+            status: 'Recebido',
+            amount: amt,
+          });
+        }
+      } else {
+        // Consistente com Contas a Receber e o Relatório Analítico do Atua (Movimento >= 01/01):
+        // inclui títulos em aberto cujo vencimento OU emissão/movimento esteja dentro do período filtrado.
+        if (isInSummaryRange(refDate) || (issueYmd && isInSummaryRange(issueYmd))) {
+          billedCompanyFreightReceivable += amt;
+          receivableItems.push({
+            id: `rec_open_${grpId}`,
+            group: 'receivable',
+            category: controlStatus === 'VENCIDO' ? 'Faturas / Boletos Vencidos' : 'Faturas / Boletos a Vencer',
+            document: rec.invoiceNumber || grpId,
+            party: rec.clientName || 'Cliente',
+            description: ctesDesc,
+            date: refDate,
+            status: controlStatus === 'VENCIDO' ? 'Vencido' : 'A Receber',
+            amount: amt,
+          });
+        } else if (summaryDateRange.endDate && refDate && refDate > summaryDateRange.endDate) {
+          futureReceivablesOutsidePeriod += amt;
+          futureReceivableItems.push({
+            id: `rec_future_${grpId}`,
+            group: 'future_receivable',
+            category: 'Faturas / Boletos (Venc. Futuro)',
+            document: rec.invoiceNumber || grpId,
+            party: rec.clientName || 'Cliente',
+            description: ctesDesc,
+            date: refDate,
+            status: 'A Vencer (Futuro)',
+            amount: amt,
+          });
+        }
+      }
+    }
+
+    // 1B. CT-es de Embarques não cobertos por título pai 1:N + 2A. Fretes de Motoristas
     let driverFreightPayable = 0;
     let driverFreightPaid = 0;
 
@@ -596,33 +780,115 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       const cteVal = getShipmentCte(s);
       const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
       if (!hasCte && !isShipmentFaturado(s)) continue;
-      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0];
-      if (!isInSummaryRange(sDate)) continue;
 
+      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0] || '';
       const cargo = cargoMap.get(s.cargoId);
+      const clientObj = cargo?.clientId ? clientMap.get(cargo.clientId) : undefined;
+      const clientName =
+        (s.documents as any)?.cte_tomador ||
+        clientObj?.nomeFantasia ||
+        clientObj?.razaoSocial ||
+        'Cliente Tomador';
+      const tcBranch = resolveTranscunhaBranch(s, cargo, undefined, branches);
+
       const ton = Number(s.shipmentTonnage) || 0;
       const companyRate = s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0;
       const companyFreightTotal = (s.realProfitData?.companyFreight && s.realProfitData.companyFreight > 0)
         ? Number(s.realProfitData.companyFreight)
         : (companyRate > 0 ? companyRate * ton : (Number(s.driverFreightValue) || 0) * 1.15);
 
-      const overrideStatus = cteReceivableOverrides[s.id];
-      const isReceivablePaid =
-        overrideStatus === 'Recebido' ||
-        (s.status === ShipmentStatus.Finalizado && overrideStatus !== 'Pendente' && overrideStatus !== 'Atrasado');
+      // Verifica se o embarque/CT-e já foi contabilizado em um título agrupado Atua (evita duplicidade)
+      const normCtes = extractNormalizedCtes(cteVal);
+      const coveredByAuthoritativeCutoff = Boolean(
+        atuaExcelCutoffYmd &&
+        s.status === ShipmentStatus.Finalizado &&
+        sDate &&
+        sDate <= atuaExcelCutoffYmd
+      );
+      const alreadyCoveredByGroup =
+        coveredByAuthoritativeCutoff ||
+        coveredShipmentIds.has(s.id) ||
+        normCtes.some(n =>
+          coveredCteClientPairs.some(
+            p => p.cte === n && areReceivablePartiesCompatible(p.clientName, p.clientCnpj, clientName, clientObj?.cnpj)
+          )
+        );
 
-      if (!isReceivablePaid) {
-        billedCompanyFreightReceivable += companyFreightTotal;
-      } else {
-        receivedCompanyFreight += companyFreightTotal;
+      if (!alreadyCoveredByGroup && companyFreightTotal > 0) {
+        const recRecord = findReceivableRecord(invoicesMap, s.id, cteVal, {
+          clientName,
+          clientCnpj: clientObj?.cnpj,
+          expectedAmount: companyFreightTotal,
+          filialName: tcBranch.unitName,
+        });
+        const overrideStatus = resolveReceivableStatusOverride(statusOverrides, recRecord, s.id);
+        const controlStatus = resolveReceivableControlStatus({
+          invoice: recRecord,
+          statusOverride: overrideStatus,
+          todayYmd,
+        });
+        const isReceivablePaid = controlStatus === 'RECEBIDO';
+        const payDateYmd = normalizeDateToYmd(resolveReceivablePaymentDate(paymentDates, recRecord, s.id));
+        const dueYmd = normalizeDateToYmd(recRecord?.dueDate) || sDate;
+        const refDate = isReceivablePaid ? (payDateYmd || dueYmd || sDate) : (dueYmd || sDate);
+        const amt = recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : companyFreightTotal;
+
+        if (isReceivablePaid) {
+          if (isInSummaryRange(refDate)) {
+            receivedCompanyFreight += amt;
+            receivedItems.push({
+              id: `cte_paid_${s.id}`,
+              group: 'received',
+              category: 'CT-e Recebido',
+              document: recRecord?.invoiceNumber ? `${recRecord.invoiceNumber} (CT-e ${cteVal})` : `CT-e ${cteVal}`,
+              party: clientName,
+              description: `${cargo?.origin || '-'} → ${cargo?.destination || '-'}`,
+              date: refDate,
+              status: 'Recebido',
+              amount: amt,
+            });
+          }
+        } else {
+          if (isInSummaryRange(refDate) || (sDate && isInSummaryRange(sDate))) {
+            billedCompanyFreightReceivable += amt;
+            receivableItems.push({
+              id: `cte_open_${s.id}`,
+              group: 'receivable',
+              category: controlStatus === 'VENCIDO' ? 'CT-es Vencidos (sem baixa)' : 'CT-es a Receber (em aberto)',
+              document: recRecord?.invoiceNumber ? `${recRecord.invoiceNumber} (CT-e ${cteVal})` : `CT-e ${cteVal}`,
+              party: clientName,
+              description: `${cargo?.origin || '-'} → ${cargo?.destination || '-'}`,
+              date: refDate,
+              status: controlStatus === 'VENCIDO' ? 'Vencido' : 'A Receber',
+              amount: amt,
+            });
+          } else if (summaryDateRange.endDate && refDate && refDate > summaryDateRange.endDate) {
+            futureReceivablesOutsidePeriod += amt;
+            futureReceivableItems.push({
+              id: `cte_future_${s.id}`,
+              group: 'future_receivable',
+              category: 'CT-es a Receber (Venc. Futuro)',
+              document: recRecord?.invoiceNumber ? `${recRecord.invoiceNumber} (CT-e ${cteVal})` : `CT-e ${cteVal}`,
+              party: clientName,
+              description: `${cargo?.origin || '-'} → ${cargo?.destination || '-'}`,
+              date: refDate,
+              status: 'A Vencer (Futuro)',
+              amount: amt,
+            });
+          }
+        }
       }
+
+      // 2A. Fretes Motoristas (A Pagar vs Pago) — somente dentro do período filtrado
+      if (!isInSummaryRange(sDate)) continue;
 
       const driverRate = s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0;
       const driverFreightTotal = (s.driverFreightValue && Number(s.driverFreightValue) > 0)
         ? Number(s.driverFreightValue)
         : (driverRate > 0 ? driverRate * ton : 0);
 
-      // Verifica comprovantes anexados de Adiantamento e Saldo para abater valores já pagos do "A Pagar"
+      if (driverFreightTotal <= 0) continue;
+
       const docs: any = s.documents || {};
       const hasDoc = (val: any) => Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim() !== '');
       const hasAdvanceProof = Boolean(
@@ -631,7 +897,6 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         hasDoc(docs['Comprovante Adiantamento'])
       );
       const hasBalanceProof = Boolean(
-        s.status === ShipmentStatus.Finalizado ||
         Boolean((s as any).balancePaymentReceiptUrl) ||
         hasDoc(docs['Comprovante de Pagamento de Saldo']) ||
         hasDoc(docs['Comprovante de Saldo']) ||
@@ -640,62 +905,196 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       );
 
       let remainingDriverPayable = driverFreightTotal;
-      if (driverFreightTotal > 0) {
-        if (isShipment100PercentAdvance(s)) {
-          if (hasAdvanceProof || hasBalanceProof) {
-            remainingDriverPayable = 0;
-          }
-        } else if (hasAdvanceProof && hasBalanceProof) {
+      // Regra consistente com Contas a Pagar: embarque Finalizado está integralmente liquidado (0 a pagar)
+      if (s.status === ShipmentStatus.Finalizado) {
+        remainingDriverPayable = 0;
+      } else if (isShipment100PercentAdvance(s)) {
+        if (hasAdvanceProof || hasBalanceProof) {
           remainingDriverPayable = 0;
-        } else if (hasAdvanceProof) {
-          const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
-          const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
-          const paidAdvance = (s.advanceValue && Number(s.advanceValue) > 0)
-            ? Number(s.advanceValue)
-            : (pixInfo.advancePix > 0 ? pixInfo.advancePix : Number((driverFreightTotal * (advPct / 100)).toFixed(2)));
-          remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidAdvance)).toFixed(2)));
-        } else if (hasBalanceProof) {
-          const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
-          const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
-          const paidBalance = pixInfo.balancePix > 0
-            ? pixInfo.balancePix
-            : Number((driverFreightTotal * ((100 - advPct) / 100)).toFixed(2));
-          remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidBalance)).toFixed(2)));
         }
+      } else if (hasAdvanceProof && hasBalanceProof) {
+        remainingDriverPayable = 0;
+      } else if (hasAdvanceProof) {
+        const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
+        const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
+        const paidAdvance = (s.advanceValue && Number(s.advanceValue) > 0)
+          ? Number(s.advanceValue)
+          : (pixInfo.advancePix > 0 ? pixInfo.advancePix : Number((driverFreightTotal * (advPct / 100)).toFixed(2)));
+        remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidAdvance)).toFixed(2)));
+      } else if (hasBalanceProof) {
+        const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
+        const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
+        const paidBalance = pixInfo.balancePix > 0
+          ? pixInfo.balancePix
+          : Number((driverFreightTotal * ((100 - advPct) / 100)).toFixed(2));
+        remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidBalance)).toFixed(2)));
       }
 
-      driverFreightPayable += remainingDriverPayable;
-      driverFreightPaid += Math.max(0, Number((driverFreightTotal - remainingDriverPayable).toFixed(2)));
+      const paidPortion = Math.max(0, Number((driverFreightTotal - remainingDriverPayable).toFixed(2)));
+      if (remainingDriverPayable > 0) {
+        driverFreightPayable += remainingDriverPayable;
+        payableItems.push({
+          id: `pay_drv_${s.id}`,
+          group: 'payable',
+          category: 'Fretes de Motoristas (em aberto)',
+          document: `CT-e ${cteVal}`,
+          party: s.driverName || 'Motorista',
+          description: `Embarque ${s.id} (${s.status}) • Placa ${s.horsePlate || '-'}`,
+          date: sDate,
+          status: s.status,
+          amount: remainingDriverPayable,
+        });
+      }
+      if (paidPortion > 0) {
+        driverFreightPaid += paidPortion;
+        paidItems.push({
+          id: `paid_drv_${s.id}`,
+          group: 'paid',
+          category: 'Fretes de Motoristas (pagos)',
+          document: `CT-e ${cteVal}`,
+          party: s.driverName || 'Motorista',
+          description: `Embarque ${s.id} • Placa ${s.horsePlate || '-'}`,
+          date: sDate,
+          status: 'Pago',
+          amount: paidPortion,
+        });
+      }
     }
 
-    const manualReceivables = transactions
-      .filter(t => t.type === 'receivable' && !t.id.startsWith('tx_rec_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && t.status !== FinancialTransactionStatus.Recebido && isInSummaryRange(t.dueDate || t.paymentDate || t.createdAt))
-      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+    // 1C. Recebíveis Manuais
+    let manualReceivables = 0;
+    let manualReceived = 0;
+    for (const t of transactions) {
+      if (t.type !== 'receivable' || t.id.startsWith('tx_rec_ship_') || t.status === FinancialTransactionStatus.Cancelado) continue;
+      const amt = Number(t.amount) || 0;
+      if (amt <= 0) continue;
+      const isPaidTx = t.status === FinancialTransactionStatus.Pago || t.status === FinancialTransactionStatus.Recebido;
+      const dt = isPaidTx ? (t.paymentDate || t.dueDate || t.createdAt) : (t.dueDate || t.paymentDate || t.createdAt);
+      if (!isInSummaryRange(dt)) continue;
 
-    const manualReceived = transactions
-      .filter(t => t.type === 'receivable' && !t.id.startsWith('tx_rec_ship_') && (t.status === FinancialTransactionStatus.Pago || t.status === FinancialTransactionStatus.Recebido) && isInSummaryRange(t.paymentDate || t.dueDate || t.createdAt))
-      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      if (isPaidTx) {
+        manualReceived += amt;
+        receivedItems.push({
+          id: `man_rec_paid_${t.id}`,
+          group: 'received',
+          category: 'Recebível Manual',
+          document: t.documentNumber || 'Avulso',
+          party: t.supplierOrClientName || 'Cliente',
+          description: t.description || t.category || 'Recebimento',
+          date: String(dt || '').slice(0, 10),
+          status: 'Recebido',
+          amount: amt,
+        });
+      } else {
+        manualReceivables += amt;
+        receivableItems.push({
+          id: `man_rec_open_${t.id}`,
+          group: 'receivable',
+          category: 'Recebíveis Manuais / Avulsos',
+          document: t.documentNumber || 'Avulso',
+          party: t.supplierOrClientName || 'Cliente',
+          description: t.description || t.category || 'Recebível',
+          date: String(dt || '').slice(0, 10),
+          status: dt && String(dt).slice(0, 10) < todayYmd ? 'Vencido' : 'A Receber',
+          amount: amt,
+        });
+      }
+    }
 
     const pendingReceivables = billedCompanyFreightReceivable + manualReceivables;
     const totalReceived = receivedCompanyFreight + manualReceived;
 
-    // 2. A PAGAR (parte 2): Todas as demais contas do Contas a Pagar (lançamentos avulsos/tributos, Notas Fiscais e Folha de Pagamento)
-    const manualAndTaxPayables = transactions
-      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && t.status !== FinancialTransactionStatus.Pago && !t.receiptFileUrl && isInSummaryRange(t.dueDate || t.paymentDate || t.createdAt))
-      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+    // 2B. Lançamentos Manuais / Guias de Tributos a Pagar
+    let manualAndTaxPayables = 0;
+    let manualAndTaxPaid = 0;
+    for (const t of transactions) {
+      if (t.type !== 'payable' || t.id.startsWith('tx_pay_ship_') || t.status === FinancialTransactionStatus.Cancelado) continue;
+      const amt = Number(t.amount) || 0;
+      if (amt <= 0) continue;
+      const isPaidTx = t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl);
+      const dt = isPaidTx ? (t.paymentDate || t.dueDate || t.createdAt) : (t.dueDate || t.paymentDate || t.createdAt);
+      if (!isInSummaryRange(dt)) continue;
 
-    const manualAndTaxPaid = transactions
-      .filter(t => t.type === 'payable' && !t.id.startsWith('tx_pay_ship_') && t.status !== FinancialTransactionStatus.Cancelado && (t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl)) && isInSummaryRange(t.paymentDate || t.dueDate || t.createdAt))
-      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      const isTax = Boolean(
+        t.taxType ||
+          /imposto|tributo|darf|gnre|dare|icms|pis|cofins|irpj|csll|fgts|inss|dctfweb|guia/i.test(
+            `${t.category || ''} ${t.description || ''}`
+          )
+      );
+      const catLabel = isTax ? 'Guias de Impostos / Tributos' : (t.category || 'Contas a Pagar Avulsas');
 
-    const pendingInvoicesPayable = invoices
-      .filter(inv => inv.status !== 'Pago' && inv.status !== 'Cancelado' && !(inv as any).receiptFileUrl && isInSummaryRange(inv.dueDate || inv.issueDate || inv.createdAt))
-      .reduce((sum, inv) => sum + (Number(inv.payableAmount ?? inv.totalAmount) || 0), 0);
+      if (isPaidTx) {
+        manualAndTaxPaid += amt;
+        paidItems.push({
+          id: `paid_tx_${t.id}`,
+          group: 'paid',
+          category: catLabel,
+          document: t.documentNumber || 'Lançamento',
+          party: t.supplierOrClientName || 'Fornecedor',
+          description: t.description || catLabel,
+          date: String(dt || '').slice(0, 10),
+          status: 'Pago',
+          amount: amt,
+        });
+      } else {
+        manualAndTaxPayables += amt;
+        payableItems.push({
+          id: `pay_tx_${t.id}`,
+          group: 'payable',
+          category: catLabel,
+          document: t.documentNumber || 'Lançamento',
+          party: t.supplierOrClientName || 'Fornecedor',
+          description: t.description || catLabel,
+          date: String(dt || '').slice(0, 10),
+          status: dt && String(dt).slice(0, 10) < todayYmd ? 'Vencido' : 'Pendente',
+          amount: amt,
+        });
+      }
+    }
 
-    const paidInvoices = invoices
-      .filter(inv => inv.status !== 'Cancelado' && (inv.status === 'Pago' || Boolean((inv as any).receiptFileUrl)) && isInSummaryRange((inv as any).paymentDate || inv.dueDate || inv.issueDate || inv.createdAt))
-      .reduce((sum, inv) => sum + (Number(inv.payableAmount ?? inv.totalAmount) || 0), 0);
+    // 2C. Notas Fiscais (Invoices)
+    let pendingInvoicesPayable = 0;
+    let paidInvoices = 0;
+    for (const inv of invoices) {
+      if (!inv || inv.status === 'Cancelado' || inv.status === 'Somente Volume') continue;
+      const amt = Number(inv.payableAmount ?? inv.totalAmount) || 0;
+      if (amt <= 0) continue;
+      const isPaidInv = inv.status === 'Pago' || Boolean((inv as any).receiptFileUrl);
+      const dt = isPaidInv
+        ? ((inv as any).paymentDate || inv.dueDate || inv.issueDate || inv.createdAt)
+        : (inv.dueDate || inv.issueDate || inv.createdAt);
+      if (!isInSummaryRange(dt)) continue;
 
+      if (isPaidInv) {
+        paidInvoices += amt;
+        paidItems.push({
+          id: `paid_inv_${inv.id}`,
+          group: 'paid',
+          category: 'Notas Fiscais / Despesas',
+          document: inv.invoiceNumber ? `NF ${inv.invoiceNumber}` : 'NF',
+          party: inv.supplierName || 'Fornecedor',
+          description: `${inv.costCenterName || ''} ${inv.costTypeName ? `• ${inv.costTypeName}` : ''}`.trim() || inv.description || 'Nota Fiscal',
+          date: String(dt || '').slice(0, 10),
+          status: 'Pago',
+          amount: amt,
+        });
+      } else {
+        pendingInvoicesPayable += amt;
+        payableItems.push({
+          id: `pay_inv_${inv.id}`,
+          group: 'payable',
+          category: 'Notas Fiscais a Pagar',
+          document: inv.invoiceNumber ? `NF ${inv.invoiceNumber}` : 'NF',
+          party: inv.supplierName || 'Fornecedor',
+          description: `${inv.costCenterName || ''} ${inv.costTypeName ? `• ${inv.costTypeName}` : ''}`.trim() || inv.description || 'Nota Fiscal',
+          date: String(dt || '').slice(0, 10),
+          status: dt && String(dt).slice(0, 10) < todayYmd ? 'Vencido' : 'Pendente',
+          amount: amt,
+        });
+      }
+    }
+
+    // 2D. Folha de Pagamento e Vales
     let payrollPayable = 0;
     let payrollPaid = 0;
     try {
@@ -704,6 +1103,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         return raw ? JSON.parse(raw) : fallback;
       };
 
+      const userNameMap = new Map(users.map(u => [u.id, u.name]));
       const excludedUsers = new Set<string>(readJson('transcunha_payroll_excluded_users', []));
       const payrollDocs: Record<string, any> = readJson('transcunha_payroll_docs_v2', {});
       const startYm = summaryDateRange.startDate ? summaryDateRange.startDate.slice(0, 7) : null;
@@ -723,34 +1123,73 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         return Boolean(doc?.isPaid || doc?.isCompleted || doc?.receiptFileUrl);
       };
 
-      const accumulateUserMap = (key: string) => {
+      const accumulateUserMap = (key: string, label: string) => {
         const parsed = readJson(key, {});
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
         for (const [userId, v] of Object.entries(parsed)) {
           if (excludedUsers.has(userId)) continue;
           const val = Number(v) || 0;
+          if (val <= 0) continue;
+          const uName = userNameMap.get(userId) || userId;
           if (isUserPayrollPaid(userId, refMonthKey)) {
             payrollPaid += val;
+            paidItems.push({
+              id: `paid_pay_${key}_${userId}`,
+              group: 'paid',
+              category: 'Folha de Pagamento',
+              document: `Ref ${refMonthKey}`,
+              party: uName,
+              description: label,
+              date: `${refMonthKey}-05`,
+              status: 'Pago',
+              amount: val,
+            });
           } else {
             payrollPayable += val;
+            payableItems.push({
+              id: `pay_pay_${key}_${userId}`,
+              group: 'payable',
+              category: 'Folha de Pagamento / Comissões',
+              document: `Ref ${refMonthKey}`,
+              party: uName,
+              description: label,
+              date: `${refMonthKey}-05`,
+              status: 'Pendente',
+              amount: val,
+            });
           }
         }
       };
 
-      accumulateUserMap('transcunha_payroll_salaries');
-      accumulateUserMap('transcunha_payroll_commissions');
-      accumulateUserMap('transcunha_payroll_taxes');
+      accumulateUserMap('transcunha_payroll_salaries', 'Salário Fixo');
+      accumulateUserMap('transcunha_payroll_commissions', 'Comissão');
+      accumulateUserMap('transcunha_payroll_taxes', 'Encargos / Tributos CLT');
 
       const advanceItems = readJson('transcunha_payroll_advance_items_v1', []);
       if (Array.isArray(advanceItems)) {
         for (const item of advanceItems) {
           if (!item) continue;
           if (item.userId && excludedUsers.has(item.userId)) continue;
+          const uName = (item.userId && userNameMap.get(item.userId)) || item.userId || 'Colaborador';
 
           if (item.receiptFileUrl) {
             const mk = item.startMonthKey || (item.issueDate ? String(item.issueDate).slice(0, 7) : refMonthKey);
             if (isMonthInRange(mk) || isInSummaryRange(item.issueDate)) {
-              payrollPaid += Number(item.amount ?? item.value) || 0;
+              const val = Number(item.amount ?? item.value) || 0;
+              if (val > 0) {
+                payrollPaid += val;
+                paidItems.push({
+                  id: `paid_vale_${item.id || mk}`,
+                  group: 'paid',
+                  category: 'Vales / Adiantamento Salarial',
+                  document: `Vale ${mk}`,
+                  party: uName,
+                  description: item.description || 'Vale Salarial',
+                  date: item.issueDate || `${mk}-05`,
+                  status: 'Pago',
+                  amount: val,
+                });
+              }
             }
             continue;
           }
@@ -761,40 +1200,105 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               const mk = inst.monthKey || item.startMonthKey || refMonthKey;
               if (!isMonthInRange(mk)) continue;
               const val = Number(inst.amount) || 0;
+              if (val <= 0) continue;
               if (inst.isSettled || (item.userId && isUserPayrollPaid(item.userId, mk))) {
                 payrollPaid += val;
               } else {
                 payrollPayable += val;
+                payableItems.push({
+                  id: `pay_vale_${item.id}_${inst.installmentNumber}`,
+                  group: 'payable',
+                  category: 'Folha de Pagamento / Vales',
+                  document: `Parc ${inst.installmentNumber}/${inst.totalInstallments}`,
+                  party: uName,
+                  description: item.description || 'Vale Salarial',
+                  date: `${mk}-05`,
+                  status: 'Pendente',
+                  amount: val,
+                });
               }
             }
           } else {
             const mk = item.startMonthKey || (item.issueDate ? String(item.issueDate).slice(0, 7) : refMonthKey);
             if (!isMonthInRange(mk)) continue;
             const val = Number(item.amount ?? item.value) || 0;
+            if (val <= 0) continue;
             if (item.userId && isUserPayrollPaid(item.userId, mk)) {
               payrollPaid += val;
             } else {
               payrollPayable += val;
+              payableItems.push({
+                id: `pay_vale_${item.id || mk}`,
+                group: 'payable',
+                category: 'Folha de Pagamento / Vales',
+                document: `Vale ${mk}`,
+                party: uName,
+                description: item.description || 'Vale Salarial',
+                date: item.issueDate || `${mk}-05`,
+                status: 'Pendente',
+                amount: val,
+              });
             }
           }
         }
       }
     } catch {}
 
-    const pendingPayables = driverFreightPayable + manualAndTaxPayables + pendingInvoicesPayable + payrollPayable;
-    const totalPaid = driverFreightPaid + manualAndTaxPaid + paidInvoices + payrollPaid;
+    const pendingPayables = Number((driverFreightPayable + manualAndTaxPayables + pendingInvoicesPayable + payrollPayable).toFixed(2));
+    const totalPaid = Number((driverFreightPaid + manualAndTaxPaid + paidInvoices + payrollPaid).toFixed(2));
+    const roundedPendingReceivables = Number(pendingReceivables.toFixed(2));
+    const roundedTotalReceived = Number(totalReceived.toFixed(2));
+    const projectedCashBalance = Number((totalBankBalance + roundedPendingReceivables - pendingPayables).toFixed(2));
+    const realizedCashFlow = Number((roundedTotalReceived - totalPaid).toFixed(2));
 
-    const projectedCashBalance = totalBankBalance + pendingReceivables - pendingPayables;
+    const groupTotals = (list: ProjectedBalanceLineItem[]) => {
+      const m = new Map<string, { category: string; count: number; total: number }>();
+      for (const item of list) {
+        const prev = m.get(item.category) || { category: item.category, count: 0, total: 0 };
+        prev.count += 1;
+        prev.total = Number((prev.total + (item.amount || 0)).toFixed(2));
+        m.set(item.category, prev);
+      }
+      return Array.from(m.values());
+    };
+
+    const periodLabel =
+      summaryDateRange.startDate && summaryDateRange.endDate
+        ? `${summaryDateRange.startDate.split('-').reverse().join('/')} até ${summaryDateRange.endDate.split('-').reverse().join('/')}`
+        : 'Todos os períodos';
+
+    const breakdown: ProjectedBalanceBreakdown = {
+      periodLabel,
+      startDate: summaryDateRange.startDate,
+      endDate: summaryDateRange.endDate,
+      totalBankBalance,
+      pendingReceivables: roundedPendingReceivables,
+      totalReceived: roundedTotalReceived,
+      pendingPayables,
+      totalPaid,
+      projectedCashBalance,
+      realizedCashFlow,
+      futureReceivablesOutsidePeriod: Number(futureReceivablesOutsidePeriod.toFixed(2)),
+      receivablesByCategory: groupTotals(receivableItems),
+      payablesByCategory: groupTotals(payableItems),
+      bankItems,
+      receivableItems,
+      payableItems,
+      receivedItems,
+      paidItems,
+      futureReceivableItems,
+    };
 
     return {
       totalBankBalance,
-      pendingReceivables,
-      totalReceived,
+      pendingReceivables: roundedPendingReceivables,
+      totalReceived: roundedTotalReceived,
       pendingPayables,
       totalPaid,
-      projectedCashBalance
+      projectedCashBalance,
+      breakdown,
     };
-  }, [bankAccounts, transactions, shipments, cargos, invoices, summaryDateRange]);
+  }, [bankAccounts, treasuryConfig, receivablesState, transactions, shipments, cargos, clients, branches, users, invoices, summaryDateRange, isDemo]);
 
   // Calculations for 1st, 2nd, and 3rd Results + Control Shipments
   const firstLevelResult = useMemo(() => {
@@ -997,17 +1501,27 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleTabChange('result-3')}
+              onClick={() => {
+                if (!isDemo) setIsProjectedReportOpen(true);
+              }}
               className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
-              title="Abrir 3º Resultado Financeiro"
+              title="Abrir Relatório Analítico do Saldo Projetado (composição detalhada + PDF/Excel)"
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                Saldo Projetado
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center justify-between gap-1 uppercase tracking-wider transition-colors">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  Saldo Projetado
+                </span>
+                <FileText className="w-3 h-3 text-amber-300/80 group-hover:text-amber-200 shrink-0" />
               </span>
-              <span className="text-base sm:text-lg font-black text-amber-400 block mt-0.5">
+              <span className={`text-base sm:text-lg font-black block mt-0.5 ${summaryKpis.projectedCashBalance < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.projectedCashBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
+              {!isDemo && (
+                <span className="text-[10px] font-bold text-amber-300/80 group-hover:text-amber-200 flex items-center gap-1 mt-0.5">
+                  Ver Relatório Analítico →
+                </span>
+              )}
             </button>
             </div>
           </div>
@@ -1211,6 +1725,16 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           />
         )}
       </div>
+
+      {/* Modal do Relatório Analítico do Saldo Projetado */}
+      {!isDemo && (
+        <ProjectedBalanceReportModal
+          isOpen={isProjectedReportOpen}
+          onClose={() => setIsProjectedReportOpen(false)}
+          breakdown={summaryKpis.breakdown}
+          onNavigateTab={(tab) => handleTabChange(tab)}
+        />
+      )}
     </div>
   );
 };

@@ -15,6 +15,9 @@ import { supabase } from '../supabase';
 const STORAGE_EMAILS_KEY = 'transcunha_corporate_emails';
 const STORAGE_CONFIG_KEY = 'transcunha_corporate_email_config';
 const STORAGE_MESSAGES_KEY = 'transcunha_corporate_messages_v1';
+const STORAGE_DELETED_IDS_KEY = 'transcunha_corporate_deleted_ids_v1';
+const STORAGE_TRASHED_IDS_KEY = 'transcunha_corporate_trashed_ids_v1';
+const STORAGE_GOOGLE_ACTIVE_EMAILS_KEY = 'transcunha_google_active_emails_v1';
 const SUPABASE_CORPORATE_EMAIL_RECORD_ID = 891;
 const CORPORATE_EMAIL_REALTIME_CHANNEL = 'transcunha_corporate_email_realtime';
 
@@ -571,6 +574,62 @@ class CorporateEmailService {
     return json;
   }
 
+  getCachedGoogleActiveEmails(): string[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_GOOGLE_ACTIVE_EMAILS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.map(e => String(e).trim().toLowerCase()).filter(Boolean);
+      }
+    } catch {}
+    return [];
+  }
+
+  private saveCachedGoogleActiveEmails(emails: string[]): void {
+    try {
+      const unique = Array.from(new Set(emails.map(e => e.trim().toLowerCase()).filter(Boolean)));
+      localStorage.setItem(STORAGE_GOOGLE_ACTIVE_EMAILS_KEY, JSON.stringify(unique));
+    } catch {}
+  }
+
+  /**
+   * Consulta no Google Workspace Admin API todos os usuários ativos (não suspensos) e seus aliases,
+   * atualizando o cache local de e-mails ativos no Google.
+   */
+  async refreshGoogleActiveEmails(): Promise<string[]> {
+    const adminCreds = this.getGoogleAdminCredentials();
+    const gCreds = this.getGoogleWorkspaceCredentials();
+    const fallbackBase = [gCreds.authEmail, adminCreds.adminEmail]
+      .map(e => (e || '').trim().toLowerCase())
+      .filter(Boolean);
+
+    if (!adminCreds.isConfigured) {
+      return Array.from(new Set([...this.getCachedGoogleActiveEmails(), ...fallbackBase]));
+    }
+
+    try {
+      const res = await this.callGoogleWorkspaceAdminApi({ action: 'list_users' });
+      const activeEmails: string[] = [];
+      for (const u of res?.users || []) {
+        if (u.suspended) continue;
+        if (u.primaryEmail) activeEmails.push(String(u.primaryEmail).trim().toLowerCase());
+        if (Array.isArray(u.aliases)) {
+          for (const al of u.aliases) {
+            if (al) activeEmails.push(String(al).trim().toLowerCase());
+          }
+        }
+      }
+      if (activeEmails.length > 0) {
+        this.saveCachedGoogleActiveEmails(activeEmails);
+        return Array.from(new Set(activeEmails));
+      }
+    } catch {
+      // Mantém cache atual silenciosamente se a API estiver indisponível
+    }
+
+    return Array.from(new Set([...this.getCachedGoogleActiveEmails(), ...fallbackBase]));
+  }
+
   async testGoogleAdminConnection(override?: {
     adminEmail?: string;
     clientEmail?: string;
@@ -582,10 +641,24 @@ class CorporateEmailService {
     users: Array<{ id: string; primaryEmail: string; fullName: string; aliases: string[]; suspended: boolean; isAdmin: boolean }>;
     details: string;
   }> {
-    return this.callGoogleWorkspaceAdminApi({
+    const res = await this.callGoogleWorkspaceAdminApi({
       action: 'test_connection',
       ...(override || {}),
     });
+    const activeEmails: string[] = [];
+    for (const u of res?.users || []) {
+      if (u.suspended) continue;
+      if (u.primaryEmail) activeEmails.push(String(u.primaryEmail).trim().toLowerCase());
+      if (Array.isArray(u.aliases)) {
+        u.aliases.forEach((al: string) => {
+          if (al) activeEmails.push(String(al).trim().toLowerCase());
+        });
+      }
+    }
+    if (activeEmails.length > 0) {
+      this.saveCachedGoogleActiveEmails(activeEmails);
+    }
+    return res;
   }
 
   async provisionEmailInGoogleWorkspace(params: {
@@ -602,25 +675,30 @@ class CorporateEmailService {
     sendAsConfigured?: boolean;
     sendAsWarning?: string;
   }> {
+    const cleanTarget = params.email.trim().toLowerCase();
     if (params.mode === 'alias') {
       const creds = this.getGoogleWorkspaceCredentials();
       const primary = (params.primaryEmail || creds.authEmail || 'contato@transcunhaoficial.com.br')
         .trim()
         .toLowerCase();
-      return this.callGoogleWorkspaceAdminApi({
+      const res = await this.callGoogleWorkspaceAdminApi({
         action: 'create_alias',
         primaryEmail: primary,
-        aliasEmail: params.email.trim().toLowerCase(),
+        aliasEmail: cleanTarget,
         displayName: params.displayName.trim(),
       });
+      this.saveCachedGoogleActiveEmails([...this.getCachedGoogleActiveEmails(), primary, cleanTarget]);
+      return res;
     }
 
-    return this.callGoogleWorkspaceAdminApi({
+    const res = await this.callGoogleWorkspaceAdminApi({
       action: 'create_user',
-      email: params.email.trim().toLowerCase(),
+      email: cleanTarget,
       displayName: params.displayName.trim(),
       password: params.password,
     });
+    this.saveCachedGoogleActiveEmails([...this.getCachedGoogleActiveEmails(), cleanTarget]);
+    return res;
   }
 
   async deleteAliasInGoogleWorkspace(params: {
@@ -628,13 +706,16 @@ class CorporateEmailService {
     aliasEmail: string;
   }): Promise<{ success: boolean; details: string }> {
     const creds = this.getGoogleWorkspaceCredentials();
-    return this.callGoogleWorkspaceAdminApi({
+    const cleanAlias = params.aliasEmail.trim().toLowerCase();
+    const res = await this.callGoogleWorkspaceAdminApi({
       action: 'delete_alias',
       primaryEmail: (params.primaryEmail || creds.authEmail || 'contato@transcunhaoficial.com.br')
         .trim()
         .toLowerCase(),
-      aliasEmail: params.aliasEmail.trim().toLowerCase(),
+      aliasEmail: cleanAlias,
     });
+    this.saveCachedGoogleActiveEmails(this.getCachedGoogleActiveEmails().filter(e => e !== cleanAlias));
+    return res;
   }
 
   /**
@@ -1103,6 +1184,58 @@ class CorporateEmailService {
     }
   }
 
+  private getIdSetFromStorage(key: string): Set<string> {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.map(String));
+      }
+    } catch {}
+    return new Set();
+  }
+
+  private saveIdSetToStorage(key: string, set: Set<string>): void {
+    try {
+      // Mantém os últimos 1000 IDs para evitar crescimento ilimitado
+      const arr = Array.from(set).slice(-1000);
+      localStorage.setItem(key, JSON.stringify(arr));
+    } catch {}
+  }
+
+  private parseImapMessageRef(id: string): { folder: CorporateEmailFolder; uid: number } | null {
+    const m = String(id || '').match(/^imap_.+_(inbox|sent|starred|drafts|trash)_(\d+)$/);
+    if (!m) return null;
+    const uid = Number(m[2]);
+    if (!uid || isNaN(uid)) return null;
+    return { folder: m[1] as CorporateEmailFolder, uid };
+  }
+
+  private async syncImapDeleteAction(
+    action: 'move_to_trash' | 'delete_permanently',
+    msgId: string
+  ): Promise<void> {
+    const ref = this.parseImapMessageRef(msgId);
+    if (!ref) return;
+    try {
+      const savedCreds = await this.ensureCredentialsLoaded();
+      if (!savedCreds.appPassword) return;
+      await fetch('/api/fetch-emails', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          email: savedCreds.authEmail || 'contato@transcunhaoficial.com.br',
+          appPassword: savedCreds.appPassword,
+          folder: ref.folder,
+          uid: ref.uid,
+        }),
+      });
+    } catch (err) {
+      console.warn(`[CorporateEmailService] Aviso ao sincronizar ${action} no Gmail IMAP:`, err);
+    }
+  }
+
   /**
    * Move uma mensagem para outra pasta (inbox, sent, drafts, trash).
    */
@@ -1110,6 +1243,14 @@ class CorporateEmailService {
     const all = this.getMessages();
     const msg = all.find(m => m.id === id);
     if (msg) {
+      const trashedSet = this.getIdSetFromStorage(STORAGE_TRASHED_IDS_KEY);
+      if (folder === 'trash') {
+        trashedSet.add(id);
+      } else {
+        trashedSet.delete(id);
+      }
+      this.saveIdSetToStorage(STORAGE_TRASHED_IDS_KEY, trashedSet);
+
       msg.folder = folder;
       this.saveMessagesToStorage(all);
       window.dispatchEvent(new CustomEvent('corporate_messages_updated', { detail: { id, folder } }));
@@ -1118,20 +1259,37 @@ class CorporateEmailService {
 
   /**
    * Exclui uma mensagem (se já estiver na lixeira, remove definitivamente; caso contrário move para trash).
+   * Persiste na nuvem (Supabase) e sincroniza a exclusão com o Gmail via IMAP para não retornar na próxima sincronização.
    */
-  deleteMessage(id: string): void {
+  deleteMessage(id: string): 'trashed' | 'deleted' | null {
     const all = this.getMessages();
     const msg = all.find(m => m.id === id);
-    if (!msg) return;
+    if (!msg) return null;
+
+    const trashedSet = this.getIdSetFromStorage(STORAGE_TRASHED_IDS_KEY);
+    const deletedSet = this.getIdSetFromStorage(STORAGE_DELETED_IDS_KEY);
 
     if (msg.folder === 'trash') {
+      deletedSet.add(id);
+      trashedSet.delete(id);
+      this.saveIdSetToStorage(STORAGE_DELETED_IDS_KEY, deletedSet);
+      this.saveIdSetToStorage(STORAGE_TRASHED_IDS_KEY, trashedSet);
+
       const filtered = all.filter(m => m.id !== id);
       this.saveMessagesToStorage(filtered);
+      window.dispatchEvent(new CustomEvent('corporate_messages_updated', { detail: { id, deleted: true, permanent: true } }));
+      void this.syncImapDeleteAction('delete_permanently', id);
+      return 'deleted';
     } else {
+      trashedSet.add(id);
+      this.saveIdSetToStorage(STORAGE_TRASHED_IDS_KEY, trashedSet);
+
       msg.folder = 'trash';
       this.saveMessagesToStorage(all);
+      window.dispatchEvent(new CustomEvent('corporate_messages_updated', { detail: { id, deleted: true, permanent: false } }));
+      void this.syncImapDeleteAction('move_to_trash', id);
+      return 'trashed';
     }
-    window.dispatchEvent(new CustomEvent('corporate_messages_updated', { detail: { id, deleted: true } }));
   }
 
   /**
@@ -1397,11 +1555,15 @@ class CorporateEmailService {
       const messagesRaw = localStorage.getItem(STORAGE_MESSAGES_KEY);
       const accountsRaw = localStorage.getItem(STORAGE_EMAILS_KEY);
       const configRaw = localStorage.getItem(STORAGE_CONFIG_KEY);
+      const deletedIds = Array.from(this.getIdSetFromStorage(STORAGE_DELETED_IDS_KEY));
+      const trashedIds = Array.from(this.getIdSetFromStorage(STORAGE_TRASHED_IDS_KEY));
 
       const payload = {
         messages: messagesRaw ? JSON.parse(messagesRaw) : [],
         accounts: accountsRaw ? JSON.parse(accountsRaw) : [],
         config: configRaw ? JSON.parse(configRaw) : null,
+        deletedIds,
+        trashedIds,
         updatedAt: new Date().toISOString(),
         reason,
       };
@@ -1442,10 +1604,31 @@ class CorporateEmailService {
         messages?: CorporateEmailMessage[];
         accounts?: CorporateEmailAccount[];
         config?: CorporateEmailServerConfig | null;
+        deletedIds?: string[];
+        trashedIds?: string[];
         updatedAt?: string;
       };
 
       let changed = false;
+
+      if (Array.isArray(remote.deletedIds) && remote.deletedIds.length > 0) {
+        const mergedDeleted = this.getIdSetFromStorage(STORAGE_DELETED_IDS_KEY);
+        const beforeSize = mergedDeleted.size;
+        remote.deletedIds.forEach(id => mergedDeleted.add(String(id)));
+        if (mergedDeleted.size !== beforeSize) {
+          this.saveIdSetToStorage(STORAGE_DELETED_IDS_KEY, mergedDeleted);
+          changed = true;
+        }
+      }
+
+      if (Array.isArray(remote.trashedIds)) {
+        const remoteTrashedStr = JSON.stringify(remote.trashedIds);
+        const localTrashedStr = localStorage.getItem(STORAGE_TRASHED_IDS_KEY) || '[]';
+        if (localTrashedStr !== remoteTrashedStr) {
+          localStorage.setItem(STORAGE_TRASHED_IDS_KEY, remoteTrashedStr);
+          changed = true;
+        }
+      }
 
       if (Array.isArray(remote.messages) && remote.messages.length > 0) {
         const localRaw = localStorage.getItem(STORAGE_MESSAGES_KEY);
@@ -1552,14 +1735,25 @@ class CorporateEmailService {
 
       const currentAll = this.getMessages();
       const existingMap = new Map<string, CorporateEmailMessage>();
-      currentAll.forEach(m => existingMap.set(m.id, m));
+      const deletedSet = this.getIdSetFromStorage(STORAGE_DELETED_IDS_KEY);
+      const trashedSet = this.getIdSetFromStorage(STORAGE_TRASHED_IDS_KEY);
+      currentAll.forEach(m => {
+        if (!deletedSet.has(m.id)) {
+          existingMap.set(m.id, m);
+        }
+      });
 
       let newUnread = 0;
       const newUnreadMsgs: CorporateEmailMessage[] = [];
 
       for (const msg of incoming) {
+        // Nunca ressuscita e-mails excluídos permanentemente pelo usuário
+        if (deletedSet.has(msg.id)) continue;
+
         const existing = existingMap.get(msg.id);
-        if (!existing) {
+        const isLocallyTrashed = trashedSet.has(msg.id) || existing?.folder === 'trash';
+
+        if (!existing && !isLocallyTrashed) {
           if (msg.folder === 'inbox' && !msg.isRead) {
             newUnread++;
             newUnreadMsgs.push(msg);
@@ -1567,13 +1761,16 @@ class CorporateEmailService {
         }
         existingMap.set(msg.id, {
           ...msg,
+          folder: isLocallyTrashed ? 'trash' : msg.folder,
           isRead: existing ? existing.isRead : msg.isRead,
           isStarred: existing ? existing.isStarred : msg.isStarred,
         });
       }
 
-      // Remove mensagens mock iniciais assim que houver conexão real com o IMAP do Google Workspace
-      const merged = Array.from(existingMap.values()).filter(m => !m.id.startsWith('msg_00'));
+      // Remove mensagens mock iniciais e mensagens marcadas como excluídas permanentemente
+      const merged = Array.from(existingMap.values()).filter(
+        m => !m.id.startsWith('msg_00') && !deletedSet.has(m.id)
+      );
 
       merged.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 

@@ -48,9 +48,12 @@ export interface ReceivableInvoiceRecord {
   faturaFileType?: string;
   // Data efetiva do pagamento/baixa (separada do vencimento)
   paymentDate?: string;
-  // Metadados de origem Atua (Sincronização Analítica)
-  atuaReportType?: 'a_vencer' | 'vencido' | 'misto' | 'manual';
+  // Metadados de origem Atua (Sincronização Analítica / Relatórios Detalhados)
+  atuaReportType?: 'a_vencer' | 'vencido' | 'misto' | 'manual' | 'titulo_credito_excel';
   atuaImportedAt?: string;
+  atuaTitleCode?: string;
+  filialName?: string;
+  paidAmount?: number;
   rawCtesObservation?: string;
   notes?: string;
   clientName?: string;
@@ -91,7 +94,13 @@ export interface AtuaReceivableUpsertItem {
   invoiceDisplayNumber: string;
   dueDate: string;
   issueDate?: string;
+  paymentDate?: string;
+  isPaid?: boolean;
+  paidAmount?: number;
   clientName: string;
+  clientCnpj?: string;
+  filialName?: string;
+  atuaTitleCode?: string;
   portador: string;
   modality: ReceivableBillingModality;
   bankNumber?: string;
@@ -100,7 +109,7 @@ export interface AtuaReceivableUpsertItem {
   balanceAmount: number;
   ctes: string[];
   rawCtesText?: string;
-  reportType: 'a_vencer' | 'vencido' | 'misto';
+  reportType: 'a_vencer' | 'vencido' | 'misto' | 'titulo_credito_excel';
 }
 
 /**
@@ -401,6 +410,29 @@ export interface ReceivableMatchContext {
   clientName?: string;
   clientCnpj?: string;
   expectedAmount?: number;
+  filialName?: string;
+}
+
+export function normalizeReceivableFilialUnit(raw?: string | null): 'MATRIZ' | 'FILIAL SP' | 'FILIAL GO' | 'FILIAL PR' | '' {
+  if (!raw) return '';
+  const upper = String(raw)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (!upper) return '';
+  if (upper.includes('FILIAL SP') || upper.endsWith(' SP') || upper === 'SP' || upper.includes('SAO PAULO')) return 'FILIAL SP';
+  if (upper.includes('FILIAL GO') || upper.endsWith(' GO') || upper === 'GO' || upper.includes('GOIAS') || upper.includes('GOAIS')) return 'FILIAL GO';
+  if (upper.includes('FILIAL PR') || upper.endsWith(' PR') || upper === 'PR' || upper.includes('PARANA')) return 'FILIAL PR';
+  if (upper.includes('MATRIZ') || upper === 'TRANSCUNHA' || upper.endsWith(' MG') || upper === 'MG') return 'MATRIZ';
+  return '';
+}
+
+export function areReceivableFilialsCompatible(aFilial?: string | null, bFilial?: string | null): boolean {
+  const unitA = normalizeReceivableFilialUnit(aFilial);
+  const unitB = normalizeReceivableFilialUnit(bFilial);
+  if (!unitA || !unitB) return true;
+  return unitA === unitB;
 }
 
 const GENERIC_COMPANY_STOPWORDS = new Set([
@@ -456,17 +488,21 @@ export function areReceivablePartiesCompatible(
   const cnpjA = normalizeCnpjDigits(aCnpj);
   const cnpjB = normalizeCnpjDigits(bCnpj);
 
-  // 1. Se ambos possuem CNPJ válido de 14 dígitos, compara a raiz (8 primeiros dígitos = mesma empresa/grupo)
-  if (cnpjA && cnpjB) {
-    return cnpjA.slice(0, 8) === cnpjB.slice(0, 8);
+  // 1. Se ambos possuem CNPJ válido de 14 dígitos e compartilham a mesma raiz (8 dígitos), é a mesma empresa
+  if (cnpjA && cnpjB && cnpjA.slice(0, 8) === cnpjB.slice(0, 8)) {
+    return true;
   }
 
   // 2. Compara tokens distintivos da Razão Social / Nome Fantasia
+  //    (suporta grupos econômicos com CNPJs distintos por filial/unidade, ex.:
+  //     "ORGANICS (Sudoeste)" ↔ "ORGANICS SP NOROESTE / GO LESTE / TO SUL",
+  //     "SOLIDA AGRONEGOCIOS" ↔ "SOLIDA ARMAZENS GERAIS")
   const tokensA = extractDistinctivePartyTokens(aName);
   const tokensB = extractDistinctivePartyTokens(bName);
 
-  // Se um dos lados não possui identificação de cliente (ex.: legado sem clientName), não bloqueia
+  // Se um dos lados não possui nome identificável: bloqueia apenas se ambos tinham CNPJs distintos
   if (tokensA.length === 0 || tokensB.length === 0) {
+    if (cnpjA && cnpjB) return false;
     return true;
   }
 
@@ -486,13 +522,16 @@ export function areReceivablePartiesCompatible(
 }
 
 /**
- * Verifica se um registro de Fatura/Boleto pertence ao cliente informado no contexto.
+ * Verifica se um registro de Fatura/Boleto pertence ao cliente e filial informados no contexto.
  */
 export function doesReceivableMatchClient(
   record?: ReceivableInvoiceRecord | null,
   context?: ReceivableMatchContext
 ): boolean {
   if (!record || !context) return true;
+  if (context.filialName && record.filialName && !areReceivableFilialsCompatible(record.filialName, context.filialName)) {
+    return false;
+  }
   if (!context.clientName && !context.clientCnpj) return true;
   if (!record.clientName && !record.clientCnpj) return true;
   return areReceivablePartiesCompatible(
@@ -649,6 +688,24 @@ export function findReceivableRecord(
 }
 
 /**
+ * Retorna a maior data de emissão/movimento (YYYY-MM-DD) presente nos títulos autoritativos
+ * importados via Excel `titulo_credito_detalhado` do Atua (ou `null` caso não haja importação Excel).
+ * Usado para evitar dupla contagem de embarques já finalizados dentro do período coberto pelo Atua.
+ */
+export function getAuthoritativeAtuaExcelCutoffDate(
+  invoicesMap?: Record<string, ReceivableInvoiceRecord> | null
+): string | null {
+  if (!invoicesMap) return null;
+  let maxIssue = '';
+  for (const rec of Object.values(invoicesMap)) {
+    if (!rec || rec.atuaReportType !== 'titulo_credito_excel') continue;
+    const iss = normalizeDateToYmd(rec.issueDate) || '';
+    if (iss && iss > maxIssue) maxIssue = iss;
+  }
+  return maxIssue || null;
+}
+
+/**
  * Resolve o status de baixa ('Pendente' | 'Recebido' | 'Atrasado') propagado do título pai 1:N para seus CT-es
  */
 export function resolveReceivableStatusOverride(
@@ -657,9 +714,20 @@ export function resolveReceivableStatusOverride(
   shipmentId?: string
 ): 'Pendente' | 'Recebido' | 'Atrasado' | undefined {
   if (!statusOverrides) return undefined;
+
+  // Títulos autoritativos do Atua com código único (`cd_titulo` / `atua_tit_*`):
+  // nunca herdam override de `atua_fat_<nr>` (que colide entre filiais/clientes com mesmo nr_titulo)
+  // nem de um `shipmentId` individual que pode ter sido compartilhado com outro título.
+  if (record?.atuaTitleCode || record?.id?.startsWith('atua_tit_')) {
+    if (record.id && statusOverrides[record.id]) return statusOverrides[record.id];
+    if (record.atuaReportType === 'titulo_credito_excel') {
+      return undefined;
+    }
+  }
+
+  if (record?.id && statusOverrides[record.id]) return statusOverrides[record.id];
   if (shipmentId && statusOverrides[shipmentId]) return statusOverrides[shipmentId];
   if (record) {
-    if (record.id && statusOverrides[record.id]) return statusOverrides[record.id];
     const lookup = normalizeInvoiceLookupKey(record.invoiceNumber, record.installment);
     if (lookup && statusOverrides[`atua_fat_${lookup}`]) return statusOverrides[`atua_fat_${lookup}`];
     if (record.shipmentId && statusOverrides[record.shipmentId]) return statusOverrides[record.shipmentId];
@@ -675,9 +743,15 @@ export function resolveReceivablePaymentDate(
   record?: ReceivableInvoiceRecord | null,
   shipmentId?: string
 ): string | undefined {
+  if (record?.atuaTitleCode || record?.id?.startsWith('atua_tit_')) {
+    if (record.id && paymentDates?.[record.id]) return paymentDates[record.id];
+    if (record.paymentDate) return record.paymentDate;
+    if (record.atuaReportType === 'titulo_credito_excel') return undefined;
+  }
+
+  if (record?.id && paymentDates?.[record.id]) return paymentDates[record.id];
   if (shipmentId && paymentDates?.[shipmentId]) return paymentDates[shipmentId];
   if (record) {
-    if (record.id && paymentDates?.[record.id]) return paymentDates[record.id];
     const lookup = normalizeInvoiceLookupKey(record.invoiceNumber, record.installment);
     if (lookup && paymentDates?.[`atua_fat_${lookup}`]) return paymentDates[`atua_fat_${lookup}`];
     if (record.paymentDate) return record.paymentDate;
@@ -687,31 +761,76 @@ export function resolveReceivablePaymentDate(
 }
 
 /**
- * Upsert inteligente em lote para títulos importados do "Relatório de Títulos de Crédito - Analítico" do Atua.
- * - Atualiza vencimento, valor, nosso número, parcela, modalidade e lista 1:N de CT-es sem apagar PDFs anexados.
- * - Cria novos lançamentos prontos para receber PDF da Fatura e PDF do Boleto posteriormente.
+ * Upsert inteligente em lote para títulos importados do Atua (PDF Analítico A Vencer / Vencidos
+ * e Excel `titulo_credito_detalhado`).
+ * - Usa `atuaTitleCode` (`cd_titulo`) quando presente para evitar qualquer colisão entre filiais ou títulos com mesmo `nr_titulo`.
+ * - Atualiza vencimento, quitação/pagamento, valor, nosso número, parcela, modalidade e lista 1:N de CT-es sem apagar PDFs anexados.
+ * - Propaga status 'Recebido' e `paymentDate` para o título pai e embarques vinculados quando o título está quitado.
  */
 export function upsertAtuaReceivablesBatch(params: {
   currentInvoicesMap: Record<string, ReceivableInvoiceRecord>;
+  currentStatusOverrides?: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>;
+  currentPaymentDates?: Record<string, string>;
   titles: AtuaReceivableUpsertItem[];
   cteToShipmentIds: Map<string, string[]>;
-  shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string }>;
+  shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string; filialName?: string }>;
 }): {
   nextInvoicesMap: Record<string, ReceivableInvoiceRecord>;
+  nextStatusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'>;
+  nextPaymentDates: Record<string, string>;
   deletedKeys: string[];
   createdCount: number;
   updatedCount: number;
+  paidSyncedCount: number;
   linkedShipmentsCount: number;
 } {
-  const { currentInvoicesMap, titles, cteToShipmentIds, shipmentMetaMap } = params;
+  const {
+    currentInvoicesMap,
+    currentStatusOverrides = {},
+    currentPaymentDates = {},
+    titles,
+    cteToShipmentIds,
+    shipmentMetaMap,
+  } = params;
   const nextInvoicesMap: Record<string, ReceivableInvoiceRecord> = { ...currentInvoicesMap };
+  const nextStatusOverrides: Record<string, 'Pendente' | 'Recebido' | 'Atrasado'> = { ...currentStatusOverrides };
+  const nextPaymentDates: Record<string, string> = { ...currentPaymentDates };
   const deletedKeys: string[] = [];
   const nowIso = new Date().toISOString();
 
-  // Índice rápido de registros existentes por chave de fatura normalizada
+  // Remove registros falsos de rodapé de PDF (ex: "CLIENTE NÃO IDENTIFICADO" sem CT-es e sem PDFs)
+  for (const [k, rec] of Object.entries(nextInvoicesMap)) {
+    if (
+      rec &&
+      (rec.atuaReportType === 'a_vencer' || rec.atuaReportType === 'vencido') &&
+      String(rec.clientName || '').toUpperCase().trim() === 'CLIENTE NÃO IDENTIFICADO' &&
+      getReceivableRecordCtes(rec).length === 0 &&
+      !rec.faturaFileUrl &&
+      !rec.boletoFileUrl &&
+      !rec.fileUrl
+    ) {
+      delete nextInvoicesMap[k];
+      delete nextStatusOverrides[k];
+      delete nextPaymentDates[k];
+      deletedKeys.push(k);
+    }
+  }
+
+  // Índices rápidos de registros existentes (por cd_titulo, por nosso número/bankNumber e por chave de fatura normalizada)
+  const existingByTitleCode = new Map<string, { key: string; record: ReceivableInvoiceRecord }>();
+  const existingByBankNumber = new Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>();
   const existingByInvoiceKey = new Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>();
   for (const [key, rec] of Object.entries(nextInvoicesMap)) {
     if (!rec) continue;
+    if (rec.atuaTitleCode) {
+      existingByTitleCode.set(String(rec.atuaTitleCode).trim(), { key, record: rec });
+    }
+    if (rec.bankNumber && String(rec.bankNumber).trim()) {
+      const bn = String(rec.bankNumber).trim();
+      const bList = existingByBankNumber.get(bn) || [];
+      bList.push({ key, record: rec });
+      existingByBankNumber.set(bn, bList);
+    }
     const lookup = normalizeInvoiceLookupKey(rec.invoiceNumber, rec.installment);
     if (!lookup) continue;
     const list = existingByInvoiceKey.get(lookup) || [];
@@ -721,38 +840,106 @@ export function upsertAtuaReceivablesBatch(params: {
 
   let createdCount = 0;
   let updatedCount = 0;
+  let paidSyncedCount = 0;
   const linkedShipmentSet = new Set<string>();
+  const claimedExistingKeys = new Set<string>();
 
-  const isShipmentCompatibleWithTitle = (sid: string, titleClientName?: string): boolean => {
-    if (!shipmentMetaMap || !titleClientName) return true;
+  const isShipmentCompatibleWithTitle = (
+    sid: string,
+    titleClientName?: string,
+    titleClientCnpj?: string,
+    titleFilialName?: string
+  ): boolean => {
+    if (!shipmentMetaMap) return true;
     const meta = shipmentMetaMap.get(sid);
     if (!meta) return true;
-    return areReceivablePartiesCompatible(titleClientName, undefined, meta.clientName, meta.clientCnpj);
+    if (titleFilialName && meta.filialName && !areReceivableFilialsCompatible(titleFilialName, meta.filialName)) {
+      return false;
+    }
+    if (!titleClientName && !titleClientCnpj) return true;
+    return areReceivablePartiesCompatible(titleClientName, titleClientCnpj, meta.clientName, meta.clientCnpj);
   };
 
   for (const title of titles) {
-    const lookupKey = title.canonicalKey || normalizeInvoiceLookupKey(title.invoiceDisplayNumber, title.installment);
-    const canonicalMapKey = `atua_fat_${lookupKey}`;
+    const lookupKey = normalizeInvoiceLookupKey(title.invoiceDisplayNumber, title.installment);
+    const hasTitleCode = Boolean(title.atuaTitleCode && String(title.atuaTitleCode).trim());
+    const cleanTitleCode = hasTitleCode ? String(title.atuaTitleCode).trim() : '';
 
-    // Resolve apenas shipmentIds correspondentes aos CT-es da fatura CUJO CLIENTE seja compatível com o Sacado/Pagador do título
+    // Resolve shipmentIds correspondentes aos CT-es da fatura CUJO CLIENTE E FILIAL sejam compatíveis
     const matchedShipmentIds = new Set<string>();
     const normalizedCtes = Array.from(new Set((title.ctes || []).map(c => c.trim()).filter(Boolean)));
     for (const cte of normalizedCtes) {
       const ids = cteToShipmentIds.get(cte) || [];
       ids.forEach(id => {
-        if (!isShipmentCompatibleWithTitle(id, title.clientName)) return;
+        if (!isShipmentCompatibleWithTitle(id, title.clientName, title.clientCnpj, title.filialName)) return;
         matchedShipmentIds.add(id);
         linkedShipmentSet.add(id);
       });
     }
 
-    // Procura registros existentes com a mesma Nr. Fatura (+ parcela) e cliente compatível
-    const existingMatches = (existingByInvoiceKey.get(lookupKey) || []).filter(m =>
-      areReceivablePartiesCompatible(title.clientName, undefined, m.record.clientName, m.record.clientCnpj)
-    );
+    // 1. Procura match exato por cd_titulo (re-importação idempotente do Excel)
+    const exactCodeMatch = cleanTitleCode ? existingByTitleCode.get(cleanTitleCode) : undefined;
+
+    // 2. Procura match em registros existentes por Nr. Fatura (+ parcela) OU Nosso Número (bankNumber)
+    //    + Cliente + Filial + sobreposição de CT-e (para preservar PDFs já anexados e eliminar duplicidades legadas de PDF)
+    let existingMatches: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
+    const bankCandidates = (title.bankNumber && existingByBankNumber.get(String(title.bankNumber).trim())) || [];
+    const combinedRawCandidates = new Map<string, { key: string; record: ReceivableInvoiceRecord }>();
+    for (const m of (existingByInvoiceKey.get(lookupKey) || [])) {
+      combinedRawCandidates.set(m.key, m);
+    }
+    for (const m of bankCandidates) {
+      combinedRawCandidates.set(m.key, m);
+    }
+
+    const filterCandidate = (m: { key: string; record: ReceivableInvoiceRecord }) => {
+      if (claimedExistingKeys.has(m.key)) return false;
+      // Não mescla com um título Excel que já possui OUTRO cd_titulo distinto
+      if (cleanTitleCode && m.record.atuaTitleCode && m.record.atuaTitleCode !== cleanTitleCode) return false;
+      if (title.filialName && m.record.filialName && !areReceivableFilialsCompatible(title.filialName, m.record.filialName)) {
+        return false;
+      }
+      const sameBank = Boolean(title.bankNumber && m.record.bankNumber && String(title.bankNumber).trim() === String(m.record.bankNumber).trim());
+      if (!sameBank && !areReceivablePartiesCompatible(title.clientName, title.clientCnpj, m.record.clientName, m.record.clientCnpj)) {
+        return false;
+      }
+      if (cleanTitleCode && normalizedCtes.length > 0 && !sameBank) {
+        const recCtes = getReceivableRecordCtes(m.record);
+        const hasCteOverlap = recCtes.length === 0 || normalizedCtes.some(c => recCtes.includes(c));
+        const sameAmountAndDue =
+          Math.abs((Number(m.record.amount) || 0) - (Number(title.totalAmount) || 0)) < 0.05 &&
+          m.record.dueDate === title.dueDate;
+        if (!hasCteOverlap && !sameAmountAndDue) return false;
+      }
+      return true;
+    };
+
+    if (exactCodeMatch) {
+      const legacyDuplicates = Array.from(combinedRawCandidates.values()).filter(
+        m => m.key !== exactCodeMatch.key && !m.record.atuaTitleCode && (m.record.atuaReportType === 'a_vencer' || m.record.atuaReportType === 'vencido') && filterCandidate(m)
+      );
+      existingMatches = [exactCodeMatch, ...legacyDuplicates];
+    } else {
+      existingMatches = Array.from(combinedRawCandidates.values()).filter(filterCandidate);
+    }
+
+    const defaultMapKey = cleanTitleCode ? `atua_tit_${cleanTitleCode}` : `atua_fat_${title.canonicalKey || lookupKey}`;
     const primaryExisting =
-      existingMatches.find(m => m.key === canonicalMapKey) ||
+      existingMatches.find(m => m.key === defaultMapKey) ||
+      existingMatches.find(m => m.key.startsWith('atua_')) ||
       existingMatches[0];
+
+    const canonicalMapKey = cleanTitleCode
+      ? (primaryExisting && primaryExisting.key.startsWith('atua_') ? primaryExisting.key : defaultMapKey)
+      : defaultMapKey;
+
+    if (primaryExisting) {
+      existingMatches.forEach(m => claimedExistingKeys.add(m.key));
+    }
+    claimedExistingKeys.add(canonicalMapKey);
+
+    const effectiveTotalAmount = title.totalAmount > 0 ? title.totalAmount : title.balanceAmount;
+    const effectiveBalanceAmount = title.isPaid ? 0 : (title.balanceAmount > 0 ? title.balanceAmount : effectiveTotalAmount);
 
     if (primaryExisting) {
       const prev = primaryExisting.record;
@@ -767,18 +954,17 @@ export function upsertAtuaReceivablesBatch(params: {
       const prevLegacyName = prevLegacyUrl ? (prev.fileName || existingMatches.find(m => m.record.fileName)?.record.fileName) : undefined;
       const prevLegacyType = prevLegacyUrl ? (prev.fileType || existingMatches.find(m => m.record.fileType)?.record.fileType) : undefined;
 
-      // Mantém BOLETO / FATURA se ambos PDFs já estiverem anexados
+      // Mantém BOLETO / FATURA se ambos PDFs já estiverem anexados; caso contrário respeita modalidade manual se existir, senão a do relatório
       const effectiveModality: ReceivableBillingModality =
         prevFaturaUrl && prevBoletoUrl
           ? 'BOLETO / FATURA'
-          : title.modality;
+          : (prev.isManualModality && prev.billingModality ? prev.billingModality : title.modality);
 
       const mergedCtes = Array.from(new Set([...getReceivableRecordCtes(prev), ...normalizedCtes]));
-      // Filtra eventuais shipmentIds legados de clientes incompatíveis (limpeza automática de vínculos cruzados)
       const sanitizedPrevShipmentIds = [
         ...(prev.shipmentIds || []),
         ...(prev.shipmentId ? [prev.shipmentId] : []),
-      ].filter(sid => isShipmentCompatibleWithTitle(sid, title.clientName || prev.clientName));
+      ].filter(sid => isShipmentCompatibleWithTitle(sid, title.clientName || prev.clientName, title.clientCnpj || prev.clientCnpj, title.filialName || prev.filialName));
 
       const mergedShipmentIds = Array.from(new Set([
         ...sanitizedPrevShipmentIds,
@@ -787,18 +973,23 @@ export function upsertAtuaReceivablesBatch(params: {
 
       const updatedRecord: ReceivableInvoiceRecord = {
         ...prev,
-        id: prev.id || canonicalMapKey,
+        id: canonicalMapKey,
         invoiceNumber: title.invoiceDisplayNumber,
         issueDate: title.issueDate || prev.issueDate || title.dueDate,
         dueDate: title.dueDate,
-        amount: title.balanceAmount > 0 ? title.balanceAmount : title.totalAmount,
-        balanceAmount: title.balanceAmount,
+        amount: effectiveTotalAmount,
+        balanceAmount: effectiveBalanceAmount,
+        paidAmount: title.paidAmount !== undefined ? title.paidAmount : prev.paidAmount,
+        paymentDate: title.paymentDate || prev.paymentDate,
         bankNumber: title.bankNumber || prev.bankNumber,
         installment: title.installment || prev.installment || '1/1',
         portador: title.portador || prev.portador,
         billingModality: effectiveModality,
         paymentMethod: effectiveModality,
         clientName: title.clientName || prev.clientName,
+        clientCnpj: title.clientCnpj || prev.clientCnpj,
+        filialName: title.filialName || prev.filialName,
+        atuaTitleCode: cleanTitleCode || prev.atuaTitleCode,
         ctes: mergedCtes,
         cteNumber: mergedCtes.length === 1 ? mergedCtes[0] : (mergedCtes.length > 1 ? mergedCtes.join(', ') : prev.cteNumber),
         shipmentIds: mergedShipmentIds,
@@ -818,15 +1009,50 @@ export function upsertAtuaReceivablesBatch(params: {
         rawCtesObservation: title.rawCtesText || prev.rawCtesObservation,
       };
 
-      // Consolida na chave canônica e limpa eventuais chaves legadas duplicadas da mesma fatura
       nextInvoicesMap[canonicalMapKey] = updatedRecord;
       for (const m of existingMatches) {
         if (m.key !== canonicalMapKey) {
-          delete nextInvoicesMap[m.key];
-          deletedKeys.push(m.key);
+          // Nunca apaga um registro individual por embarque que possui PDF próprio anexado
+          const hasOwnPdf = Boolean(m.record.faturaFileUrl || m.record.boletoFileUrl || m.record.fileUrl);
+          const isPerShipmentKey = !m.key.startsWith('atua_');
+          if (hasOwnPdf && isPerShipmentKey) {
+            // Mantém o anexo PDF do embarque intacto e atualiza apenas os metadados de vencimento/quitação/fatura
+            nextInvoicesMap[m.key] = {
+              ...m.record,
+              invoiceNumber: title.invoiceDisplayNumber || m.record.invoiceNumber,
+              dueDate: title.dueDate || m.record.dueDate,
+              paymentDate: title.paymentDate || m.record.paymentDate,
+              filialName: title.filialName || m.record.filialName,
+            };
+          } else {
+            delete nextInvoicesMap[m.key];
+            deletedKeys.push(m.key);
+          }
         }
       }
       updatedCount++;
+
+      // Sincroniza quitação (Recebido + Data de Pagamento) ou limpa override obsoleto quando o título Excel está em aberto
+      if (title.isPaid) {
+        paidSyncedCount++;
+        nextStatusOverrides[canonicalMapKey] = 'Recebido';
+        if (title.paymentDate) nextPaymentDates[canonicalMapKey] = title.paymentDate;
+        for (const sid of mergedShipmentIds) {
+          nextStatusOverrides[sid] = 'Recebido';
+          if (title.paymentDate) nextPaymentDates[sid] = title.paymentDate;
+        }
+      } else if (title.reportType === 'titulo_credito_excel' && effectiveBalanceAmount > 0.009 && (!title.paidAmount || title.paidAmount <= 0.009)) {
+        if (nextStatusOverrides[canonicalMapKey] === 'Recebido') {
+          delete nextStatusOverrides[canonicalMapKey];
+          delete nextPaymentDates[canonicalMapKey];
+        }
+        for (const sid of mergedShipmentIds) {
+          if (nextStatusOverrides[sid] === 'Recebido') {
+            delete nextStatusOverrides[sid];
+            delete nextPaymentDates[sid];
+          }
+        }
+      }
     } else {
       const shipmentIdsArr = Array.from(matchedShipmentIds);
       const createdRecord: ReceivableInvoiceRecord = {
@@ -834,14 +1060,19 @@ export function upsertAtuaReceivablesBatch(params: {
         invoiceNumber: title.invoiceDisplayNumber,
         issueDate: title.issueDate || title.dueDate,
         dueDate: title.dueDate,
-        amount: title.balanceAmount > 0 ? title.balanceAmount : title.totalAmount,
-        balanceAmount: title.balanceAmount,
+        amount: effectiveTotalAmount,
+        balanceAmount: effectiveBalanceAmount,
+        paidAmount: title.paidAmount,
+        paymentDate: title.paymentDate,
         bankNumber: title.bankNumber,
         installment: title.installment || '1/1',
         portador: title.portador,
         billingModality: title.modality,
         paymentMethod: title.modality,
         clientName: title.clientName,
+        clientCnpj: title.clientCnpj,
+        filialName: title.filialName,
+        atuaTitleCode: cleanTitleCode || undefined,
         ctes: normalizedCtes,
         cteNumber: normalizedCtes.length === 1 ? normalizedCtes[0] : (normalizedCtes.length > 1 ? normalizedCtes.join(', ') : undefined),
         shipmentIds: shipmentIdsArr,
@@ -854,14 +1085,27 @@ export function upsertAtuaReceivablesBatch(params: {
 
       nextInvoicesMap[canonicalMapKey] = createdRecord;
       createdCount++;
+
+      if (title.isPaid) {
+        paidSyncedCount++;
+        nextStatusOverrides[canonicalMapKey] = 'Recebido';
+        if (title.paymentDate) nextPaymentDates[canonicalMapKey] = title.paymentDate;
+        for (const sid of shipmentIdsArr) {
+          nextStatusOverrides[sid] = 'Recebido';
+          if (title.paymentDate) nextPaymentDates[sid] = title.paymentDate;
+        }
+      }
     }
   }
 
   return {
     nextInvoicesMap,
+    nextStatusOverrides,
+    nextPaymentDates,
     deletedKeys: Array.from(new Set(deletedKeys)),
     createdCount,
     updatedCount,
+    paidSyncedCount,
     linkedShipmentsCount: linkedShipmentSet.size,
   };
 }

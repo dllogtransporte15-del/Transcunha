@@ -33,6 +33,10 @@ import {
   type AtuaReceivableTitle,
 } from '../../utils/atuaReceivablesReportParser';
 import {
+  parseAtuaTituloCreditoExcelFile,
+  type AtuaTituloCreditoParseResult,
+} from '../../utils/atuaHistoricalExcelParsers';
+import {
   areReceivablePartiesCompatible,
   extractNormalizedCtes,
   normalizeDateToYmd,
@@ -52,7 +56,7 @@ interface AtuaReceivablesImportModalProps {
   onConfirmImport: (
     selectedTitles: AtuaReceivableTitle[],
     cteToShipmentIds: Map<string, string[]>,
-    shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string }>
+    shipmentMetaMap?: Map<string, { clientName?: string; clientCnpj?: string; filialName?: string }>
   ) => Promise<void>;
 }
 
@@ -113,11 +117,13 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
 }) => {
   const avencInputRef = useRef<HTMLInputElement>(null);
   const vencimInputRef = useRef<HTMLInputElement>(null);
+  const excelInputRef = useRef<HTMLInputElement>(null);
 
-  // Dois slots totalmente separados: A VENCER (AVENC) e VENCIDOS (VENCIM)
+  // Slots de importação: PDF A VENCER (AVENC), PDF VENCIDOS (VENCIM) e Excel Detalhado (titulo_credito_detalhado)
   const [avencParsed, setAvencParsed] = useState<AtuaReceivablesParseResult | null>(null);
   const [vencimParsed, setVencimParsed] = useState<AtuaReceivablesParseResult | null>(null);
-  const [parsingSlot, setParsingSlot] = useState<'a_vencer' | 'vencido' | null>(null);
+  const [excelParsed, setExcelParsed] = useState<AtuaTituloCreditoParseResult | null>(null);
+  const [parsingSlot, setParsingSlot] = useState<'a_vencer' | 'vencido' | 'excel' | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
 
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
@@ -133,7 +139,7 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
     const known = new Set<string>();
     const idMap = new Map<string, string[]>();
     const detailsMap = new Map<string, ShipmentCteDetail[]>();
-    const metaMap = new Map<string, { clientName?: string; clientCnpj?: string }>();
+    const metaMap = new Map<string, { clientName?: string; clientCnpj?: string; filialName?: string }>();
     const cargoMap = new Map((cargos || []).map(c => [c.id, c]));
     const clientMap = new Map((clients || []).map(cl => [cl.id, cl]));
 
@@ -150,7 +156,23 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
         client?.razaoSocial ||
         'Cliente não identificado';
       const clientCnpj = client?.cnpj;
-      metaMap.set(s.id, { clientName, clientCnpj });
+      const docsAny: any = s.documents || {};
+      const filialHint =
+        docsAny.atua_filial ||
+        (docsAny.cte_issuer_cnpj === '36203306000273'
+          ? 'FILIAL SP'
+          : docsAny.cte_issuer_cnpj === '36203306000435'
+          ? 'FILIAL GO'
+          : docsAny.cte_issuer_cnpj === '36203306000354'
+          ? 'FILIAL PR'
+          : s.branchId === 'FIL-011'
+          ? 'FILIAL SP'
+          : s.branchId === 'FIL-012'
+          ? 'FILIAL GO'
+          : s.branchId === 'FIL-013'
+          ? 'FILIAL PR'
+          : 'MATRIZ');
+      metaMap.set(s.id, { clientName, clientCnpj, filialName: filialHint });
       const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
       const companyRate = s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0;
       const freightAmount =
@@ -252,6 +274,39 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
     ingestResult(avencParsed, 'a_vencer');
     ingestResult(vencimParsed, 'vencido');
 
+    if (excelParsed) {
+      for (const row of excelParsed.titles) {
+        const mappedTitle: AtuaReceivableTitle = {
+          canonicalKey: row.canonicalKey,
+          invoiceNumberRaw: row.invoiceNumberRaw,
+          invoiceDisplayNumber: row.invoiceDisplayNumber,
+          dueDate: row.dueDate,
+          issueDate: row.issueDate,
+          paymentDate: row.paymentDate,
+          isPaid: row.isPaid,
+          paidAmount: row.paidAmount,
+          clientName: row.clientName,
+          clientCnpj: row.clientCnpj,
+          filialName: row.filialName,
+          atuaTitleCode: row.cdTitulo,
+          portador: row.portador,
+          modality: row.modality,
+          bankNumber: row.bankNumber,
+          installment: row.installment,
+          totalAmount: row.totalAmount,
+          balanceAmount: row.balanceAmount,
+          ctes: row.ctes,
+          rawCtesText: row.rawCtesText,
+          cteSplitRepairs: [],
+          computedStatus: row.computedStatus,
+          reportType: 'titulo_credito_excel',
+          sourceFileName: excelParsed.fileName,
+        };
+        const slot: 'a_vencer' | 'vencido' = row.computedStatus === 'VENCIDO' ? 'vencido' : 'a_vencer';
+        combinedMap.set(mappedTitle.canonicalKey, { title: mappedTitle, originSlot: slot });
+      }
+    }
+
     return Array.from(combinedMap.values())
       .map(({ title: t, originSlot }) => {
         const existingRecord = existingByLookupKey.get(t.canonicalKey);
@@ -339,7 +394,7 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
         };
       })
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  }, [avencParsed, vencimParsed, existingByLookupKey, cteToDetails, cteToExistingInvoiceMap]);
+  }, [avencParsed, vencimParsed, excelParsed, existingByLookupKey, cteToDetails, cteToExistingInvoiceMap]);
 
   // Lista plana CT-e por CT-e (1 linha por CT-e dentro de cada fatura/boleto)
   const flatCteRows = useMemo(() => {
@@ -502,13 +557,43 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
     }
   };
 
-  const handleClearSlot = (slot: 'a_vencer' | 'vencido') => {
-    const remaining = slot === 'a_vencer' ? vencimParsed : avencParsed;
+  const handleExcelFileUpload = async (file?: File | null) => {
+    if (!file) return;
+    if (!/\.(xls|xlsx)$/i.test(file.name)) {
+      setParseError(`"${file.name}" não é uma planilha Excel (.xls / .xlsx).`);
+      return;
+    }
+
+    setParsingSlot('excel');
+    setParseError(null);
+    try {
+      const parsed = await parseAtuaTituloCreditoExcelFile(file, knownCteSet);
+      setExcelParsed(parsed);
+      setSelectedKeys(prev => {
+        const next = new Set(prev);
+        parsed.titles.forEach(t => next.add(t.canonicalKey));
+        return next;
+      });
+    } catch (err: any) {
+      setParseError(err?.message || `Falha ao ler "${file.name}".`);
+    } finally {
+      setParsingSlot(null);
+      if (excelInputRef.current) excelInputRef.current.value = '';
+    }
+  };
+
+  const handleClearSlot = (slot: 'a_vencer' | 'vencido' | 'excel') => {
+    const nextAvenc = slot === 'a_vencer' ? null : avencParsed;
+    const nextVencim = slot === 'vencido' ? null : vencimParsed;
+    const nextExcel = slot === 'excel' ? null : excelParsed;
     if (slot === 'a_vencer') setAvencParsed(null);
-    else setVencimParsed(null);
+    else if (slot === 'vencido') setVencimParsed(null);
+    else setExcelParsed(null);
 
     const validKeys = new Set<string>();
-    remaining?.titles.forEach(t => validKeys.add(t.canonicalKey));
+    nextAvenc?.titles.forEach(t => validKeys.add(t.canonicalKey));
+    nextVencim?.titles.forEach(t => validKeys.add(t.canonicalKey));
+    nextExcel?.titles.forEach(t => validKeys.add(t.canonicalKey));
     setSelectedKeys(validKeys);
   };
 
@@ -560,13 +645,14 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
   const selectedTotalAmount = Number(
     selectedTitlesList.reduce((s, t) => s + (t.balanceAmount > 0 ? t.balanceAmount : t.totalAmount), 0).toFixed(2)
   );
-  const allWarnings = [...(avencParsed?.warnings || []), ...(vencimParsed?.warnings || [])];
+  const allWarnings = [...(avencParsed?.warnings || []), ...(vencimParsed?.warnings || []), ...(excelParsed?.warnings || [])];
 
   const handleConfirm = async () => {
     if (selectedTitlesList.length === 0 || isSyncing) return;
     await onConfirmImport(selectedTitlesList, cteToShipmentIds, shipmentMetaMap);
     setAvencParsed(null);
     setVencimParsed(null);
+    setExcelParsed(null);
     setSelectedKeys(new Set());
     setExpandedInvoiceKeys(new Set());
     setParseError(null);
@@ -615,8 +701,8 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
 
         {/* CONTEÚDO PRINCIPAL */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* 2 SLOTS DE UPLOAD TOTALMENTE SEPARADOS: AVENC (A VENCER) x VENCIM (VENCIDOS) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* 3 SLOTS DE UPLOAD: PDF AVENC, PDF VENCIM E EXCEL TÍTULO DE CRÉDITO DETALHADO */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {/* SLOT 1: A VENCER (AVENC) */}
             <div className="rounded-2xl border-2 border-sky-200 dark:border-sky-800/80 bg-sky-50/40 dark:bg-sky-950/20 p-3.5 flex flex-col justify-between gap-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -787,6 +873,85 @@ export const AtuaReceivablesImportModal: React.FC<AtuaReceivablesImportModalProp
                     type="file"
                     accept=".pdf,application/pdf"
                     onChange={(e) => handleSlotFileUpload('vencido', e.target.files?.[0])}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
+            {/* SLOT 3: PLANILHA EXCEL TÍTULO DE CRÉDITO DETALHADO (PAGOS + EM ABERTO) */}
+            <div className="rounded-2xl border-2 border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider">
+                    EXCEL
+                  </span>
+                  <span className="text-xs sm:text-sm font-black text-emerald-950 dark:text-emerald-200">
+                    3. Título Crédito Detalhado (.xls)
+                  </span>
+                </div>
+                {excelParsed && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearSlot('excel')}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-slate-500 hover:text-rose-600 border border-slate-200 dark:border-slate-700 text-[10px] font-bold cursor-pointer transition-colors"
+                    title="Remover planilha Título de Crédito Detalhado"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Remover</span>
+                  </button>
+                )}
+              </div>
+
+              {excelParsed ? (
+                <div className="bg-white dark:bg-slate-900/90 rounded-xl p-3 border border-emerald-200 dark:border-emerald-800/70 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate" title={excelParsed.fileName}>
+                        {excelParsed.fileName}
+                      </span>
+                    </div>
+                    <label className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer shrink-0">
+                      Trocar Excel
+                      <input
+                        ref={excelInputRef}
+                        type="file"
+                        accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        onChange={(e) => handleExcelFileUpload(e.target.files?.[0])}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-between flex-wrap gap-1.5 text-[11px]">
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">
+                      <strong>{excelParsed.titles.length}</strong> títulos ({excelParsed.paidCount} pagos • {excelParsed.openCount} abertos)
+                    </span>
+                    <span className="font-mono font-black text-emerald-700 dark:text-emerald-300 text-xs">
+                      {formatBrl(excelParsed.totalTitleAmount)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <label className="flex items-center justify-center gap-2.5 p-3.5 border-2 border-dashed border-emerald-300 dark:border-emerald-700 hover:border-emerald-500 rounded-xl cursor-pointer bg-white/70 dark:bg-slate-900/50 transition-all">
+                  {parsingSlot === 'excel' ? (
+                    <Loader2 className="w-5 h-5 text-emerald-600 animate-spin shrink-0" />
+                  ) : (
+                    <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  )}
+                  <div className="text-left">
+                    <span className="block text-xs font-black text-emerald-900 dark:text-emerald-200">
+                      {parsingSlot === 'excel' ? 'Lendo planilha Excel...' : 'Anexar titulo_credito_detalhado (.xls)'}
+                    </span>
+                    <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                      Colunas AD (Fatura), AF (CT-es), W (Quitação), D (Forma Pag.)
+                    </span>
+                  </div>
+                  <input
+                    ref={excelInputRef}
+                    type="file"
+                    accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    onChange={(e) => handleExcelFileUpload(e.target.files?.[0])}
                     className="hidden"
                   />
                 </label>

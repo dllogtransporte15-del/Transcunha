@@ -50,6 +50,7 @@ import {
   resolveReceivablePaymentDate,
   isGroupedAtuaReceivable,
   getReceivableRecordCtes,
+  getAuthoritativeAtuaExcelCutoffDate,
   normalizeDateToYmd,
   type ReceivableInvoiceRecord,
 } from '../../services/receivablesCloudService';
@@ -509,11 +510,13 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         clientObj?.razaoSocial ||
         'Cliente Tomador';
 
-      // Verifica fatura/boleto vinculado no Contas a Receber (base unificada 1:1 e 1:N com validação estrita de cliente)
+      // Verifica fatura/boleto vinculado no Contas a Receber (base unificada 1:1 e 1:N com validação estrita de cliente e filial)
+      const tcBranchForRec = resolveTranscunhaBranch(s, cargo, undefined, branches);
       const recRecord = findReceivableRecord(receivablesMap, s.id, cteVal, {
         clientName: shipmentClientName,
         clientCnpj: clientObj?.cnpj,
         expectedAmount: grossRev,
+        filialName: tcBranchForRec.unitName,
       });
       const isGroupedParent = isGroupedAtuaReceivable(recRecord);
       if (isGroupedParent && recRecord) {
@@ -523,24 +526,44 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
           continue;
         }
         countedGroupedReceivableIds.add(grpId);
+      } else if (!recRecord) {
+        // Quando o relatório autoritativo de títulos do Atua está sincronizado, evita dupla contagem
+        // de embarques finalizados até a data de corte cujo tomador no TMS usa nome fantasia/fazenda diferente
+        const atuaCutoffYmd = getAuthoritativeAtuaExcelCutoffDate(receivablesMap);
+        if (atuaCutoffYmd && s.status === ShipmentStatus.Finalizado && effDate && effDate <= atuaCutoffYmd) {
+          continue;
+        }
       }
 
       const resolvedDocs = resolveReceivableDocs(recRecord);
-      const overrideStatus = resolveReceivableStatusOverride(receivablesStatusOverrides, recRecord, s.id);
+      const overrideStatus = resolveReceivableStatusOverride(
+        receivablesStatusOverrides,
+        recRecord,
+        isGroupedParent ? undefined : s.id
+      );
       const controlStatus = resolveReceivableControlStatus({
         invoice: recRecord,
         statusOverride: overrideStatus,
         todayYmd,
       });
       const isReceived = controlStatus === 'RECEBIDO';
-      const paymentDateYmd = resolveReceivablePaymentDate(receivablesPaymentDates, recRecord, s.id);
+      const paymentDateYmd = resolveReceivablePaymentDate(
+        receivablesPaymentDates,
+        recRecord,
+        isGroupedParent ? undefined : s.id
+      );
       const normalizedDue = normalizeDateToYmd(recRecord?.dueDate);
+      const normalizedIssue = normalizeDateToYmd(recRecord?.issueDate) || effDate;
       const refDate = isReceived
         ? (normalizeDateToYmd(paymentDateYmd) || normalizedDue || effDate)
         : (normalizedDue || effDate);
-      const recEffectiveAmount = recRecord?.balanceAmount && recRecord.balanceAmount > 0
-        ? Number(recRecord.balanceAmount)
-        : (recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : 0);
+      const recEffectiveAmount = isReceived
+        ? (recRecord?.paidAmount && recRecord.paidAmount > 0
+            ? Number(recRecord.paidAmount)
+            : (recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : 0))
+        : (recRecord?.balanceAmount && recRecord.balanceAmount > 0
+            ? Number(recRecord.balanceAmount)
+            : (recRecord?.amount && recRecord.amount > 0 ? Number(recRecord.amount) : 0));
       const amount = recEffectiveAmount > 0 ? recEffectiveAmount : grossRev;
       const clientName = (isGroupedParent && recRecord?.clientName) || shipmentClientName;
 
@@ -568,7 +591,8 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         receiptUrl: docUrl,
       };
 
-      if (inPeriod(refDate)) {
+      const matchesOpenInPeriod = !isReceived && (inPeriod(refDate) || Boolean(normalizedIssue && inPeriod(normalizedIssue)));
+      if ((isReceived && inPeriod(refDate)) || matchesOpenInPeriod) {
         if (isReceived) {
           if (isBoleto) recBoletoPago.push(auditEntry);
           else recFaturaPago.push(auditEntry);
@@ -596,19 +620,22 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         countedGroupedReceivableIds.add(grpId);
 
         const resolvedDocs = resolveReceivableDocs(recRecord);
-        const overrideStatus = resolveReceivableStatusOverride(receivablesStatusOverrides, recRecord, recRecord.shipmentId);
+        const overrideStatus = resolveReceivableStatusOverride(receivablesStatusOverrides, recRecord);
         const controlStatus = resolveReceivableControlStatus({
           invoice: recRecord,
           statusOverride: overrideStatus,
           todayYmd,
         });
         const isReceived = controlStatus === 'RECEBIDO';
-        const paymentDateYmd = resolveReceivablePaymentDate(receivablesPaymentDates, recRecord, recRecord.shipmentId);
+        const paymentDateYmd = resolveReceivablePaymentDate(receivablesPaymentDates, recRecord);
         const normalizedDue = normalizeDateToYmd(recRecord.dueDate) || '';
+        const normalizedIssue = normalizeDateToYmd(recRecord.issueDate) || '';
         const refDate = isReceived
           ? (normalizeDateToYmd(paymentDateYmd) || normalizedDue)
           : normalizedDue;
-        const amount = Number(recRecord.balanceAmount && recRecord.balanceAmount > 0 ? recRecord.balanceAmount : recRecord.amount) || 0;
+        const amount = isReceived
+          ? Number(recRecord.paidAmount && recRecord.paidAmount > 0 ? recRecord.paidAmount : recRecord.amount) || 0
+          : Number(recRecord.balanceAmount && recRecord.balanceAmount > 0 ? recRecord.balanceAmount : recRecord.amount) || 0;
         if (amount <= 0) continue;
 
         const isBoleto = resolvedDocs.modality === 'BOLETO' || resolvedDocs.modality === 'BOLETO / FATURA';
@@ -626,7 +653,8 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
           receiptUrl: docUrl,
         };
 
-        if (inPeriod(refDate)) {
+        const matchesOpenAtuaPeriod = !isReceived && (inPeriod(refDate) || Boolean(normalizedIssue && inPeriod(normalizedIssue)));
+        if ((isReceived && inPeriod(refDate)) || matchesOpenAtuaPeriod) {
           if (isReceived) {
             if (isBoleto) recBoletoPago.push(auditEntry);
             else recFaturaPago.push(auditEntry);

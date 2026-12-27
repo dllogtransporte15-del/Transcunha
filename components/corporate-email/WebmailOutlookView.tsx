@@ -96,6 +96,89 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
   const initialImapCreds = corporateEmailService.getGoogleWorkspaceCredentials();
   const [imapEmailInput, setImapEmailInput] = useState<string>(initialImapCreds.authEmail || 'contato@transcunhaoficial.com.br');
   const [imapPassInput, setImapPassInput] = useState<string>(initialImapCreds.appPassword || '');
+  const [liveGoogleActiveEmails, setLiveGoogleActiveEmails] = useState<string[]>(() =>
+    corporateEmailService.getCachedGoogleActiveEmails()
+  );
+
+  // Filtra estritamente as contas ativas no Google Workspace (conta principal autenticadora, aliases/usuários provisionados ou retornados vivos pelo Google)
+  const googleActiveAccounts = useMemo(() => {
+    const creds = corporateEmailService.getGoogleWorkspaceCredentials();
+    const adminCreds = corporateEmailService.getGoogleAdminCredentials();
+    const primarySet = new Set(
+      [creds.authEmail, adminCreds.adminEmail]
+        .map(e => (e || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const liveSet = new Set(liveGoogleActiveEmails.map(e => e.trim().toLowerCase()).filter(Boolean));
+
+    const matched: CorporateEmailAccount[] = [];
+    const seenEmails = new Set<string>();
+
+    accounts.forEach(acc => {
+      if (acc.status !== 'Ativo') return;
+      const lower = acc.email.trim().toLowerCase();
+      const isGoogleActive =
+        Boolean(acc.googleProvisioned) ||
+        primarySet.has(lower) ||
+        liveSet.has(lower);
+      if (isGoogleActive && !seenEmails.has(lower)) {
+        seenEmails.add(lower);
+        matched.push(acc);
+      }
+    });
+
+    // Inclui também qualquer e-mail/alias ativo retornado ao vivo pelo Google que ainda não esteja na tabela local
+    liveSet.forEach(email => {
+      if (!seenEmails.has(email)) {
+        seenEmails.add(email);
+        matched.push({
+          id: `google_live_${email}`,
+          email,
+          displayName: email.split('@')[0],
+          department: 'Geral',
+          status: 'Ativo',
+          quotaMb: 30720,
+          usedMb: 0,
+          aliases: [],
+          googleProvisioned: true,
+          createdAt: '',
+          updatedAt: '',
+        });
+      }
+    });
+
+    return matched;
+  }, [accounts, liveGoogleActiveEmails, refreshTrigger]);
+
+  // Se a caixa selecionada não estiver ativa no Google, retorna para "Todas"
+  useEffect(() => {
+    if (
+      selectedMailbox !== 'all' &&
+      !googleActiveAccounts.some(a => a.email.toLowerCase() === selectedMailbox.toLowerCase())
+    ) {
+      setSelectedMailbox('all');
+    }
+  }, [selectedMailbox, googleActiveAccounts]);
+
+  // Atualiza em segundo plano a lista real de contas e aliases ativos no Google Workspace
+  useEffect(() => {
+    let active = true;
+    const loadLiveGoogle = () => {
+      void corporateEmailService.refreshGoogleActiveEmails().then(list => {
+        if (active && list.length > 0) {
+          setLiveGoogleActiveEmails(list);
+        }
+      });
+    };
+    loadLiveGoogle();
+    window.addEventListener('corporate_email_config_updated', loadLiveGoogle);
+    window.addEventListener('corporate_emails_updated', loadLiveGoogle);
+    return () => {
+      active = false;
+      window.removeEventListener('corporate_email_config_updated', loadLiveGoogle);
+      window.removeEventListener('corporate_emails_updated', loadLiveGoogle);
+    };
+  }, []);
 
   const syncWithGmailImap = React.useCallback(async (folderToSync: CorporateEmailFolder, silent = true) => {
     setIsSyncingImap(true);
@@ -236,12 +319,15 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
 
   const handleDeleteMessage = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    corporateEmailService.deleteMessage(id);
+    const outcome = corporateEmailService.deleteMessage(id);
     if (selectedMessageId === id) {
       setSelectedMessageId(null);
     }
     setRefreshTrigger(c => c + 1);
-    showToast('Mensagem movida para a Lixeira.', 'info');
+    showToast(
+      outcome === 'deleted' ? 'Mensagem excluída permanentemente.' : 'Mensagem movida para a Lixeira.',
+      'info'
+    );
   };
 
   const handleReply = (isReplyAll = false) => {
@@ -331,8 +417,8 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
               onChange={(e) => setSelectedMailbox(e.target.value)}
               className="w-full pl-2.5 pr-7 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500 cursor-pointer truncate normal-case"
             >
-              <option value="all">Todas as Caixas Corporativas</option>
-              {accounts.map(acc => (
+              <option value="all">Todas as Caixas Ativas no Google ({googleActiveAccounts.length})</option>
+              {googleActiveAccounts.map(acc => (
                 <option key={acc.id} value={acc.email} className="normal-case">
                   {acc.email.toLowerCase()} ({acc.department})
                 </option>
@@ -810,7 +896,7 @@ export const WebmailOutlookView: React.FC<WebmailOutlookViewProps> = ({
       <ComposeEmailModal
         isOpen={isComposeOpen}
         onClose={() => setIsComposeOpen(false)}
-        accounts={accounts}
+        accounts={googleActiveAccounts}
         initialMode={composeMode}
         replyToMessage={targetMessageForCompose}
         defaultFromEmail={selectedMailbox !== 'all' ? selectedMailbox : undefined}

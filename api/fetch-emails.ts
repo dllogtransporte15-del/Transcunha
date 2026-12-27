@@ -2,7 +2,7 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 
 interface FetchEmailsBody {
-  action?: 'list' | 'download_attachment';
+  action?: 'list' | 'download_attachment' | 'move_to_trash' | 'delete_permanently';
   email?: string;
   appPassword?: string;
   folder?: 'inbox' | 'sent' | 'starred' | 'drafts' | 'trash';
@@ -20,17 +20,17 @@ const FOLDER_CANDIDATES: Record<string, string[]> = {
   trash: ['[Gmail]/Trash', '[Gmail]/Lixeira', 'Trash'],
 };
 
-async function openTargetMailbox(client: ImapFlow, folder: string): Promise<string> {
+async function openTargetMailbox(client: ImapFlow, folder: string, readOnly = true): Promise<string> {
   const candidates = FOLDER_CANDIDATES[folder] || ['INBOX'];
   for (const box of candidates) {
     try {
-      await client.mailboxOpen(box, { readOnly: true });
+      await client.mailboxOpen(box, { readOnly });
       return box;
     } catch {
       // Tenta próximo candidato de pasta
     }
   }
-  await client.mailboxOpen('INBOX', { readOnly: true });
+  await client.mailboxOpen('INBOX', { readOnly });
   return 'INBOX';
 }
 
@@ -77,7 +77,44 @@ export default async function handler(req: any, res: any) {
     });
 
     await client.connect();
-    const openedBox = await openTargetMailbox(client, folder);
+
+    if (body.action === 'move_to_trash' || body.action === 'delete_permanently') {
+      const uid = Number(body.uid);
+      if (!uid || isNaN(uid)) {
+        await client.logout().catch(() => {});
+        return res.status(400).json({ error: 'UID inválido para excluir mensagem no IMAP.' });
+      }
+
+      const targetFolder = body.action === 'delete_permanently' ? 'trash' : (folder || 'inbox');
+      await openTargetMailbox(client, targetFolder, false);
+
+      if (body.action === 'move_to_trash') {
+        let moved = false;
+        for (const trashBox of FOLDER_CANDIDATES.trash) {
+          try {
+            await client.messageMove(String(uid), trashBox, { uid: true });
+            moved = true;
+            break;
+          } catch {
+            // Tenta próximo nome da pasta Lixeira
+          }
+        }
+        if (!moved) {
+          await client.messageDelete(String(uid), { uid: true });
+        }
+      } else {
+        await client.messageDelete(String(uid), { uid: true });
+      }
+
+      await client.logout().catch(() => {});
+      return res.status(200).json({
+        success: true,
+        action: body.action,
+        uid,
+      });
+    }
+
+    const openedBox = await openTargetMailbox(client, folder, true);
 
     if (body.action === 'download_attachment') {
       const uid = Number(body.uid);
