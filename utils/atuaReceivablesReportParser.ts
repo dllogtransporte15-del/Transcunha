@@ -131,21 +131,24 @@ export function mapAtuaPortadorToModality(portadorRaw: string): ReceivableBillin
   const upper = String(portadorRaw || '')
     .toUpperCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
 
   if (
+    /\b12\s*\//.test(upper) ||
     upper.includes('DEPOSIT') ||
+    upper.includes('DEPOSITO') ||
     upper.includes('TRANSF') ||
     upper.includes('TED') ||
     upper.includes('DOC') ||
     upper.includes('PIX') ||
-    upper.includes('CONTA CORRENTE') ||
-    upper.includes('12/')
+    upper.includes('CONTA CORRENTE')
   ) {
     return 'DEPÓSITO / TRANSFERÊNCIA';
   }
 
   if (
+    /\b(?:13|15)\s*\//.test(upper) ||
     upper.includes('BOLETO') ||
     upper.includes('BLOQUETO') ||
     upper.includes('COBRANCA') ||
@@ -154,8 +157,7 @@ export function mapAtuaPortadorToModality(portadorRaw: string): ReceivableBillin
     upper.includes('BRADESCO') ||
     upper.includes('ITAU') ||
     upper.includes('SANTANDER') ||
-    upper.includes('CAIXA') ||
-    upper.includes('15/')
+    upper.includes('CAIXA')
   ) {
     return 'BOLETO';
   }

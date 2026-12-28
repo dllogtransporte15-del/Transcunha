@@ -189,6 +189,24 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
   let faturaPdfUrl = record.faturaFileUrl?.trim() || undefined;
   let faturaFileName = record.faturaFileName?.trim() || undefined;
 
+  const portadorUpper = String(record.isManualModality ? '' : (record.portador || ''))
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  const isPortadorDeposit = Boolean(
+    portadorUpper &&
+      (/(?:^|\b)12\s*\//.test(portadorUpper) ||
+        /\b(?:DEPOSIT|DEPOSITO|TRANSF|TRANSFERENCIA|PIX|TED|DOC)\b/.test(portadorUpper))
+  );
+  const isPortadorBoleto = Boolean(
+    portadorUpper &&
+      !isPortadorDeposit &&
+      (/(?:^|\b)(?:13|15)\s*\//.test(portadorUpper) ||
+        /\b(?:BOLETO|BLOQUETO|COBRANCA)\b/.test(portadorUpper))
+  );
+  const hasBankNumber = Boolean(record.bankNumber?.trim());
+
   // Retrocompatibilidade estrita APENAS para registros antigos que não possuem nenhum dos campos separados
   const legacyUrl = record.fileUrl?.trim() || undefined;
   const legacyName = record.fileName?.trim() || undefined;
@@ -208,10 +226,14 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     } else if (record.barcode?.trim()) {
       boletoPdfUrl = legacyUrl;
       boletoFileName = legacyName;
-    } else if (record.billingModality === 'FATURA' || record.billingModality === 'DEPÓSITO / TRANSFERÊNCIA') {
+    } else if (
+      isPortadorDeposit ||
+      record.billingModality === 'FATURA' ||
+      record.billingModality === 'DEPÓSITO / TRANSFERÊNCIA'
+    ) {
       faturaPdfUrl = legacyUrl;
       faturaFileName = legacyName;
-    } else if (record.billingModality === 'BOLETO') {
+    } else if (isPortadorBoleto || hasBankNumber || record.billingModality === 'BOLETO') {
       boletoPdfUrl = legacyUrl;
       boletoFileName = legacyName;
     } else if (record.invoiceNumber && /^fat/i.test(record.invoiceNumber.trim())) {
@@ -224,15 +246,17 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     }
   }
 
-  const methodUpper = `${record.billingModality || ''} ${record.paymentMethod || ''} ${record.isManualModality ? '' : (record.portador || '')}`
+  const methodUpper = `${record.billingModality || ''} ${record.paymentMethod || ''} ${portadorUpper}`
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
   const hasExplicitBoleto = Boolean(boletoPdfUrl || record.barcode?.trim());
   const hasExplicitFatura = Boolean(faturaPdfUrl);
   const isDepositMethod =
+    isPortadorDeposit ||
     record.billingModality === 'DEPÓSITO / TRANSFERÊNCIA' ||
-    /\b(?:DEPOSIT|DEPOSITO|TRANSF|TRANSFERENCIA|12\/DEPOSIT)\b/.test(methodUpper);
+    /(?:^|\b)12\s*\//.test(methodUpper) ||
+    /\b(?:DEPOSIT|DEPOSITO|TRANSF|TRANSFERENCIA)\b/.test(methodUpper);
 
   let modality: ReceivableBillingModality;
   if (
@@ -245,6 +269,13 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     modality = record.billingModality;
   } else if (hasExplicitBoleto && hasExplicitFatura) {
     modality = 'BOLETO / FATURA';
+  } else if (isPortadorDeposit && !hasExplicitBoleto) {
+    // Regra oficial do Atua: Portador 12 / DEPOSIT (Depósito em Conta) = FATURA
+    modality = 'DEPÓSITO / TRANSFERÊNCIA';
+  } else if ((isPortadorBoleto || hasBankNumber) && !isPortadorDeposit) {
+    // Regra oficial do Atua: Portador 15 / BOLETO (ou 13 / BOLETO / Nosso Número) = BOLETO,
+    // mesmo quando apenas o PDF da Fatura já foi anexado antes do Boleto
+    modality = record.billingModality === 'BOLETO / FATURA' ? 'BOLETO / FATURA' : 'BOLETO';
   } else if (isDepositMethod && !hasExplicitBoleto) {
     modality = 'DEPÓSITO / TRANSFERÊNCIA';
   } else if (hasExplicitFatura && !hasExplicitBoleto) {
@@ -316,6 +347,50 @@ export function resolveReceivableDocs(record?: ReceivableInvoiceRecord | null): 
     isPendingPdf,
     missingPdfHint,
   };
+}
+
+/**
+ * Classifica um título no balde executivo da Tesouraria ('BOLETO' vs 'FATURA')
+ * seguindo estritamente a regra oficial do Portador no Atua:
+ * - Portador `12 / DEPOSIT` (Depósito em conta / Transferência) ou modalidade `FATURA` -> `'FATURA'`
+ * - Portador `15 / BOLETO` / `13 / BOLETO` / Nosso Número / Boleto PDF -> `'BOLETO'`
+ * Sempre respeita alteração manual explícita (`isManualModality`).
+ */
+export function classifyReceivableBillingBucket(
+  record?: ReceivableInvoiceRecord | null,
+  resolvedDocs?: ResolvedReceivableDocs
+): 'BOLETO' | 'FATURA' {
+  const docs = resolvedDocs || resolveReceivableDocs(record);
+  return docs.modality === 'BOLETO' || docs.modality === 'BOLETO / FATURA' ? 'BOLETO' : 'FATURA';
+}
+
+/**
+ * Retorna um rótulo limpo e legível do Portador do Atua para exibição em extratos e auditoria.
+ * Ex.: "15 / BOLETO SICREDI" -> "15 / BOLETO", "12 / DEPOSITO CC SICREDI" -> "12 / DEPOSIT".
+ */
+export function formatAtuaPortadorLabel(
+  record?: ReceivableInvoiceRecord | null,
+  resolvedDocs?: ResolvedReceivableDocs
+): string {
+  const raw = String(record?.portador || '').trim();
+  const upper = raw
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (/(?:^|\b)12\s*\//.test(upper) || /\b(?:DEPOSIT|DEPOSITO)\b/.test(upper)) {
+    return '12 / DEPOSIT';
+  }
+  if (/(?:^|\b)13\s*\//.test(upper)) {
+    return '13 / BOLETO';
+  }
+  if (/(?:^|\b)15\s*\//.test(upper) || /\bBOLETO\b/.test(upper)) {
+    return '15 / BOLETO';
+  }
+  if (raw) return raw;
+
+  const bucket = classifyReceivableBillingBucket(record, resolvedDocs);
+  return bucket === 'BOLETO' ? '15 / BOLETO' : '12 / DEPOSIT';
 }
 
 /**

@@ -225,48 +225,78 @@ export function mapAxlesToVehicleSetType(axles: number): VehicleSetType {
 }
 
 /**
- * Mapeia ds_tipo_pagamento (Coluna D) e nm_portador (Coluna C) do relatório
- * `titulo_credito_detalhado` do Atua para a modalidade oficial do Transcunha.
+ * Mapeia o Portador oficial do Atua (`cd_portador` + `nm_portador`, Colunas B/C) e,
+ * apenas como fallback, `ds_tipo_pagamento` (Coluna D) do relatório `titulo_credito_detalhado`
+ * para a modalidade oficial do Transcunha:
+ * - Portador `12 / DEPOSIT` (`DEPOSITO CC SICREDI`) -> `'DEPÓSITO / TRANSFERÊNCIA'` (FATURA)
+ * - Portador `15 / BOLETO` / `13 / BOLETO` (`BOLETO SICREDI`) -> `'BOLETO'`
  */
 export function mapAtuaTituloTipoPagamentoToModality(
   tipoPagamentoRaw?: string,
-  portadorRaw?: string
+  portadorRaw?: string,
+  cdPortadorRaw?: string
 ): ReceivableBillingModality {
-  const combined = `${tipoPagamentoRaw || ''} ${portadorRaw || ''}`
+  const cdClean = String(cdPortadorRaw || '').replace(/\D/g, '').trim();
+  const portadorUpper = String(portadorRaw || '')
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
-
-  if (!combined) return 'BOLETO';
-
-  // Prioriza Coluna D (ds_tipo_pagamento) quando preenchida
   const tipoUpper = String(tipoPagamentoRaw || '')
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
 
-  const source = tipoUpper || combined;
-
-  if (source.includes('BOLETO') && source.includes('FATURA')) {
-    return 'BOLETO / FATURA';
-  }
-  if (source.includes('BOLETO') || source.includes('BLOQUETO')) {
-    return 'BOLETO';
-  }
+  // 1. Prioridade absoluta ao Portador oficial do Atua (ex.: 12 / DEPOSITO CC SICREDI vs 15 / BOLETO SICREDI)
   if (
-    source.includes('DEPOSITO') ||
-    source.includes('DEPOSIT') ||
-    source.includes('TRANSF') ||
-    source.includes('TED') ||
-    source.includes('DOC') ||
-    source.includes('PIX') ||
-    source.includes('CC SICREDI')
+    cdClean === '12' ||
+    /\b12\s*\//.test(portadorUpper) ||
+    portadorUpper.includes('DEPOSITO') ||
+    portadorUpper.includes('DEPOSIT') ||
+    portadorUpper.includes('TRANSF') ||
+    portadorUpper.includes('TED') ||
+    portadorUpper.includes('DOC') ||
+    portadorUpper.includes('PIX')
   ) {
     return 'DEPÓSITO / TRANSFERÊNCIA';
   }
-  if (source.includes('FATURA') || source.includes('CARTEIRA') || source.includes('DUPLICATA')) {
+
+  if (
+    cdClean === '15' ||
+    cdClean === '13' ||
+    /\b(?:15|13)\s*\//.test(portadorUpper) ||
+    portadorUpper.includes('BOLETO') ||
+    portadorUpper.includes('BLOQUETO')
+  ) {
+    return 'BOLETO';
+  }
+
+  if (portadorUpper.includes('FATURA') || portadorUpper.includes('CARTEIRA') || portadorUpper.includes('DUPLICATA')) {
+    return 'FATURA';
+  }
+
+  // 2. Fallback para ds_tipo_pagamento (Coluna D) apenas quando Portador estiver vazio/indefinido
+  if (!tipoUpper) return 'BOLETO';
+
+  if (tipoUpper.includes('BOLETO') && tipoUpper.includes('FATURA')) {
+    return 'BOLETO / FATURA';
+  }
+  if (
+    tipoUpper.includes('DEPOSITO') ||
+    tipoUpper.includes('DEPOSIT') ||
+    tipoUpper.includes('TRANSF') ||
+    tipoUpper.includes('TED') ||
+    tipoUpper.includes('DOC') ||
+    tipoUpper.includes('PIX') ||
+    tipoUpper.includes('CC SICREDI')
+  ) {
+    return 'DEPÓSITO / TRANSFERÊNCIA';
+  }
+  if (tipoUpper.includes('BOLETO') || tipoUpper.includes('BLOQUETO')) {
+    return 'BOLETO';
+  }
+  if (tipoUpper.includes('FATURA') || tipoUpper.includes('CARTEIRA') || tipoUpper.includes('DUPLICATA')) {
     return 'FATURA';
   }
   return 'BOLETO';
@@ -583,9 +613,17 @@ export function parseAtuaTituloCreditoWorkbookBuffer(
     const nrTituloRaw = String(g(r, 'nr_titulo', 29) ?? '').trim();
     // Coluna AF (idx 31): ds_observacao (CT-es da fatura)
     const obsRaw = String(g(r, 'ds_observacao', 31) ?? '').trim();
-    // Coluna D (idx 3): ds_tipo_pagamento | Coluna C (idx 2): nm_portador
+    // Coluna B (`cd_portador`) + Coluna C (`nm_portador`) = Portador oficial (12 / DEPOSIT vs 15 / BOLETO)
+    // Coluna D (`ds_tipo_pagamento`) = Tipo de pagamento auxiliar
+    const cdPortador = String(g(r, 'cd_portador', 1) ?? '').replace(/\D/g, '').trim();
+    const nmPortador = String(g(r, 'nm_portador', 2) ?? '').trim();
     const tipoPagamentoRaw = String(g(r, 'ds_tipo_pagamento', 3) ?? '').trim();
-    const portador = String(g(r, 'nm_portador', 2) ?? '').trim();
+    const portadorFormatted =
+      cdPortador && nmPortador
+        ? (nmPortador.startsWith(`${cdPortador}/`) || nmPortador.startsWith(`${cdPortador} /`)
+            ? nmPortador
+            : `${cdPortador} / ${nmPortador}`)
+        : (nmPortador || tipoPagamentoRaw);
     // Coluna K (idx 10): nm_filial
     const filialName = String(g(r, 'nm_filial', 10) ?? 'TRANSCUNHA').trim();
     const { filialUnit } = mapFilialNameToKey(filialName);
@@ -632,7 +670,7 @@ export function parseAtuaTituloCreditoWorkbookBuffer(
     }
 
     const identity = buildAtuaInvoiceIdentity(nrTituloRaw || cdTitulo, installment);
-    const modality = mapAtuaTituloTipoPagamentoToModality(tipoPagamentoRaw, portador);
+    const modality = mapAtuaTituloTipoPagamentoToModality(tipoPagamentoRaw, nmPortador, cdPortador);
 
     titles.push({
       cdTitulo,
@@ -643,7 +681,7 @@ export function parseAtuaTituloCreditoWorkbookBuffer(
       filialUnit,
       clientName,
       clientCnpj,
-      portador: tipoPagamentoRaw || portador,
+      portador: portadorFormatted,
       tipoPagamentoRaw,
       modality,
       bankNumber,

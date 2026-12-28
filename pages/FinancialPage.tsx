@@ -177,6 +177,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
   );
   // Modal do Relatório Analítico do Saldo Projetado
   const [isProjectedReportOpen, setIsProjectedReportOpen] = useState(false);
+  // Navegação contextual do cabeçalho para sub-aba / filtro específico em Contas a Receber
+  const [receivablesNavRequest, setReceivablesNavRequest] = useState<{
+    section: 'all' | 'a_vencer' | 'atua_group' | 'cte' | 'manual';
+    statusFilter?: string;
+    nonce: number;
+  } | null>(null);
 
   useEffect(() => {
     if (isDemo) return;
@@ -702,6 +708,9 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     // Vencidos acumulados (inclui títulos vencidos de períodos/anos anteriores ainda em aberto até o fim do período selecionado)
     let overdueReceivablesTotal = 0;
     let overdueReceivablesCount = 0;
+    // Títulos A Vencer (em aberto com vencimento >= hoje, alinhado ao Relatório CreditoAVencer do Atua)
+    let upcomingReceivablesTotal = 0;
+    let upcomingReceivablesCount = 0;
     let overduePriorYearsTotal = 0;
     let overduePriorYearsCount = 0;
     const overduePriorYearsTitles: Array<{
@@ -771,8 +780,17 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           });
         }
       } else {
-        // Vencidos acumulados: inclui sempre títulos vencidos ainda em aberto (inclusive de anos anteriores) até o fim do período
-        if (controlStatus === 'VENCIDO' && (!summaryDateRange.endDate || !refDate || refDate <= summaryDateRange.endDate)) {
+        // Títulos A Vencer (em aberto com vencimento >= hoje) + Vencidos acumulados (até o fim do período)
+        // A RECEBER sempre reflete exatamente a soma de VENCIDOS + A VENCER
+        const countsInUpcoming = controlStatus === 'A RECEBER';
+        const countsInOverdue =
+          controlStatus === 'VENCIDO' && (!summaryDateRange.endDate || !refDate || refDate <= summaryDateRange.endDate);
+
+        if (countsInUpcoming) {
+          upcomingReceivablesTotal += amt;
+          upcomingReceivablesCount += 1;
+        }
+        if (countsInOverdue) {
           overdueReceivablesTotal += amt;
           overdueReceivablesCount += 1;
           if (summaryDateRange.startDate && refDate && refDate < summaryDateRange.startDate && (!issueYmd || issueYmd < summaryDateRange.startDate)) {
@@ -788,32 +806,17 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             });
           }
         }
-        // Consistente com Contas a Receber e o Relatório Analítico do Atua (Movimento >= 01/01):
-        // inclui títulos em aberto cujo vencimento OU emissão/movimento esteja dentro do período filtrado.
-        if (isInSummaryRange(refDate) || (issueYmd && isInSummaryRange(issueYmd))) {
+        if (countsInUpcoming || countsInOverdue) {
           billedCompanyFreightReceivable += amt;
           receivableItems.push({
             id: `rec_open_${grpId}`,
             group: 'receivable',
-            category: controlStatus === 'VENCIDO' ? 'Faturas / Boletos Vencidos' : 'Faturas / Boletos a Vencer',
+            category: countsInOverdue ? 'Faturas / Boletos Vencidos' : 'Faturas / Boletos a Vencer',
             document: rec.invoiceNumber || grpId,
             party: rec.clientName || 'Cliente',
             description: ctesDesc,
             date: refDate,
-            status: controlStatus === 'VENCIDO' ? 'Vencido' : 'A Receber',
-            amount: amt,
-          });
-        } else if (summaryDateRange.endDate && refDate && refDate > summaryDateRange.endDate) {
-          futureReceivablesOutsidePeriod += amt;
-          futureReceivableItems.push({
-            id: `rec_future_${grpId}`,
-            group: 'future_receivable',
-            category: 'Faturas / Boletos (Venc. Futuro)',
-            document: rec.invoiceNumber || grpId,
-            party: rec.clientName || 'Cliente',
-            description: ctesDesc,
-            date: refDate,
-            status: 'A Vencer (Futuro)',
+            status: countsInOverdue ? 'Vencido' : 'A Receber',
             amount: amt,
           });
         }
@@ -899,7 +902,14 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             });
           }
         } else {
-          if (controlStatus === 'VENCIDO' && (!summaryDateRange.endDate || !refDate || refDate <= summaryDateRange.endDate)) {
+          const countsInUpcoming = controlStatus === 'A RECEBER';
+          const countsInOverdue =
+            controlStatus === 'VENCIDO' && (!summaryDateRange.endDate || !refDate || refDate <= summaryDateRange.endDate);
+          if (countsInUpcoming) {
+            upcomingReceivablesTotal += amt;
+            upcomingReceivablesCount += 1;
+          }
+          if (countsInOverdue) {
             overdueReceivablesTotal += amt;
             overdueReceivablesCount += 1;
             if (summaryDateRange.startDate && refDate && refDate < summaryDateRange.startDate && (!sDate || sDate < summaryDateRange.startDate)) {
@@ -915,30 +925,17 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               });
             }
           }
-          if (isInSummaryRange(refDate) || (sDate && isInSummaryRange(sDate))) {
+          if (countsInUpcoming || countsInOverdue) {
             billedCompanyFreightReceivable += amt;
             receivableItems.push({
               id: `cte_open_${s.id}`,
               group: 'receivable',
-              category: controlStatus === 'VENCIDO' ? 'CT-es Vencidos (sem baixa)' : 'CT-es a Receber (em aberto)',
+              category: countsInOverdue ? 'CT-es Vencidos (sem baixa)' : 'CT-es a Receber (em aberto)',
               document: recRecord?.invoiceNumber ? `${recRecord.invoiceNumber} (CT-e ${cteVal})` : `CT-e ${cteVal}`,
               party: clientName,
               description: `${cargo?.origin || '-'} → ${cargo?.destination || '-'}`,
               date: refDate,
-              status: controlStatus === 'VENCIDO' ? 'Vencido' : 'A Receber',
-              amount: amt,
-            });
-          } else if (summaryDateRange.endDate && refDate && refDate > summaryDateRange.endDate) {
-            futureReceivablesOutsidePeriod += amt;
-            futureReceivableItems.push({
-              id: `cte_future_${s.id}`,
-              group: 'future_receivable',
-              category: 'CT-es a Receber (Venc. Futuro)',
-              document: recRecord?.invoiceNumber ? `${recRecord.invoiceNumber} (CT-e ${cteVal})` : `CT-e ${cteVal}`,
-              party: clientName,
-              description: `${cargo?.origin || '-'} → ${cargo?.destination || '-'}`,
-              date: refDate,
-              status: 'A Vencer (Futuro)',
+              status: countsInOverdue ? 'Vencido' : 'A Receber',
               amount: amt,
             });
           }
@@ -1045,26 +1042,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       const dt = isPaidTx ? (t.paymentDate || t.dueDate || t.createdAt) : (t.dueDate || t.paymentDate || t.createdAt);
       const dtYmd = dt ? (parseDateToYmd(dt) || String(dt).slice(0, 10)) : '';
 
-      if (!isPaidTx && dtYmd && dtYmd < todayYmd && (!summaryDateRange.endDate || dtYmd <= summaryDateRange.endDate)) {
-        overdueReceivablesTotal += amt;
-        overdueReceivablesCount += 1;
-        if (summaryDateRange.startDate && dtYmd < summaryDateRange.startDate) {
-          overduePriorYearsTotal += amt;
-          overduePriorYearsCount += 1;
-          overduePriorYearsTitles.push({
-            id: `man_${t.id}`,
-            invoiceNumber: t.documentNumber || 'Avulso',
-            clientName: t.supplierOrClientName || 'Cliente',
-            dueDate: dtYmd,
-            amount: Number(amt.toFixed(2)),
-            ctes: [],
-          });
-        }
-      }
-
-      if (!isInSummaryRange(dt)) continue;
-
       if (isPaidTx) {
+        if (!isInSummaryRange(dt)) continue;
         manualReceived += amt;
         receivedItems.push({
           id: `man_rec_paid_${t.id}`,
@@ -1078,18 +1057,42 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           amount: amt,
         });
       } else {
-        manualReceivables += amt;
-        receivableItems.push({
-          id: `man_rec_open_${t.id}`,
-          group: 'receivable',
-          category: 'Recebíveis Manuais / Avulsos',
-          document: t.documentNumber || 'Avulso',
-          party: t.supplierOrClientName || 'Cliente',
-          description: t.description || t.category || 'Recebível',
-          date: String(dt || '').slice(0, 10),
-          status: dt && String(dt).slice(0, 10) < todayYmd ? 'Vencido' : 'A Receber',
-          amount: amt,
-        });
+        const countsInUpcoming = !dtYmd || dtYmd >= todayYmd;
+        const countsInOverdue = Boolean(dtYmd && dtYmd < todayYmd && (!summaryDateRange.endDate || dtYmd <= summaryDateRange.endDate));
+        if (countsInUpcoming) {
+          upcomingReceivablesTotal += amt;
+          upcomingReceivablesCount += 1;
+        }
+        if (countsInOverdue) {
+          overdueReceivablesTotal += amt;
+          overdueReceivablesCount += 1;
+          if (summaryDateRange.startDate && dtYmd < summaryDateRange.startDate) {
+            overduePriorYearsTotal += amt;
+            overduePriorYearsCount += 1;
+            overduePriorYearsTitles.push({
+              id: `man_${t.id}`,
+              invoiceNumber: t.documentNumber || 'Avulso',
+              clientName: t.supplierOrClientName || 'Cliente',
+              dueDate: dtYmd,
+              amount: Number(amt.toFixed(2)),
+              ctes: [],
+            });
+          }
+        }
+        if (countsInUpcoming || countsInOverdue) {
+          manualReceivables += amt;
+          receivableItems.push({
+            id: `man_rec_open_${t.id}`,
+            group: 'receivable',
+            category: 'Recebíveis Manuais / Avulsos',
+            document: t.documentNumber || 'Avulso',
+            party: t.supplierOrClientName || 'Cliente',
+            description: t.description || t.category || 'Recebível',
+            date: String(dt || '').slice(0, 10),
+            status: countsInOverdue ? 'Vencido' : 'A Receber',
+            amount: amt,
+          });
+        }
       }
     }
 
@@ -1359,6 +1362,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     const roundedPendingReceivables = Number(pendingReceivables.toFixed(2));
     const roundedTotalReceived = Number(totalReceived.toFixed(2));
     const overdueReceivables = Number(overdueReceivablesTotal.toFixed(2));
+    const upcomingReceivables = Number(upcomingReceivablesTotal.toFixed(2));
     const projectedCashBalance = Number((totalBankBalance + roundedPendingReceivables - pendingPayables).toFixed(2));
     const realizedCashFlow = Number((roundedTotalReceived - totalPaid).toFixed(2));
 
@@ -1403,6 +1407,9 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     return {
       totalBankBalance,
       pendingReceivables: roundedPendingReceivables,
+      pendingReceivablesCount: upcomingReceivablesCount + overdueReceivablesCount,
+      upcomingReceivables,
+      upcomingReceivablesCount,
       overdueReceivables,
       overdueReceivablesCount,
       overdueSummary: {
@@ -1563,93 +1570,129 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               endDate={summaryDateRange.endDate}
             />
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2 bg-white/5 border border-white/10 rounded-2xl p-2 backdrop-blur-md">
+            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-1.5 bg-white/5 border border-white/10 rounded-2xl p-2 backdrop-blur-md">
             <button
               type="button"
               onClick={() => handleTabChange('control-banking')}
-              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Controladoria Bancária"
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                 Saldo Bancário
               </span>
-              <span className="text-base sm:text-lg font-black text-emerald-400 block mt-0.5 whitespace-nowrap">
+              <span className="text-sm sm:text-base font-black text-emerald-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalBankBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
-              onClick={() => handleTabChange('receivables')}
-              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
-              title="Abrir Contas a Receber"
+              onClick={() => {
+                setReceivablesNavRequest({ section: 'all', statusFilter: 'Aberto', nonce: Date.now() });
+                handleTabChange('receivables');
+              }}
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title={`Total em aberto (Vencidos: ${summaryKpis.overdueReceivablesCount} + A Vencer: ${summaryKpis.upcomingReceivablesCount})`}
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-sky-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-sky-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
                 A Receber
               </span>
-              <span className="text-base sm:text-lg font-black text-sky-400 block mt-0.5 whitespace-nowrap">
+              <span className="text-sm sm:text-base font-black text-sky-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
+              {!isDemo && (
+                <span className="text-[10px] font-bold text-sky-300/80 block mt-0.5 whitespace-nowrap">
+                  {summaryKpis.pendingReceivablesCount} título{summaryKpis.pendingReceivablesCount === 1 ? '' : 's'}
+                </span>
+              )}
             </button>
             <button
               type="button"
-              onClick={() => handleTabChange('receivables')}
-              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              onClick={() => {
+                setReceivablesNavRequest({ section: 'a_vencer', statusFilter: 'all', nonce: Date.now() });
+                handleTabChange('receivables');
+              }}
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Abrir janela A Vencer com os títulos a vencer em aberto (Relatório CreditoAVencer)"
+            >
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-violet-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-violet-400 shrink-0" />
+                A Vencer
+              </span>
+              <span className="text-sm sm:text-base font-black text-violet-300 block mt-0.5 whitespace-nowrap">
+                {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.upcomingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </span>
+              {!isDemo && (
+                <span className="text-[10px] font-bold text-violet-300/80 block mt-0.5 whitespace-nowrap">
+                  {summaryKpis.upcomingReceivablesCount} título{summaryKpis.upcomingReceivablesCount === 1 ? '' : 's'}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReceivablesNavRequest({ section: 'all', statusFilter: 'Atrasado', nonce: Date.now() });
+                handleTabChange('receivables');
+              }}
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Soma dos títulos vencidos em aberto em Contas a Receber"
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-red-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-red-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
                 Vencidos
               </span>
-              <span className="text-base sm:text-lg font-black text-red-400 block mt-0.5 whitespace-nowrap">
+              <span className="text-sm sm:text-base font-black text-red-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.overdueReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
               {!isDemo && (
-                <span className="text-[10px] font-bold text-red-300/80 block mt-0.5">
+                <span className="text-[10px] font-bold text-red-300/80 block mt-0.5 whitespace-nowrap">
                   {summaryKpis.overdueReceivablesCount} título{summaryKpis.overdueReceivablesCount === 1 ? '' : 's'}
                 </span>
               )}
             </button>
             <button
               type="button"
-              onClick={() => handleTabChange('receivables')}
-              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              onClick={() => {
+                setReceivablesNavRequest({ section: 'all', statusFilter: 'Recebido', nonce: Date.now() });
+                handleTabChange('receivables');
+              }}
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Recebidos em Contas a Receber"
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-teal-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-teal-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0" />
                 Recebido
               </span>
-              <span className="text-base sm:text-lg font-black text-teal-400 block mt-0.5 whitespace-nowrap">
+              <span className="text-sm sm:text-base font-black text-teal-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalReceived.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Contas a Pagar"
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-rose-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-rose-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
                 A Pagar
               </span>
-              <span className="text-base sm:text-lg font-black text-rose-400 block mt-0.5 whitespace-nowrap">
+              <span className="text-sm sm:text-base font-black text-rose-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingPayables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Pagos em Contas a Pagar"
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-orange-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
-                <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-orange-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0" />
                 Pago
               </span>
-              <span className="text-base sm:text-lg font-black text-orange-400 block mt-0.5 whitespace-nowrap">
+              <span className="text-sm sm:text-base font-black text-orange-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalPaid.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
@@ -1658,17 +1701,17 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               onClick={() => {
                 if (!isDemo) setIsProjectedReportOpen(true);
               }}
-              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Relatório Analítico do Saldo Projetado (composição detalhada + PDF/Excel)"
             >
-              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center justify-between gap-1 uppercase tracking-wider transition-colors">
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center justify-between gap-1 uppercase tracking-wider transition-colors whitespace-nowrap">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                   Saldo Projetado
                 </span>
                 <FileText className="w-3 h-3 text-amber-300/80 group-hover:text-amber-200 shrink-0" />
               </span>
-              <span className={`text-base sm:text-lg font-black block mt-0.5 whitespace-nowrap ${summaryKpis.projectedCashBalance < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
+              <span className={`text-sm sm:text-base font-black block mt-0.5 whitespace-nowrap ${summaryKpis.projectedCashBalance < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.projectedCashBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
               {!isDemo && (
@@ -1769,6 +1812,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             users={effectiveUsers}
             branches={effectiveBranches}
             currentUser={_currentUser}
+            requestedSection={receivablesNavRequest}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
             sharedCustomEndDate={summaryCustomEnd}

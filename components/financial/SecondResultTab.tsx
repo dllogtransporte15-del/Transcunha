@@ -328,6 +328,10 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
     let icmsSpBruto = 0;
     let icmsGoBruto = 0;
     let icmsPrBruto = 0;
+    let icmsMgGuiaBruto = 0;
+    let icmsSpGuiaBruto = 0;
+    let icmsGoGuiaBruto = 0;
+    let icmsPrGuiaBruto = 0;
     let icmsGuiaAntecipadaBruto = 0;
     const guiaAntecipadaByRouteMap = new Map<string, { originUf: string; branchUf: string; bruto: number; desconto20: number; liquido: number; count: number }>();
 
@@ -463,12 +467,25 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       const uf = resolveCteUf(s, cargo);
       const guiaInfo = resolveShipmentIcmsGuiaAntecipada(s, cargo);
       const guiaNote = guiaInfo.isGuiaAntecipada
-        ? (guiaInfo.originUf ? `Guia Antecipada • Origem ${guiaInfo.originUf}` : 'Guia Antecipada')
+        ? (guiaInfo.originUf ? `Guia Antecipada (Já Paga) • Origem ${guiaInfo.originUf}` : 'Guia Antecipada (Já Paga)')
         : undefined;
-      if (uf === 'GO') { icmsGoBruto += icmsVal; pushBreakdown('icms_go', s, cargo, icmsVal, guiaNote); }
-      else if (uf === 'PR') { icmsPrBruto += icmsVal; pushBreakdown('icms_pr', s, cargo, icmsVal, guiaNote); }
-      else if (uf === 'SP') { icmsSpBruto += icmsVal; pushBreakdown('icms_sp', s, cargo, icmsVal, guiaNote); }
-      else { icmsMgBruto += icmsVal; pushBreakdown('icms_mg', s, cargo, icmsVal, guiaNote); }
+      if (uf === 'GO') {
+        icmsGoBruto += icmsVal;
+        if (guiaInfo.isGuiaAntecipada) icmsGoGuiaBruto += icmsVal;
+        pushBreakdown('icms_go', s, cargo, icmsVal, guiaNote);
+      } else if (uf === 'PR') {
+        icmsPrBruto += icmsVal;
+        if (guiaInfo.isGuiaAntecipada) icmsPrGuiaBruto += icmsVal;
+        pushBreakdown('icms_pr', s, cargo, icmsVal, guiaNote);
+      } else if (uf === 'SP') {
+        icmsSpBruto += icmsVal;
+        if (guiaInfo.isGuiaAntecipada) icmsSpGuiaBruto += icmsVal;
+        pushBreakdown('icms_sp', s, cargo, icmsVal, guiaNote);
+      } else {
+        icmsMgBruto += icmsVal;
+        if (guiaInfo.isGuiaAntecipada) icmsMgGuiaBruto += icmsVal;
+        pushBreakdown('icms_mg', s, cargo, icmsVal, guiaNote);
+      }
 
       if (guiaInfo.isGuiaAntecipada && icmsVal > 0) {
         icmsGuiaAntecipadaBruto += icmsVal;
@@ -662,16 +679,22 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
     const pisCofinsAPagar = Math.max(0, Number((debitoPisCofins - creditoPisCofinsTotal).toFixed(2)));
     const sobraCreditoProximoMes = Math.max(0, Number((creditoPisCofinsTotal - debitoPisCofins).toFixed(2)));
 
-    // ICMS Líquido com 20% de desconto (Bruto * 0.80) — Guia Antecipada é informativo (já incluso na Filial Faturadora, sem duplicidade no total)
-    const icmsMgLiquido = Number((icmsMgBruto * 0.8).toFixed(2));
-    const icmsSpLiquido = Number((icmsSpBruto * 0.8).toFixed(2));
-    const icmsGoLiquido = Number((icmsGoBruto * 0.8).toFixed(2));
-    const icmsPrLiquido = Number((icmsPrBruto * 0.8).toFixed(2));
+    // ICMS Líquido A PAGAR com 20% de desconto (Bruto excluindo Guias Antecipadas * 0.80), pois Guia Antecipada já foi paga
+    const icmsMgLiquido = Number((Math.max(0, icmsMgBruto - icmsMgGuiaBruto) * 0.8).toFixed(2));
+    const icmsSpLiquido = Number((Math.max(0, icmsSpBruto - icmsSpGuiaBruto) * 0.8).toFixed(2));
+    const icmsGoLiquido = Number((Math.max(0, icmsGoBruto - icmsGoGuiaBruto) * 0.8).toFixed(2));
+    const icmsPrLiquido = Number((Math.max(0, icmsPrBruto - icmsPrGuiaBruto) * 0.8).toFixed(2));
+    const icmsMgGuiaLiquido = Number((icmsMgGuiaBruto * 0.8).toFixed(2));
+    const icmsSpGuiaLiquido = Number((icmsSpGuiaBruto * 0.8).toFixed(2));
+    const icmsGoGuiaLiquido = Number((icmsGoGuiaBruto * 0.8).toFixed(2));
+    const icmsPrGuiaLiquido = Number((icmsPrGuiaBruto * 0.8).toFixed(2));
     const icmsGuiaAntecipadaDesconto20 = Number((icmsGuiaAntecipadaBruto * 0.2).toFixed(2));
     const icmsGuiaAntecipadaLiquido = Number((icmsGuiaAntecipadaBruto * 0.8).toFixed(2));
     const guiaAntecipadaByRoute = Array.from(guiaAntecipadaByRouteMap.values()).sort((a, b) => b.bruto - a.bruto);
     const totalIcmsBruto = icmsMgBruto + icmsSpBruto + icmsGoBruto + icmsPrBruto;
-    const totalIcmsLiquido = icmsMgLiquido + icmsSpLiquido + icmsGoLiquido + icmsPrLiquido;
+    const totalIcmsLiquidoAPagar = Number((icmsMgLiquido + icmsSpLiquido + icmsGoLiquido + icmsPrLiquido).toFixed(2));
+    // Custo fiscal efetivo total na DRE (A Pagar + Guia Antecipada já paga)
+    const totalIcmsLiquido = Number((totalIcmsLiquidoAPagar + icmsGuiaAntecipadaLiquido).toFixed(2));
 
     // ETAPA 1: Lucro Bruto Depois dos Impostos
     const lucroBrutoDepoisImpostos =
@@ -722,17 +745,22 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       saldoLiquidoTotal,
       icmsMgBruto,
       icmsMgLiquido,
+      icmsMgGuiaLiquido,
       icmsSpBruto,
       icmsSpLiquido,
+      icmsSpGuiaLiquido,
       icmsGoBruto,
       icmsGoLiquido,
+      icmsGoGuiaLiquido,
       icmsPrBruto,
       icmsPrLiquido,
+      icmsPrGuiaLiquido,
       icmsGuiaAntecipadaBruto,
       icmsGuiaAntecipadaDesconto20,
       icmsGuiaAntecipadaLiquido,
       guiaAntecipadaByRoute,
       totalIcmsBruto,
+      totalIcmsLiquidoAPagar,
       totalIcmsLiquido,
       lucroBrutoDepoisImpostos,
       pedagioTotal,
@@ -909,7 +937,8 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                         { label: 'Adiantamentos Líquidos Pagos', value: formatCurrency(calc.adiantamentoLiquidoTotal) },
                         { label: 'Saldos Líquidos Pagos', value: formatCurrency(calc.saldoLiquidoTotal) },
                         { label: 'ICMS Bruto Total (MG / SP / GO / PR)', detail: `Guia Antecipada Bruta: ${formatCurrency(calc.icmsGuiaAntecipadaBruto)}`, value: formatCurrency(calc.totalIcmsBruto) },
-                        { label: 'ICMS Líquido Apurado (-20% Crédito)', detail: `Abatimento Guia (20%): ${formatCurrency(calc.icmsGuiaAntecipadaDesconto20)}`, value: formatCurrency(calc.totalIcmsLiquido) },
+                        { label: 'ICMS Líquido a Pagar (-20% Crédito • sem Guia Antec.)', detail: `Já pago via Guia Antec. (80%): ${formatCurrency(calc.icmsGuiaAntecipadaLiquido)}`, value: formatCurrency(calc.totalIcmsLiquidoAPagar) },
+                        { label: 'Total ICMS Líquido Efetivo (A Pagar + Guia Antec. Paga)', detail: `Abatimento Guia (20%): ${formatCurrency(calc.icmsGuiaAntecipadaDesconto20)}`, value: formatCurrency(calc.totalIcmsLiquido) },
                         { label: 'Lucro Bruto Depois dos Impostos (1ª Etapa)', value: formatCurrency(calc.lucroBrutoDepoisImpostos), isTotal: true },
                       ],
                     },
@@ -1137,10 +1166,10 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             {[
-              { key: 'icms_mg', label: 'ICMS - MG', bruto: calc.icmsMgBruto, liquido: calc.icmsMgLiquido },
-              { key: 'icms_sp', label: 'ICMS - SP', bruto: calc.icmsSpBruto, liquido: calc.icmsSpLiquido },
-              { key: 'icms_go', label: 'ICMS - GO', bruto: calc.icmsGoBruto, liquido: calc.icmsGoLiquido },
-              { key: 'icms_pr', label: 'ICMS - PR', bruto: calc.icmsPrBruto, liquido: calc.icmsPrLiquido },
+              { key: 'icms_mg', label: 'ICMS - MG', bruto: calc.icmsMgBruto, liquido: calc.icmsMgLiquido, guiaPaga: calc.icmsMgGuiaLiquido },
+              { key: 'icms_sp', label: 'ICMS - SP', bruto: calc.icmsSpBruto, liquido: calc.icmsSpLiquido, guiaPaga: calc.icmsSpGuiaLiquido },
+              { key: 'icms_go', label: 'ICMS - GO', bruto: calc.icmsGoBruto, liquido: calc.icmsGoLiquido, guiaPaga: calc.icmsGoGuiaLiquido },
+              { key: 'icms_pr', label: 'ICMS - PR', bruto: calc.icmsPrBruto, liquido: calc.icmsPrLiquido, guiaPaga: calc.icmsPrGuiaLiquido },
             ].map(ufItem => (
               <div
                 key={ufItem.key}
@@ -1162,9 +1191,14 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                   <span className="text-[9.5px] uppercase font-bold text-rose-500 block">
                     c/ 20% Desc. (A Pagar)
                   </span>
-                  <span className="text-sm font-black text-rose-600 dark:text-rose-400">
+                  <span className="text-sm font-black text-rose-600 dark:text-rose-400 block">
                     {formatCurrency(ufItem.liquido)}
                   </span>
+                  {ufItem.guiaPaga > 0 && (
+                    <span className="text-[9.5px] font-bold text-emerald-600 dark:text-emerald-400 block mt-0.5">
+                      Guia Antec. paga: {formatCurrency(ufItem.guiaPaga)}
+                    </span>
+                  )}
                 </div>
               </div>
             ))}
@@ -1186,11 +1220,16 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
               </div>
               <div className="pt-1 border-t border-rose-200/70 dark:border-rose-800">
                 <span className="text-[9.5px] uppercase font-bold text-rose-600 dark:text-rose-400 block">
-                  (-) Total Líquido c/ 20%
+                  (-) Total Líquido (A Pagar)
                 </span>
-                <span className="text-base font-black text-rose-700 dark:text-rose-300">
-                  {formatCurrency(calc.totalIcmsLiquido)}
+                <span className="text-base font-black text-rose-700 dark:text-rose-300 block">
+                  {formatCurrency(calc.totalIcmsLiquidoAPagar)}
                 </span>
+                {calc.icmsGuiaAntecipadaLiquido > 0 && (
+                  <span className="text-[9.5px] font-bold text-emerald-600 dark:text-emerald-400 block mt-0.5">
+                    Já pago (Guia Antec.): {formatCurrency(calc.icmsGuiaAntecipadaLiquido)}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1207,13 +1246,13 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                     <span className="text-xs font-black uppercase tracking-wide text-amber-900 dark:text-amber-200">
                       {renderEditableLabel('icms_guia_antecipada', 'ICMS Antecipado / Valor da Guia (20%)')}
                     </span>
-                    {renderDrilldownBtn('icms_guia_antecipada', 'ICMS Guia Antecipada (20%)', 'Operações interestaduais em UFs sem filial ativa')}
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
-                      Vinculado à Filial • Sem Duplicidade
+                    {renderDrilldownBtn('icms_guia_antecipada', 'ICMS Guia Antecipada (20%)', 'Guias já pagas antecipadamente (retiradas de A Pagar)')}
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30">
+                      Já Pago • Retirado de &quot;A Pagar&quot;
                     </span>
                   </div>
                   <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 mt-0.5">
-                    Operações iniciadas em UFs sem CNPJ/filial ativa (ex: BA, TO, MT). O abatimento de 20% já está vinculado ao CNPJ faturador acima.
+                    Guias recolhidas antecipadamente (UFs sem filial ativa ou editadas para Guia Antecipada). Como já foram pagas, são retiradas automaticamente do saldo &quot;A Pagar&quot; acima.
                   </p>
                 </div>
               </div>
@@ -1236,10 +1275,10 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                   </span>
                 </div>
                 <div className="border-l border-amber-200/80 dark:border-amber-800/60 pl-3">
-                  <span className="text-[9.5px] font-bold uppercase text-amber-700 dark:text-amber-300 block">
-                    Guia Líquida (80%)
+                  <span className="text-[9.5px] font-bold uppercase text-emerald-600 dark:text-emerald-400 block">
+                    Guia Líquida (80%) • Paga
                   </span>
-                  <span className="text-xs sm:text-sm font-black text-rose-600 dark:text-rose-400">
+                  <span className="text-xs sm:text-sm font-black text-emerald-700 dark:text-emerald-300">
                     {formatCurrency(calc.icmsGuiaAntecipadaLiquido)}
                   </span>
                 </div>
@@ -1262,7 +1301,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                     <span className="text-slate-400">({r.count})</span>
                     <span>Bruto: {formatCurrency(r.bruto)}</span>
                     <span className="text-emerald-600 dark:text-emerald-400">−20%: {formatCurrency(r.desconto20)}</span>
-                    <span className="text-rose-600 dark:text-rose-400 font-black">Líq: {formatCurrency(r.liquido)}</span>
+                    <span className="text-emerald-700 dark:text-emerald-300 font-black">Líq. Pago: {formatCurrency(r.liquido)}</span>
                   </span>
                 ))}
               </div>
@@ -1278,7 +1317,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
             </span>
             <h4 className="text-lg font-black">Lucro Bruto Depois dos Impostos</h4>
             <p className="text-xs text-indigo-100/85 mt-0.5">
-              Faturamento Bruto − PIS/COFINS a Pagar − INSS Patronal − INSS/SEST-SENAT PF − Adiantamento Líquido − Saldo Líquido − Total ICMS Líquido c/ 20%
+              Faturamento Bruto − PIS/COFINS a Pagar − INSS Patronal − INSS/SEST-SENAT PF − Adiantamento Líquido − Saldo Líquido − ICMS Líquido (A Pagar + Guia Antec. Paga)
             </p>
           </div>
           <div className="text-right shrink-0">
@@ -1550,6 +1589,16 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
             icms_guia_antecipada: nextValue,
           };
           await onUpdateShipmentData(shipmentId, { documents: nextDocs });
+          recordFinancialAuditLog({
+            module: 'result-2',
+            action: 'update',
+            user: currentUser,
+            entityLabel: `${shipmentId}${getShipmentCte(target) !== '-' ? ` (CT-e ${getShipmentCte(target)})` : ''}`,
+            fieldName: 'Guia ICMS Antecipada',
+            previousValue: nextValue ? 'Normal (A Pagar)' : 'Guia Antecipada (Paga)',
+            newValue: nextValue ? 'Guia Antecipada (Paga)' : 'Normal (A Pagar)',
+            description: `Alterou status de ICMS do embarque ${shipmentId} no 2º Resultado para "${nextValue ? 'Guia Antecipada (retirado de A Pagar)' : 'Normal (A Pagar)'}".`,
+          });
         } : undefined}
       />
     </div>

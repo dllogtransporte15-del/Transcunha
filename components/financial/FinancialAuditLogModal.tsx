@@ -29,6 +29,8 @@ interface FinancialAuditLogModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultModule?: FinancialAuditModule | 'all';
+  defaultAction?: FinancialAuditActionType | 'all';
+  initialSearch?: string;
   users?: User[];
   title?: string;
 }
@@ -73,15 +75,17 @@ export const FinancialAuditLogModal: React.FC<FinancialAuditLogModalProps> = ({
   isOpen,
   onClose,
   defaultModule = 'all',
+  defaultAction = 'all',
+  initialSearch = '',
   users = [],
   title,
 }) => {
   const [entries, setEntries] = useState<FinancialAuditLogEntry[]>(() => getLocalFinancialAuditLogs());
   const [isLoading, setIsLoading] = useState(false);
   const [moduleFilter, setModuleFilter] = useState<FinancialAuditModule | 'all'>(defaultModule);
-  const [actionFilter, setActionFilter] = useState<FinancialAuditActionType | 'all'>('all');
+  const [actionFilter, setActionFilter] = useState<FinancialAuditActionType | 'all'>(defaultAction);
   const [userFilter, setUserFilter] = useState<string>('all');
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialSearch);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [visibleCount, setVisibleCount] = useState(40);
@@ -89,13 +93,15 @@ export const FinancialAuditLogModal: React.FC<FinancialAuditLogModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setModuleFilter(defaultModule);
+      setActionFilter(defaultAction);
+      setSearchTerm(initialSearch);
       setVisibleCount(40);
       setIsLoading(true);
       fetchFinancialAuditLogs()
         .then(setEntries)
         .finally(() => setIsLoading(false));
     }
-  }, [isOpen, defaultModule]);
+  }, [isOpen, defaultModule, defaultAction, initialSearch]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -551,18 +557,24 @@ export const FinancialAuditLogModal: React.FC<FinancialAuditLogModalProps> = ({
 
 interface FinancialAuditLogButtonProps {
   module?: FinancialAuditModule | 'all';
+  defaultAction?: FinancialAuditActionType | 'all';
+  initialSearch?: string;
+  title?: string;
   users?: User[];
-  variant?: 'default' | 'header' | 'compact';
+  variant?: 'default' | 'header' | 'compact' | 'icon';
   className?: string;
   label?: string;
 }
 
 /**
  * Botão reutilizável "Log de Alterações" para embutir em cada aba/campo do Módulo Financeiro.
- * Abre o modal já filtrado na aba correspondente (com opção de alternar para todos os módulos).
+ * Abre o modal já filtrado na aba/campo correspondente (com opção de alternar para todos os módulos).
  */
 export const FinancialAuditLogButton: React.FC<FinancialAuditLogButtonProps> = ({
   module = 'all',
+  defaultAction = 'all',
+  initialSearch = '',
+  title,
   users = [],
   variant = 'default',
   className = '',
@@ -571,26 +583,32 @@ export const FinancialAuditLogButton: React.FC<FinancialAuditLogButtonProps> = (
   const [isOpen, setIsOpen] = useState(false);
 
   const btnClasses =
-    variant === 'header'
+    variant === 'icon'
+      ? 'inline-flex items-center justify-center p-1 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-indigo-500/10 transition-colors cursor-pointer shrink-0'
+      : variant === 'header'
       ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white/15 backdrop-blur-sm transition-all cursor-pointer active:scale-95 whitespace-nowrap'
       : variant === 'compact'
-      ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-indigo-600 text-slate-700 hover:text-white dark:bg-slate-800 dark:hover:bg-indigo-600 dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition-all cursor-pointer whitespace-nowrap'
+      ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-indigo-600 text-slate-700 hover:text-white dark:bg-slate-800 dark:hover:bg-indigo-600 dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition-all cursor-pointer whitespace-nowrap'
       : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-indigo-600 text-slate-700 hover:text-white dark:bg-slate-800 dark:hover:bg-indigo-600 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs transition-all cursor-pointer active:scale-95 whitespace-nowrap';
 
   return (
     <>
       <button
         type="button"
-        onClick={() => setIsOpen(true)}
+        onClick={e => {
+          e.stopPropagation();
+          setIsOpen(true);
+        }}
         className={`${btnClasses} ${className}`}
         title={
-          module === 'all'
+          title ||
+          (module === 'all'
             ? 'Abrir Log de Alterações completo do Módulo Financeiro'
-            : `Abrir Log de Alterações de ${FINANCIAL_AUDIT_MODULE_META[module]?.label || 'Financeiro'}`
+            : `Abrir Log de Alterações de ${FINANCIAL_AUDIT_MODULE_META[module]?.label || 'Financeiro'}`)
         }
       >
-        <History className="w-3.5 h-3.5 shrink-0" />
-        <span>{label}</span>
+        <History className={variant === 'icon' ? 'w-3 h-3 shrink-0' : 'w-3.5 h-3.5 shrink-0'} />
+        {variant !== 'icon' && <span>{label}</span>}
       </button>
 
       {isOpen && (
@@ -598,6 +616,9 @@ export const FinancialAuditLogButton: React.FC<FinancialAuditLogButtonProps> = (
           isOpen={isOpen}
           onClose={() => setIsOpen(false)}
           defaultModule={module}
+          defaultAction={defaultAction}
+          initialSearch={initialSearch}
+          title={title}
           users={users}
         />
       )}

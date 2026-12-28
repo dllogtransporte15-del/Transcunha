@@ -17,6 +17,7 @@ import {
   Search, 
   CheckCircle2, 
   Clock, 
+  Calendar,
   AlertCircle, 
   Building2, 
   Tag, 
@@ -98,6 +99,11 @@ interface AccountsReceivableTabProps {
   users?: User[];
   branches?: Branch[];
   currentUser?: User | null;
+  requestedSection?: {
+    section: 'all' | 'a_vencer' | 'atua_group' | 'cte' | 'manual';
+    statusFilter?: string;
+    nonce: number;
+  } | null;
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
   sharedCustomEndDate?: string;
@@ -116,6 +122,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   users = [],
   branches = [],
   currentUser,
+  requestedSection = null,
   sharedPeriodFilter,
   sharedCustomStartDate,
   sharedCustomEndDate,
@@ -124,7 +131,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   onSharedCustomEndDateChange,
 }) => {
   // Sub-abas de Contas a Receber
-  const [activeSection, setActiveSection] = useState<'all' | 'atua_group' | 'cte' | 'manual'>('all');
+  const [activeSection, setActiveSection] = useState<'all' | 'a_vencer' | 'atua_group' | 'cte' | 'manual'>('all');
+  const [selectedUpcomingDueDate, setSelectedUpcomingDueDate] = useState<string>('all');
   // Modal de Importação do Relatório Analítico do Atua (A Vencer / Vencidos)
   const [isAtuaImportModalOpen, setIsAtuaImportModalOpen] = useState(false);
   const [isImportingAtua, setIsImportingAtua] = useState(false);
@@ -132,11 +140,9 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
   const [openCteDocsRowId, setOpenCteDocsRowId] = useState<string | null>(null);
 
-  // Paginação leve (15 em 15 quando sem filtro ativo; exibe todos os resultados quando filtrado)
-  const [visibleRowsCount, setVisibleRowsCount] = useState<number>(15);
-  useEffect(() => {
-    setVisibleRowsCount(15);
-  }, [activeSection]);
+  // Paginação progressiva de 30 em 30 linhas na renderização (filtros, KPIs e exportação sempre operam sobre 100% da lista)
+  const RECEIVABLES_PAGE_SIZE = 30;
+  const [visibleRowsCount, setVisibleRowsCount] = useState<number>(RECEIVABLES_PAGE_SIZE);
 
   // Filtros Gerais
   const [searchTerm, setSearchTerm] = useState('');
@@ -151,6 +157,35 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const periodPreset = sharedPeriodFilter ?? localPeriodPreset;
   const customStartDate = sharedCustomStartDate ?? localCustomStartDate;
   const customEndDate = sharedCustomEndDate ?? localCustomEndDate;
+
+  useEffect(() => {
+    if (!requestedSection) return;
+    setActiveSection(requestedSection.section);
+    if (requestedSection.statusFilter !== undefined) {
+      setStatusFilter(requestedSection.statusFilter);
+    }
+    setSelectedUpcomingDueDate('all');
+  }, [requestedSection?.nonce]);
+
+  useEffect(() => {
+    if (activeSection !== 'a_vencer') {
+      setSelectedUpcomingDueDate('all');
+    }
+  }, [activeSection]);
+
+  useEffect(() => {
+    setVisibleRowsCount(RECEIVABLES_PAGE_SIZE);
+  }, [
+    activeSection,
+    selectedUpcomingDueDate,
+    searchTerm,
+    cteSearchNumber,
+    statusFilter,
+    selectedClientId,
+    periodPreset,
+    customStartDate,
+    customEndDate,
+  ]);
   const setPeriodPreset = (val: StandardPeriodFilter) => {
     setLocalPeriodPreset(val);
     onSharedPeriodFilterChange?.(val);
@@ -918,7 +953,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
   // Classificação temporal idêntica ao cabeçalho do Financeiro:
   // - Recebido: entra se (paymentDate || dueDate) estiver no período
-  // - A Receber: em aberto (Pendente ou Atrasado) com vencimento OU emissão no período
+  // - A Receber: soma exata de Vencidos (<= fim do período) + A Vencer (todos em aberto a partir de hoje)
   // - Vencidos: todos os títulos em aberto atrasados com vencimento <= fim do período (inclui anos anteriores)
   const classifyReceivablePeriod = (params: {
     status: 'Pendente' | 'Recebido' | 'Atrasado';
@@ -939,19 +974,66 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
 
     const refDate = dueDate || issueOrBaseDate || '';
-    const inPeriodOpen =
-      matchesPeriod(refDate) || (Boolean(issueOrBaseDate) && matchesPeriod(issueOrBaseDate));
+    const isUpcoming = status === 'Pendente';
     const accumOverdue =
       status === 'Atrasado' &&
       (!periodRange.endDate || !refDate || refDate <= periodRange.endDate);
+    const countsInOpenReceivable = isUpcoming || accumOverdue;
 
     return {
-      visible: inPeriodOpen || accumOverdue,
-      countsInPeriodReceivable: inPeriodOpen,
+      visible: countsInOpenReceivable,
+      countsInPeriodReceivable: countsInOpenReceivable,
       countsInPeriodReceived: false,
       countsInAccumulatedOverdue: accumOverdue,
     };
   };
+
+  // Contagem global real de títulos A Vencer (status === 'Pendente', vencimento >= hoje — igual ao Relatório CreditoAVencer e card A VENCER do cabeçalho)
+  const upcomingGlobalSummary = useMemo(() => {
+    const atuaExcelCutoffYmd = getAuthoritativeAtuaExcelCutoffDate(invoicesMap);
+    let count = 0;
+    let total = 0;
+
+    for (const grp of atuaGroupReceivables) {
+      if (grp.status === 'Pendente') {
+        count += 1;
+        total += grp.receivableAmount;
+      }
+    }
+
+    for (const cte of cteReceivables) {
+      if (cte.status !== 'Pendente') continue;
+      const normCtes = extractNormalizedCtes(cte.cteNumber);
+      const coveredByCutoff = Boolean(
+        atuaExcelCutoffYmd &&
+        cte.shipmentStatus === ShipmentStatus.Finalizado &&
+        cte.sDate &&
+        cte.sDate <= atuaExcelCutoffYmd
+      );
+      const isCovered =
+        coveredByCutoff ||
+        coveredByAtuaGroup.shipmentIds.has(cte.shipmentId) ||
+        normCtes.some(n =>
+          coveredByAtuaGroup.cteClientPairs.some(
+            pair =>
+              pair.cte === n &&
+              areReceivablePartiesCompatible(pair.clientName, pair.clientCnpj, cte.clientName, cte.clientCnpj)
+          )
+        );
+      if (isCovered) continue;
+      count += 1;
+      total += cte.receivableAmount;
+    }
+
+    for (const man of manualReceivables) {
+      if (man.status === 'Pendente') {
+        count += 1;
+        total += man.receivableAmount;
+      }
+    }
+
+    return { count, total: Number(total.toFixed(2)) };
+  }, [atuaGroupReceivables, cteReceivables, manualReceivables, coveredByAtuaGroup, invoicesMap]);
 
   // Filtragem (antes do statusFilter): Títulos Agrupados / Importados do Atua (1:N)
   const filteredAtuaGroupsBase = useMemo(() => {
@@ -962,15 +1044,24 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           .map(n => n!.toLowerCase().trim())
       : [];
 
+    const isUpcomingView = activeSection === 'a_vencer';
+
     return atuaGroupReceivables
       .map(grp => ({
         grp,
-        cls: classifyReceivablePeriod({
-          status: grp.status,
-          dueDate: grp.dueDate,
-          issueOrBaseDate: grp.issueDate,
-          paymentDate: grp.paymentDate,
-        }),
+        cls: isUpcomingView
+          ? {
+              visible: grp.status === 'Pendente',
+              countsInPeriodReceivable: grp.status === 'Pendente',
+              countsInPeriodReceived: false,
+              countsInAccumulatedOverdue: false,
+            }
+          : classifyReceivablePeriod({
+              status: grp.status,
+              dueDate: grp.dueDate,
+              issueOrBaseDate: grp.issueDate,
+              paymentDate: grp.paymentDate,
+            }),
       }))
       .filter(({ grp, cls }) => {
         if (!cls.visible) return false;
@@ -998,19 +1089,27 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
         return true;
       });
-  }, [atuaGroupReceivables, searchTerm, selectedClientId, clients, cteSearchNumber, periodRange]);
+  }, [activeSection, atuaGroupReceivables, searchTerm, selectedClientId, clients, cteSearchNumber, periodRange]);
 
   // Filtragem (antes do statusFilter): CT-e
   const filteredCtesBase = useMemo(() => {
+    const isUpcomingView = activeSection === 'a_vencer';
     return cteReceivables
       .map(item => ({
         item,
-        cls: classifyReceivablePeriod({
-          status: item.status,
-          dueDate: item.dueDate,
-          issueOrBaseDate: item.sDate,
-          paymentDate: item.paymentDate,
-        }),
+        cls: isUpcomingView
+          ? {
+              visible: item.status === 'Pendente',
+              countsInPeriodReceivable: item.status === 'Pendente',
+              countsInPeriodReceived: false,
+              countsInAccumulatedOverdue: false,
+            }
+          : classifyReceivablePeriod({
+              status: item.status,
+              dueDate: item.dueDate,
+              issueOrBaseDate: item.sDate,
+              paymentDate: item.paymentDate,
+            }),
       }))
       .filter(({ item, cls }) => {
         if (!cls.visible) return false;
@@ -1039,18 +1138,26 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
         return true;
       });
-  }, [cteReceivables, searchTerm, selectedClientId, cteSearchNumber, periodRange, invoicesMap]);
+  }, [activeSection, cteReceivables, searchTerm, selectedClientId, cteSearchNumber, periodRange, invoicesMap]);
 
   // Filtragem (antes do statusFilter): Manuais
   const filteredManualsBase = useMemo(() => {
+    const isUpcomingView = activeSection === 'a_vencer';
     return manualReceivables
       .map(item => ({
         item,
-        cls: classifyReceivablePeriod({
-          status: item.status,
-          dueDate: item.dueDate,
-          paymentDate: item.paymentDate,
-        }),
+        cls: isUpcomingView
+          ? {
+              visible: item.status === 'Pendente',
+              countsInPeriodReceivable: item.status === 'Pendente',
+              countsInPeriodReceived: false,
+              countsInAccumulatedOverdue: false,
+            }
+          : classifyReceivablePeriod({
+              status: item.status,
+              dueDate: item.dueDate,
+              paymentDate: item.paymentDate,
+            }),
       }))
       .filter(({ item, cls }) => {
         if (!cls.visible) return false;
@@ -1069,7 +1176,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
         return true;
       });
-  }, [manualReceivables, searchTerm, periodRange, invoicesMap]);
+  }, [activeSection, manualReceivables, searchTerm, periodRange, invoicesMap]);
 
   // Lista Consolidada Base (antes do statusFilter — usada para os KPIs baterem 100% com o cabeçalho do Financeiro)
   const consolidatedListBase = useMemo(() => {
@@ -1093,7 +1200,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       originalItem: any;
     }> = [];
 
-    if (activeSection === 'all' || activeSection === 'atua_group') {
+    if (activeSection === 'all' || activeSection === 'a_vencer' || activeSection === 'atua_group') {
       filteredAtuaGroupsBase.forEach(({ grp, cls }) => {
         const ctesLabel =
           grp.ctes.length === 0
@@ -1139,12 +1246,12 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       });
     }
 
-    if (activeSection === 'all' || activeSection === 'cte') {
+    if (activeSection === 'all' || activeSection === 'a_vencer' || activeSection === 'cte') {
       const atuaExcelCutoffYmd = getAuthoritativeAtuaExcelCutoffDate(invoicesMap);
       filteredCtesBase.forEach(({ item: cte, cls }) => {
-        // Na visão consolidada "Todos", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N
+        // Na visão consolidada "Todos" e "A Vencer", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N
         // ou embarques finalizados dentro do corte já coberto pelo Relatório Analítico de Títulos do Atua
-        if (activeSection === 'all') {
+        if (activeSection === 'all' || activeSection === 'a_vencer') {
           const normCtes = extractNormalizedCtes(cte.cteNumber);
           const coveredByCutoff = Boolean(
             atuaExcelCutoffYmd &&
@@ -1194,7 +1301,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       });
     }
 
-    if (activeSection === 'all' || activeSection === 'manual') {
+    if (activeSection === 'all' || activeSection === 'a_vencer' || activeSection === 'manual') {
       filteredManualsBase.forEach(({ item: man, cls }) => {
         const inv = invoicesMap[man.id] || (man.documentNumber?.startsWith('FAT-') ? {
           id: `inv_man_${man.id}`,
@@ -1228,18 +1335,45 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       });
     }
 
+    if (activeSection === 'a_vencer') {
+      // Na janela "A Vencer", ordena cronologicamente por vencimento crescente (mesma ordem do Relatório CreditoAVencer)
+      return list.sort((a, b) => {
+        const cmp = (a.dueDate || '').localeCompare(b.dueDate || '');
+        if (cmp !== 0) return cmp;
+        return a.docNumber.localeCompare(b.docNumber, 'pt-BR', { numeric: true });
+      });
+    }
+
     return list.sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
   }, [activeSection, filteredAtuaGroupsBase, filteredCtesBase, filteredManualsBase, coveredByAtuaGroup, invoicesMap]);
 
-  // Lista exibida na tabela (aplica o filtro de status selecionado nos cards ou dropdown)
+  // Subtotais agrupados por data de vencimento (Cronograma CreditoAVencer na aba "A Vencer")
+  const upcomingByDueDate = useMemo(() => {
+    if (activeSection !== 'a_vencer') return [];
+    const map = new Map<string, { dueDate: string; count: number; total: number }>();
+    for (const item of consolidatedListBase) {
+      const d = item.dueDate || '-';
+      const prev = map.get(d) || { dueDate: d, count: 0, total: 0 };
+      prev.count += 1;
+      prev.total = Number((prev.total + item.receivableAmount).toFixed(2));
+      map.set(d, prev);
+    }
+    return Array.from(map.values()).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  }, [activeSection, consolidatedListBase]);
+
+  // Lista exibida na tabela (aplica o filtro de status selecionado nos cards ou dropdown e data na aba A Vencer)
   const consolidatedList = useMemo(() => {
-    if (statusFilter === 'all') return consolidatedListBase;
-    if (statusFilter === 'Aberto') return consolidatedListBase.filter(i => i.countsInPeriodReceivable);
-    if (statusFilter === 'Pendente') return consolidatedListBase.filter(i => i.status === 'Pendente' && i.countsInPeriodReceivable);
-    if (statusFilter === 'Recebido') return consolidatedListBase.filter(i => i.countsInPeriodReceived);
-    if (statusFilter === 'Atrasado') return consolidatedListBase.filter(i => i.countsInAccumulatedOverdue);
-    return consolidatedListBase.filter(i => i.status === statusFilter);
-  }, [consolidatedListBase, statusFilter]);
+    let base = consolidatedListBase;
+    if (activeSection === 'a_vencer' && selectedUpcomingDueDate !== 'all') {
+      base = base.filter(i => i.dueDate === selectedUpcomingDueDate);
+    }
+    if (statusFilter === 'all') return base;
+    if (statusFilter === 'Aberto') return base.filter(i => i.countsInPeriodReceivable);
+    if (statusFilter === 'Pendente') return base.filter(i => i.status === 'Pendente' && i.countsInPeriodReceivable);
+    if (statusFilter === 'Recebido') return base.filter(i => i.countsInPeriodReceived);
+    if (statusFilter === 'Atrasado') return base.filter(i => i.countsInAccumulatedOverdue);
+    return base.filter(i => i.status === statusFilter);
+  }, [consolidatedListBase, activeSection, selectedUpcomingDueDate, statusFilter]);
 
   // KPIs — 100% sincronizados com os cards do cabeçalho global (A RECEBER, RECEBIDO e VENCIDOS)
   const kpiPending = useMemo(() => {
@@ -1968,7 +2102,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 bg-white dark:bg-slate-800 p-2 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
         <div className="flex items-center gap-1.5 overflow-x-auto p-1">
           <button
-            onClick={() => setActiveSection('all')}
+            onClick={() => {
+              setActiveSection('all');
+              setSelectedUpcomingDueDate('all');
+            }}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
               activeSection === 'all'
                 ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
@@ -1979,6 +2116,30 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             <span>Todos os Recebíveis</span>
             <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20 text-white font-mono">
               {consolidatedList.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => {
+              setActiveSection('a_vencer');
+              setStatusFilter('all');
+              setSelectedUpcomingDueDate('all');
+            }}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap cursor-pointer ${
+              activeSection === 'a_vencer'
+                ? 'bg-violet-600 text-white shadow-md shadow-violet-600/30'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+            }`}
+            title={`Títulos a vencer em aberto — ${formatBrl(upcomingGlobalSummary.total)} (${upcomingGlobalSummary.count} títulos)`}
+          >
+            <Calendar className={`w-4 h-4 ${activeSection === 'a_vencer' ? 'text-white' : 'text-violet-400'}`} />
+            <span>A Vencer</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+              activeSection === 'a_vencer'
+                ? 'bg-white/20 text-white'
+                : 'bg-violet-100 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300'
+            }`}>
+              {upcomingGlobalSummary.count}
             </span>
           </button>
 
@@ -2228,7 +2389,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             </div>
 
             {/* Filtro específico por número de CT-e */}
-            {(activeSection === 'all' || activeSection === 'cte') && (
+            {(activeSection === 'all' || activeSection === 'a_vencer' || activeSection === 'atua_group' || activeSection === 'cte') && (
               <div className="relative w-36">
                 <input
                   type="text"
@@ -2268,6 +2429,79 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         </div>
       </div>
 
+      {/* 3B. CRONOGRAMA DE VENCIMENTOS A VENCER (ESPELHO DO RELATÓRIO CREDITOAVENCER) */}
+      {activeSection === 'a_vencer' && (
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-violet-200 dark:border-violet-800/60 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="p-2 rounded-xl bg-violet-100 dark:bg-violet-950/60 text-violet-600 dark:text-violet-300">
+                <Calendar className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white tracking-tight">
+                  Cronograma de Títulos A Vencer (Relatório CreditoAVencer)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Títulos em aberto com vencimento a partir de hoje, ordenados por data de vencimento. Clique em uma data para filtrar.
+                </p>
+              </div>
+            </div>
+            <div className="text-right">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-300 block">
+                {selectedUpcomingDueDate === 'all' ? 'Total A Vencer' : `Vencimento ${new Date(selectedUpcomingDueDate + 'T00:00:00').toLocaleDateString('pt-BR')}`}
+              </span>
+              <span className="text-base sm:text-lg font-black text-violet-700 dark:text-violet-300">
+                {formatBrl(consolidatedList.reduce((acc, i) => acc + i.receivableAmount, 0))}
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 ml-1.5">
+                  ({consolidatedList.length} {consolidatedList.length === 1 ? 'título' : 'títulos'})
+                </span>
+              </span>
+            </div>
+          </div>
+
+          {upcomingByDueDate.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-700/60">
+              <button
+                type="button"
+                onClick={() => setSelectedUpcomingDueDate('all')}
+                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
+                  selectedUpcomingDueDate === 'all'
+                    ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                    : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-violet-400'
+                }`}
+              >
+                Todas as datas ({consolidatedListBase.length})
+              </button>
+              {upcomingByDueDate.map(d => {
+                const isActive = selectedUpcomingDueDate === d.dueDate;
+                const dateBr = d.dueDate && d.dueDate.includes('-')
+                  ? `${d.dueDate.slice(8, 10)}/${d.dueDate.slice(5, 7)}/${d.dueDate.slice(2, 4)}`
+                  : d.dueDate;
+                return (
+                  <button
+                    key={d.dueDate}
+                    type="button"
+                    onClick={() => setSelectedUpcomingDueDate(prev => (prev === d.dueDate ? 'all' : d.dueDate))}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
+                      isActive
+                        ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                        : 'bg-violet-50/60 dark:bg-violet-950/30 text-violet-800 dark:text-violet-200 border-violet-200/80 dark:border-violet-800/60 hover:border-violet-400'
+                    }`}
+                    title={`${d.count} ${d.count === 1 ? 'título' : 'títulos'} vencendo em ${dateBr} — Total: ${formatBrl(d.total)}`}
+                  >
+                    <span className="font-mono">{dateBr}</span>
+                    <span className={`px-1 rounded text-[10px] font-mono ${isActive ? 'bg-white/20 text-white' : 'bg-violet-200/70 dark:bg-violet-900/70 text-violet-800 dark:text-violet-200'}`}>
+                      {d.count}
+                    </span>
+                    <span className="font-mono text-[10px] opacity-90">{formatBrl(d.total)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 4. TABELA PRINCIPAL DE CONTAS A RECEBER */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
@@ -2295,18 +2529,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                (() => {
-                  const hasActiveReceivablesFilter = Boolean(
-                    searchTerm.trim() ||
-                    cteSearchNumber.trim() ||
-                    statusFilter !== 'all' ||
-                    selectedClientId !== 'all' ||
-                    (periodPreset && periodPreset !== 'todos')
-                  );
-                  const displayedReceivables = hasActiveReceivablesFilter
-                    ? consolidatedList
-                    : consolidatedList.slice(0, visibleRowsCount);
-                  return displayedReceivables.map((item) => {
+                consolidatedList.slice(0, visibleRowsCount).map((item) => {
                   const isReceived = item.status === 'Recebido';
                   const isOverdue = item.status === 'Atrasado';
 
@@ -2697,44 +2920,72 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                       </td>
                     </tr>
                   );
-                });
-                })()
+                })
               )}
             </tbody>
           </table>
         </div>
-        {(() => {
-          const hasActiveReceivablesFilter = Boolean(
-            searchTerm.trim() ||
-            cteSearchNumber.trim() ||
-            statusFilter !== 'all' ||
-            selectedClientId !== 'all' ||
-            (periodPreset && periodPreset !== 'todos')
-          );
-          if (hasActiveReceivablesFilter || consolidatedList.length <= visibleRowsCount) return null;
-          const remaining = consolidatedList.length - visibleRowsCount;
-          const nextStep = Math.min(15, remaining);
+        {consolidatedList.length > 0 && (() => {
+          const displayedCount = Math.min(visibleRowsCount, consolidatedList.length);
+          const remaining = Math.max(0, consolidatedList.length - displayedCount);
+          const hasMore = remaining > 0;
+          const nextStep = Math.min(RECEIVABLES_PAGE_SIZE, remaining);
           return (
             <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-700/60 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Exibindo <strong className="text-slate-800 dark:text-white">{visibleRowsCount}</strong> de{' '}
-                <strong className="text-slate-800 dark:text-white">{consolidatedList.length}</strong> registros
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span>
+                  {hasMore ? (
+                    <>
+                      Exibindo <strong className="text-slate-800 dark:text-white">{displayedCount}</strong> de{' '}
+                      <strong className="text-slate-800 dark:text-white">{consolidatedList.length}</strong> registros
+                    </>
+                  ) : (
+                    <>
+                      Exibindo todos os <strong className="text-slate-800 dark:text-white">{consolidatedList.length}</strong> registros
+                    </>
+                  )}
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  Filtros e totais consultam 100% do período
+                </span>
+              </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setVisibleRowsCount(prev => prev + 15)}
-                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition-all cursor-pointer active:scale-95"
-                >
-                  Exibir mais (+{nextStep})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVisibleRowsCount(consolidatedList.length)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
-                >
-                  Mostrar todos ({consolidatedList.length})
-                </button>
+                {hasMore ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleRowsCount(prev => Math.min(consolidatedList.length, prev + RECEIVABLES_PAGE_SIZE))}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition-all cursor-pointer active:scale-95"
+                      title={`Carregar mais ${nextStep} linhas`}
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      <span>Exibir mais (+{nextStep})</span>
+                    </button>
+                    {remaining > RECEIVABLES_PAGE_SIZE && (
+                      <button
+                        type="button"
+                        onClick={() => setVisibleRowsCount(consolidatedList.length)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
+                        title={`Exibir todos os ${consolidatedList.length} registros de uma vez`}
+                      >
+                        Exibir todos ({consolidatedList.length})
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  consolidatedList.length > RECEIVABLES_PAGE_SIZE && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleRowsCount(RECEIVABLES_PAGE_SIZE)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
+                      title={`Recolher tabela para as primeiras ${RECEIVABLES_PAGE_SIZE} linhas`}
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>Recolher ({RECEIVABLES_PAGE_SIZE})</span>
+                    </button>
+                  )
+                )}
               </div>
             </div>
           );
