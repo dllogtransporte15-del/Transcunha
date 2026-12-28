@@ -298,13 +298,15 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         if (isMounted && res.success && Array.isArray(res.transactions)) {
           setTransactions(prev => {
             const txSignature = (t: FinancialTransaction) =>
-              [
-                t.type || '',
-                String(t.description || '').trim().toLowerCase(),
-                Number(t.amount || 0).toFixed(2),
-                t.dueDate || '',
-                t.taxType || '',
-              ].join('|');
+              t.dedupKey
+                ? `dedup:${t.dedupKey}`
+                : [
+                    t.type || '',
+                    String(t.description || '').trim().toLowerCase(),
+                    Number(t.amount || 0).toFixed(2),
+                    t.dueDate || '',
+                    t.taxType || '',
+                  ].join('|');
 
             // Deduplica os próprios registros remotos caso existam cópias criadas em paralelo pelo bug anterior (< 5s de diferença)
             const remoteById = new Map<string, FinancialTransaction>();
@@ -325,8 +327,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               if (existing) {
                 const tsA = Date.parse(existing.createdAt || '') || 0;
                 const tsB = Date.parse(t.createdAt || '') || 0;
-                // Se foi criado no mesmo minuto (< 60s) com exatamente a mesma assinatura, descarta a cópia duplicada
-                if (tsA > 0 && tsB > 0 && Math.abs(tsA - tsB) < 60000) {
+                // Chave única dedupKey ou cópia idêntica criada no mesmo minuto (< 60s) -> descarta duplicidade
+                if (t.dedupKey || (tsA > 0 && tsB > 0 && Math.abs(tsA - tsB) < 60000)) {
                   continue;
                 }
               }
@@ -335,12 +337,17 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               dedupedRemote.push(t);
             }
 
-            // Mantém transações locais que ainda não estejam na nuvem (nem por ID nem por assinatura idêntica)
+            // Mantém apenas transações locais não-tributárias que ainda não estejam na nuvem;
+            // guias fiscais e parcelas de parcelamentos seguem 100% a verdade do Supabase (sem ressuscitar excluídas ou duplicar)
             const merged = [...dedupedRemote];
             prev.forEach(p => {
               if (!p || !p.id || isLegacyMockFinancialTx(p)) return;
               if (remoteById.has(p.id)) return;
               if (remoteBySig.has(txSignature(p))) return;
+              const isCloudManagedTax = Boolean(
+                p.taxType || p.installmentId || p.dedupKey || p.id.startsWith('tax_')
+              );
+              if (isCloudManagedTax) return;
               merged.push(p);
             });
             return merged;

@@ -1220,6 +1220,61 @@ export interface BankAccount {
 
 export type TaxType = 'PIS_COFINS' | 'ICMS' | 'CSLL' | 'IRPJ' | 'FGTS' | 'INSS' | 'OUTROS';
 
+export type TaxInstallmentCategory = 'ICMS' | 'FEDERAL';
+
+export interface TaxInstallmentOriginAttachment {
+  id: string;
+  installmentId: string;
+  fileName: string;
+  fileUrl: string;
+  storagePath?: string;
+  fileSize?: number;
+  mimeType?: string;
+  description: string;
+  amount?: number;
+  competencePeriod?: string;
+  uploadedById?: string;
+  uploadedByName?: string;
+  createdAt: string;
+}
+
+export interface TaxInstallment {
+  id: string;
+  protocolNumber: string;
+  shortCode: string;
+  title: string;
+  category: TaxInstallmentCategory;
+  cnpj?: string;
+  taxesIncluded: string[];
+  requestDate?: string;
+  expectedEndDate?: string;
+  totalInstallments: number;
+  paidInstallments: number;
+  originalAmount: number;
+  interestAmount: number;
+  totalAmount?: number;
+  paidAmount: number;
+  remainingBalance: number;
+  originalInstallmentAmount: number;
+  monthlyForecastAmount: number;
+  referenceDate?: string;
+  status: 'Ativo' | 'Quitado' | 'Cancelado';
+  sourceFileName?: string;
+  notes?: string;
+  originAttachments?: TaxInstallmentOriginAttachment[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface FinancialTransactionAttachment {
+  id: string;
+  name: string;
+  url: string;
+  size?: number;
+  type?: string;
+  uploadedAt?: string;
+}
+
 export interface FinancialTransaction {
   id: string;
   type: FinancialTransactionType;
@@ -1245,6 +1300,7 @@ export interface FinancialTransaction {
   notes?: string;
   attachmentUrl?: string;
   attachmentName?: string;
+  attachments?: FinancialTransactionAttachment[];
   holeriteUrl?: string;
   holeriteFileName?: string;
   isReconciled?: boolean;
@@ -1275,6 +1331,14 @@ export interface FinancialTransaction {
   taxFineAmount?: number;
   taxInterestAmount?: number;
   barcode?: string;          // Linha digitável ou código de barras da guia
+
+  // Vínculo com Parcelamentos Tributários (Anti-Duplicidade)
+  installmentId?: string;
+  installmentNumber?: number;
+  installmentTotal?: number;
+  installmentProtocol?: string;
+  installmentCategory?: TaxInstallmentCategory;
+  dedupKey?: string;
   
   createdAt: string;
   updatedAt?: string;

@@ -370,7 +370,7 @@ export const AccountsPayableSettlementModal: React.FC<AccountsPayableSettlementM
   const hasReceiptAttached = Boolean(newReceiptFile || existingReceiptUrl);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/75 backdrop-blur-xs overflow-y-auto animate-fadeIn">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5 bg-slate-950/75 backdrop-blur-xs overflow-y-auto animate-fadeIn">
       <div 
         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-[62.5rem] w-full my-auto max-h-[96vh] flex flex-col overflow-hidden transition-all text-slate-800 dark:text-slate-100"
         role="dialog"

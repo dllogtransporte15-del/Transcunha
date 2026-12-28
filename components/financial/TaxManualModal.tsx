@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, Landmark, Calendar, DollarSign, Barcode, FileText, 
-  Upload, Trash2, Check, AlertCircle, Loader2, Sparkles, HelpCircle
+  Upload, Trash2, Check, AlertCircle, Loader2, ExternalLink, Paperclip, Plus
 } from 'lucide-react';
-import type { FinancialTransaction, TaxType, User } from '../../types';
+import type { FinancialTransaction, FinancialTransactionAttachment, TaxType, User } from '../../types';
 import { FinancialCategoryType, FinancialTransactionStatus } from '../../types';
 import { uploadInvoiceAttachmentToStorage } from '../../services/financialInvoiceService';
+import { openDocumentInNewTab } from '../../utils/documentViewer';
 
 interface TaxManualModalProps {
   isOpen: boolean;
@@ -108,10 +109,10 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
   const [status, setStatus] = useState<FinancialTransactionStatus>(FinancialTransactionStatus.Pendente);
   const [paymentDate, setPaymentDate] = useState('');
 
-  // Arquivo anexo
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [existingAttachmentUrl, setExistingAttachmentUrl] = useState<string | undefined>(undefined);
-  const [existingAttachmentName, setExistingAttachmentName] = useState<string | undefined>(undefined);
+  // Múltiplos Boletos / Documentos anexados
+  const [existingAttachments, setExistingAttachments] = useState<FinancialTransactionAttachment[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const boletoInputRef = useRef<HTMLInputElement>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -140,9 +141,31 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         setNotes(initialData.notes || '');
         setStatus(initialData.status || FinancialTransactionStatus.Pendente);
         setPaymentDate(initialData.paymentDate || '');
-        setExistingAttachmentUrl(initialData.attachmentUrl);
-        setExistingAttachmentName(initialData.attachmentName);
-        setSelectedFile(null);
+
+        // Hidrata múltiplos boletos salvos (mantendo compatibilidade com attachmentUrl único legado)
+        const savedList: FinancialTransactionAttachment[] = [];
+        if (Array.isArray(initialData.attachments) && initialData.attachments.length > 0) {
+          initialData.attachments.forEach((att, idx) => {
+            if (att && att.url) {
+              savedList.push({
+                id: att.id || `bol_saved_${idx}`,
+                name: att.name || `Boleto ${idx + 1}.pdf`,
+                url: att.url,
+                size: att.size,
+                type: att.type,
+                uploadedAt: att.uploadedAt,
+              });
+            }
+          });
+        } else if (initialData.attachmentUrl) {
+          savedList.push({
+            id: `bol_legacy_${initialData.id || '1'}`,
+            name: initialData.attachmentName || 'Boleto / Guia Tributária.pdf',
+            url: initialData.attachmentUrl,
+          });
+        }
+        setExistingAttachments(savedList);
+        setPendingFiles([]);
       } else {
         const todayStr = new Date().toISOString().split('T')[0];
         setTaxType('PIS_COFINS');
@@ -160,9 +183,8 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         setNotes('');
         setStatus(FinancialTransactionStatus.Pendente);
         setPaymentDate('');
-        setExistingAttachmentUrl(undefined);
-        setExistingAttachmentName(undefined);
-        setSelectedFile(null);
+        setExistingAttachments([]);
+        setPendingFiles([]);
       }
       setErrorMsg(null);
     }
@@ -211,6 +233,12 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
     }
   };
 
+  const handleAddBoletoFiles = (files: FileList | File[]) => {
+    const incoming = Array.from(files || []);
+    if (incoming.length === 0) return;
+    setPendingFiles(prev => [...prev, ...incoming]);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -233,25 +261,38 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      let finalAttachmentUrl = existingAttachmentUrl;
-      let finalAttachmentName = existingAttachmentName;
+      const uploadedNow: FinancialTransactionAttachment[] = [];
+      const baseId = initialData?.id || `tax_${Date.now()}`;
+      const nowIso = new Date().toISOString();
 
-      // Upload do arquivo se houver novo
-      if (selectedFile) {
+      // Upload de todos os novos boletos selecionados para o Supabase Storage
+      for (let idx = 0; idx < pendingFiles.length; idx++) {
+        const file = pendingFiles[idx];
         try {
-          const fakeId = initialData?.id || `tax_${Date.now()}`;
-          finalAttachmentUrl = await uploadInvoiceAttachmentToStorage(
-            selectedFile,
-            fakeId,
-            'guia_imposto',
-            selectedFile.name,
-            selectedFile.type
+          const uploadedUrl = await uploadInvoiceAttachmentToStorage(
+            file,
+            baseId,
+            `boleto_imposto_${idx + 1}`,
+            file.name,
+            file.type
           );
-          finalAttachmentName = selectedFile.name;
+          if (uploadedUrl) {
+            uploadedNow.push({
+              id: `bol_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name,
+              url: uploadedUrl,
+              size: file.size,
+              type: file.type,
+              uploadedAt: nowIso,
+            });
+          }
         } catch (uploadErr: any) {
-          console.warn('[TaxManualModal] Erro ao enviar anexo:', uploadErr);
+          console.warn(`[TaxManualModal] Erro ao enviar boleto "${file.name}":`, uploadErr);
         }
       }
+
+      const finalAttachments = [...existingAttachments, ...uploadedNow];
+      const primaryAttachment = finalAttachments[0];
 
       const pVal = parseFloat(principalAmount.replace(',', '.')) || undefined;
       const fVal = parseFloat(fineAmount.replace(',', '.')) || undefined;
@@ -276,11 +317,12 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         taxInterestAmount: iVal,
         barcode: barcode.trim() || undefined,
         notes: notes.trim() || `[Imposto] ${TAX_PRESETS[taxType].label}`,
-        attachmentUrl: finalAttachmentUrl,
-        attachmentName: finalAttachmentName
+        attachmentUrl: primaryAttachment?.url,
+        attachmentName: primaryAttachment?.name,
+        attachments: finalAttachments,
       };
 
-      await onSave(payload, selectedFile || undefined);
+      await onSave(payload, pendingFiles[0] || undefined);
       onClose();
     } catch (err: any) {
       console.error('[TaxManualModal] Erro ao salvar guia:', err);
@@ -290,26 +332,28 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
     }
   };
 
+  const totalBoletosCount = existingAttachments.length + pendingFiles.length;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-[880px] max-h-[95vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-purple-600/10 text-purple-600 dark:bg-purple-500/20 dark:text-purple-400">
+        <div className="flex items-center justify-between px-7 py-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+          <div className="flex items-center gap-3.5">
+            <div className="p-3 rounded-2xl bg-purple-600/10 text-purple-600 dark:bg-purple-500/20 dark:text-purple-400">
               <Landmark className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2.5 flex-wrap">
                 {isEditing ? 'Editar Guia de Imposto / Tributo' : 'Novo Lançamento de Imposto / Tributo'}
-                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${TAX_PRESETS[taxType].badgeBg} ${TAX_PRESETS[taxType].badgeText}`}>
+                <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${TAX_PRESETS[taxType].badgeBg} ${TAX_PRESETS[taxType].badgeText}`}>
                   {TAX_PRESETS[taxType].label}
                 </span>
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
                 {isEditing 
-                  ? 'Atualize os valores, código de barras ou anexo da guia tributária.' 
+                  ? 'Atualize os valores, código de barras ou boletos anexados da guia tributária.' 
                   : 'Cadastre guias fiscais e tributárias com sincronização em tempo real na nuvem.'}
               </p>
             </div>
@@ -324,7 +368,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         </div>
 
         {/* Formulário */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-7 space-y-5">
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -393,10 +437,10 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
           </div>
 
           {/* Linha 2: Vencimento, Código do Tributo, Período de Apuração e Nº Documento */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 items-end">
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5 text-purple-500" />
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1 whitespace-nowrap">
+                <Calendar className="w-3.5 h-3.5 text-purple-500 shrink-0" />
                 Vencimento *
               </label>
               <input
@@ -404,12 +448,12 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 required
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-bold"
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-bold"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 whitespace-nowrap">
                 Cód. Receita
               </label>
               <input
@@ -417,25 +461,25 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 value={taxCode}
                 onChange={(e) => setTaxCode(e.target.value)}
                 placeholder="Ex: 5856"
-                className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Mês de Competência (PA)
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 whitespace-nowrap">
+                Competência (PA)
               </label>
               <input
                 type="text"
                 value={taxPeriod}
                 onChange={(e) => setTaxPeriod(e.target.value)}
                 placeholder="Ex: 03/2026"
-                className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 whitespace-nowrap">
                 Nº Guia / Documento
               </label>
               <input
@@ -443,7 +487,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 value={documentNumber}
                 onChange={(e) => setDocumentNumber(e.target.value)}
                 placeholder="Ex: DARF-9812"
-                className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
               />
             </div>
           </div>
@@ -544,40 +588,138 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
             />
           </div>
 
-          {/* Linha 5: Anexo do Arquivo da Guia */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-              <FileText className="w-3.5 h-3.5 text-purple-500" />
-              Documento / Arquivo da Guia (PDF ou Imagem)
-            </label>
+          {/* Linha 5: Anexos de Múltiplos Boletos (PDF ou Imagem) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 uppercase tracking-wide">
+                <FileText className="w-3.5 h-3.5 text-purple-500" />
+                Boletos / Documentos (PDF ou Imagem — Múltiplos Boletos)
+              </label>
+              {totalBoletosCount > 0 && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-200 border border-purple-200 dark:border-purple-800">
+                  {totalBoletosCount} {totalBoletosCount === 1 ? 'boleto anexado' : 'boletos anexados'}
+                </span>
+              )}
+            </div>
 
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-600 cursor-pointer transition-colors shrink-0">
-                <Upload className="w-4 h-4 text-purple-600" />
-                <span>{selectedFile ? 'Substituir Arquivo' : existingAttachmentUrl ? 'Trocar Anexo' : 'Anexar Guia'}</span>
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                  handleAddBoletoFiles(e.dataTransfer.files);
+                }
+              }}
+              className="p-3.5 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3"
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => boletoInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wide bg-purple-600/15 hover:bg-purple-600/25 dark:bg-purple-500/20 dark:hover:bg-purple-500/30 text-purple-700 dark:text-purple-200 border border-purple-400/60 dark:border-purple-600/70 cursor-pointer transition-all shrink-0 active:scale-95"
+                >
+                  {totalBoletosCount > 0 ? (
+                    <Plus className="w-4 h-4 text-purple-600 dark:text-purple-300" />
+                  ) : (
+                    <Upload className="w-4 h-4 text-purple-600 dark:text-purple-300" />
+                  )}
+                  <span>{totalBoletosCount > 0 ? 'Anexar Boleto (+)' : 'Anexar Boleto'}</span>
+                </button>
                 <input
+                  ref={boletoInputRef}
                   type="file"
+                  multiple
                   accept="application/pdf,image/*"
                   className="hidden"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) setSelectedFile(file);
+                    if (e.target.files) handleAddBoletoFiles(e.target.files);
+                    e.target.value = '';
                   }}
                 />
-              </label>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {totalBoletosCount === 0
+                    ? 'Nenhum boleto anexado — clique em "Anexar Boleto" ou arraste 1 ou vários PDFs/imagens aqui.'
+                    : 'Você pode selecionar ou arrastar mais boletos para anexar vários arquivos nesta mesma guia.'}
+                </span>
+              </div>
 
-              {selectedFile ? (
-                <div className="text-xs text-purple-600 dark:text-purple-400 font-semibold truncate flex items-center gap-1.5">
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Novo arquivo: {selectedFile.name} ({(selectedFile.size / 1024).toFixed(0)} KB)</span>
+              {/* Lista de Boletos Já Salvos no Supabase */}
+              {(existingAttachments.length > 0 || pendingFiles.length > 0) && (
+                <div className="space-y-1.5 pt-2 border-t border-slate-200/80 dark:border-slate-700/70 max-h-44 overflow-y-auto pr-1">
+                  {existingAttachments.map((att, idx) => (
+                    <div
+                      key={att.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900/90 border border-emerald-200 dark:border-emerald-800/60 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                        <Paperclip className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="font-bold text-slate-800 dark:text-slate-100 truncate" title={att.name}>
+                          {att.name || `Boleto ${idx + 1}.pdf`}
+                        </span>
+                        {att.size ? (
+                          <span className="text-[10.5px] text-slate-400 font-mono shrink-0">
+                            ({(att.size / 1024).toFixed(0)} KB)
+                          </span>
+                        ) : null}
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 shrink-0">
+                          Salvo
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openDocumentInNewTab(att.url, att.name)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 cursor-pointer"
+                          title="Visualizar boleto"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Abrir</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExistingAttachments(prev => prev.filter(item => item.id !== att.id))
+                          }
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
+                          title="Remover este boleto"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {pendingFiles.map((file, idx) => (
+                    <div
+                      key={`${file.name}_${file.size}_${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/70 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Check className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                        <span className="font-bold text-purple-900 dark:text-purple-200 truncate" title={file.name}>
+                          {file.name}
+                        </span>
+                        <span className="text-[10.5px] text-slate-500 dark:text-slate-400 font-mono shrink-0">
+                          ({(file.size / 1024).toFixed(0)} KB)
+                        </span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-200/80 text-purple-900 dark:bg-purple-900/70 dark:text-purple-200 shrink-0">
+                          Novo
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingFiles(prev => prev.filter((_, i) => i !== idx))
+                        }
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer shrink-0"
+                        title="Remover da fila"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ) : existingAttachmentUrl ? (
-                <div className="text-xs text-slate-600 dark:text-slate-400 truncate flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <span>Guia anexada: {existingAttachmentName || 'Documento Tributário'}</span>
-                </div>
-              ) : (
-                <span className="text-xs text-slate-400 italic">Nenhum arquivo anexado</span>
               )}
             </div>
           </div>

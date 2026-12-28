@@ -1,11 +1,13 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   X, Upload, FileText, CheckCircle2, AlertCircle, Loader2, 
-  Trash2, Copy, Check, Receipt, Calendar, DollarSign, Barcode, Landmark, ShieldCheck
+  Trash2, Copy, Check, Receipt, Calendar, DollarSign, Barcode, Landmark, ShieldCheck, FileSpreadsheet
 } from 'lucide-react';
 import { extractDataFromTaxInvoiceFile, type ExtractedTaxData } from '../../utils/taxInvoiceParser';
 import { uploadInvoiceAttachmentToStorage } from '../../services/financialInvoiceService';
-import type { TaxType } from '../../types';
+import type { FinancialTransaction, TaxInstallment, TaxType, User } from '../../types';
+import type { TaxInstallmentApplyResult } from '../../services/taxTransactionService';
+import { TaxInstallmentImportPanel } from './TaxInstallmentImportPanel';
 
 export interface TaxImportItem {
   id: string;
@@ -32,6 +34,11 @@ interface TaxInvoiceImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   onImportSuccess: (importedItems: TaxImportItem[]) => Promise<void> | void;
+  initialMode?: 'ocr' | 'installments';
+  existingTransactions?: FinancialTransaction[];
+  existingInstallments?: TaxInstallment[];
+  currentUser?: User | null;
+  onInstallmentsImportSuccess?: (result: TaxInstallmentApplyResult) => void;
 }
 
 const TAX_BADGES: Record<TaxType, { label: string; bg: string; text: string; border: string }> = {
@@ -82,12 +89,24 @@ const TAX_BADGES: Record<TaxType, { label: string; bg: string; text: string; bor
 export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
   isOpen,
   onClose,
-  onImportSuccess
+  onImportSuccess,
+  initialMode = 'ocr',
+  existingTransactions = [],
+  existingInstallments = [],
+  currentUser,
+  onInstallmentsImportSuccess,
 }) => {
+  const [activeMode, setActiveMode] = useState<'ocr' | 'installments'>(initialMode);
   const [items, setItems] = useState<TaxImportItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveMode(initialMode);
+    }
+  }, [isOpen, initialMode]);
 
   if (!isOpen) return null;
 
@@ -190,35 +209,84 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-2xl bg-indigo-600/10 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400">
-              <Landmark className="w-6 h-6" />
+              {activeMode === 'installments' ? (
+                <FileSpreadsheet className="w-6 h-6" />
+              ) : (
+                <Landmark className="w-6 h-6" />
+              )}
             </div>
             <div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                Leitor Automático de Guias de Impostos & Tributos
+              <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                {activeMode === 'installments'
+                  ? 'Importação de Parcelamentos Tributários (Federal & ICMS)'
+                  : 'Leitor Automático de Guias de Impostos & Tributos'}
                 <span className="text-[10px] px-2 py-0.5 rounded-full font-mono bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
-                  OCR & IA
+                  {activeMode === 'installments' ? 'DRY-RUN • ANTI-DUPLICIDADE' : 'OCR & IA'}
                 </span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Lê DARE-SP (ICMS), DARF Sicalc (PIS / COFINS), CSLL, IRPJ, DARF Previdenciário (INSS / DCTFWeb) e FGTS Digital.
+                {activeMode === 'installments'
+                  ? 'Importação idempotente da planilha de Parcelamentos com merge inteligente (preserva Pago, Comprovantes e Auditado OFX).'
+                  : 'Lê DARE-SP (ICMS), DARF Sicalc (PIS / COFINS), CSLL, IRPJ, DARF Previdenciário (INSS / DCTFWeb) e FGTS Digital.'}
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {/* Seletor de Modo: Guias PDF/OCR vs Planilha de Parcelamentos */}
+            <div className="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-300/70 dark:border-slate-700 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setActiveMode('ocr')}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeMode === 'ocr'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Guias (PDF / OCR)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveMode('installments')}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeMode === 'installments'
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Parcelamentos (.xlsx)</span>
+              </button>
+            </div>
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Conteúdo Principal */}
+        {activeMode === 'installments' ? (
+          <TaxInstallmentImportPanel
+            existingTransactions={existingTransactions}
+            existingInstallments={existingInstallments}
+            currentUser={currentUser}
+            onSuccess={(res) => {
+              onInstallmentsImportSuccess?.(res);
+            }}
+            onClose={onClose}
+          />
+        ) : (
+        <>
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           
           {/* Dropzone */}
@@ -518,6 +586,8 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
             </button>
           </div>
         </div>
+        </>
+        )}
 
       </div>
     </div>
