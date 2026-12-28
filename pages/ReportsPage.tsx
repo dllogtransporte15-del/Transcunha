@@ -20,7 +20,7 @@ import RealProfitReport from '../components/reports/RealProfitReport';
 import OthersReport from '../components/reports/OthersReport';
 import MultiSelectDropdown from '../components/MultiSelectDropdown';
 import { getAllToolStays, getToolStays, StayRecord } from '../utils/toolStorage';
-import { getShipmentCte, getShipmentEffectiveDate, getShipmentCteEmissionDate, getStayEffectiveDate, isCteApplicableForStatus, isStayForShipment, parseDateToYmd, hasCteAttached, StandardPeriodFilter, getStandardPeriodRange } from '../utils';
+import { getShipmentCte, getShipmentCteCount, getShipmentEffectiveDate, getShipmentCteEmissionDate, getStayEffectiveDate, isCteApplicableForStatus, isStayForShipment, parseDateToYmd, hasCteAttached, StandardPeriodFilter, getStandardPeriodRange } from '../utils';
 import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
 import { calculateShipmentExpenses } from '../utils/operationalExpensesCalculator';
 
@@ -307,6 +307,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
     ];
 
     let effectiveCount = 0;
+    let effectiveCtesCount = 0;
     let programmedCount = 0;
     let cancelledCount = 0;
 
@@ -317,6 +318,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
 
        if (hasCte) {
          effectiveCount += 1;
+         effectiveCtesCount += getShipmentCteCount(s);
        } else if (s.status === ShipmentStatus.Cancelado) {
          cancelledCount += 1;
        } else {
@@ -358,6 +360,7 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
         effectivePercentageMargin,
         count: filteredShipments.length,
         effectiveCount,
+        effectiveCtesCount,
         programmedCount,
         cancelledCount
     };
@@ -678,14 +681,14 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-6">
              <div 
                className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm"
-               title={`Total: ${kpis.count} | Com CT-e (efetivados): ${kpis.effectiveCount} | Sem CT-e (programados/ag.): ${kpis.programmedCount} | Cancelados: ${kpis.cancelledCount}`}
+               title={`Total: ${kpis.count} embarques | CT-es ativos: ${kpis.effectiveCtesCount} (${kpis.effectiveCount} embarques c/CT-e) | Sem CT-e (programados/ag.): ${kpis.programmedCount} | Cancelados: ${kpis.cancelledCount}`}
              >
                  <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 flex flex-shrink-0 items-center justify-center text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50"><ShipIcon className="w-5 h-5" /></div>
                  <div className="min-w-0 flex-1">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5">Embarques</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight leading-none">{kpis.count}</p>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">✓ {kpis.effectiveCount} c/CT-e</span>
+                      <span className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">✓ {kpis.effectiveCtesCount} CT-es</span>
                       <span className="text-[9px] text-gray-400">·</span>
                       <span className="text-[9px] font-semibold text-amber-600 dark:text-amber-400">{kpis.programmedCount} prog.</span>
                       {kpis.cancelledCount > 0 && (

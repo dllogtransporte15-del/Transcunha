@@ -67,6 +67,8 @@ import {
 } from '../../utils/invoiceExtractionService';
 import { openDocumentInNewTab } from '../../utils/documentViewer';
 import { parseBrazilianCurrency, formatBrl } from '../../utils/financialCalculations';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
 
 export interface InvoicesManagementTabProps {
   users?: User[];
@@ -871,6 +873,15 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
       } else {
         setInvoices(prev => [saved, ...prev.filter(inv => inv.id !== saved.id)]);
       }
+      recordFinancialAuditLog({
+        module: 'payables',
+        action: editingInvoiceId ? 'update' : 'create',
+        user: currentUser,
+        entityLabel: `${docLabel} ${saved.invoiceNumber || saved.id}`,
+        fieldName: docLabel,
+        newValue: formatBrlAudit(saved.payableAmount || saved.totalAmount),
+        description: `${editingInvoiceId ? 'Editou' : 'Lançou'} ${docLabel} nº ${saved.invoiceNumber || '-'} de "${saved.supplierName}" (${formatBrlAudit(saved.payableAmount || saved.totalAmount)} • Venc. ${saved.dueDate || '-'}).`,
+      });
       setIsFormModalOpen(false);
 
       if (formBoletoFileUrl && onNavigateToPayables) {
@@ -891,6 +902,16 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
 
     setInvoices(prev => prev.map(i => i.id === inv.id ? { ...i, status: newStatus, paymentDate: payDate } : i));
     await financialInvoiceService.updateInvoiceStatus(inv.id, newStatus, payDate);
+    recordFinancialAuditLog({
+      module: 'payables',
+      action: newStatus === 'Pago' ? 'payment' : 'reopen',
+      user: currentUser,
+      entityLabel: `${inv.documentType === 'Fatura' ? 'Fatura' : 'NF'} ${inv.invoiceNumber || inv.id}`,
+      fieldName: 'Status',
+      previousValue: inv.status,
+      newValue: newStatus,
+      description: `${newStatus === 'Pago' ? 'Marcou como Paga' : 'Reabriu'} ${inv.documentType === 'Fatura' ? 'Fatura' : 'NF'} nº ${inv.invoiceNumber} ("${inv.supplierName}" • ${formatBrlAudit(inv.payableAmount || inv.totalAmount)}).`,
+    });
   };
 
   // Excluir Nota Fiscal / Fatura
@@ -900,6 +921,17 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
     if (!window.confirm(`Tem certeza que deseja excluir este lançamento de ${docName}?`)) return;
     setInvoices(prev => prev.filter(i => i.id !== id));
     await financialInvoiceService.deleteInvoice(id);
+    if (target) {
+      recordFinancialAuditLog({
+        module: 'payables',
+        action: 'delete',
+        user: currentUser,
+        entityLabel: `${docName} ${target.invoiceNumber || target.id}`,
+        fieldName: docName,
+        previousValue: formatBrlAudit(target.payableAmount || target.totalAmount),
+        description: `Excluiu ${docName} nº ${target.invoiceNumber || '-'} de "${target.supplierName}" (${formatBrlAudit(target.payableAmount || target.totalAmount)}).`,
+      });
+    }
   };
 
   // Cadastro Rápido: Novo Centro de Custo
@@ -916,6 +948,15 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
       });
       setCostCenters(prev => [...prev, created]);
       setFormCostCenterId(created.id);
+      recordFinancialAuditLog({
+        module: 'payables',
+        action: 'create',
+        user: currentUser,
+        entityLabel: created.name,
+        fieldName: 'Centro de Custo',
+        newValue: created.name,
+        description: `Cadastrou novo Centro de Custo: "${created.name}"${created.code ? ` (Cód. ${created.code})` : ''}.`,
+      });
       setQuickCenterCode('');
       setQuickCenterName('');
       setQuickCenterDesc('');
@@ -940,6 +981,15 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
       setCostTypes(prev => [...prev, created]);
       setFormNature(quickTypeNature);
       setFormCostTypeId(created.id);
+      recordFinancialAuditLog({
+        module: 'payables',
+        action: 'create',
+        user: currentUser,
+        entityLabel: created.name,
+        fieldName: 'Tipo de Custo',
+        newValue: created.name,
+        description: `Cadastrou novo Tipo de Custo: "${created.name}" (${quickTypeNature}).`,
+      });
       setQuickTypeName('');
       setQuickTypeDesc('');
       setIsQuickCostTypeModalOpen(false);
@@ -1393,6 +1443,8 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
             <FileDown className="w-4 h-4 text-emerald-600" />
             <span>Exportar CSV</span>
           </button>
+
+          <FinancialAuditLogButton module="payables" users={users} />
 
           <button
             onClick={handlePrintReport}

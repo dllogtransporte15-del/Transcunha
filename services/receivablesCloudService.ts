@@ -9,6 +9,24 @@ export const STORAGE_CTE_INVOICES_KEY = 'transcunha_cte_invoices_v1';
 export const STORAGE_CTE_PAYMENT_DATES_KEY = 'transcunha_cte_receivables_payment_dates_v1';
 export const RECEIVABLES_UPDATED_EVENT = 'transcunha:receivables_updated';
 
+// Cache em memória da sessão para evitar perda de invoicesMap quando localStorage estoura cota (5MB)
+let memoryReceivablesCache: ReceivablesCloudState | null = null;
+
+function setMemoryReceivablesCache(state?: ReceivablesCloudState | null): void {
+  if (!state || typeof state !== 'object') return;
+  const invCount = state.invoicesMap ? Object.keys(state.invoicesMap).length : 0;
+  const stCount = state.statusOverrides ? Object.keys(state.statusOverrides).length : 0;
+  const pdCount = state.paymentDates ? Object.keys(state.paymentDates).length : 0;
+  if (invCount > 0 || stCount > 0 || pdCount > 0 || state.updatedAt) {
+    memoryReceivablesCache = {
+      invoicesMap: state.invoicesMap || {},
+      statusOverrides: state.statusOverrides || {},
+      paymentDates: state.paymentDates || {},
+      updatedAt: state.updatedAt,
+    };
+  }
+}
+
 export interface ReceivableInvoiceRecord {
   id: string;
   shipmentId?: string;
@@ -16,6 +34,8 @@ export interface ReceivableInvoiceRecord {
   // Vínculo 1:N (1 Fatura/Boleto ↔ N CT-es / Embarques)
   ctes?: string[];
   shipmentIds?: string[];
+  /** Embarques explicitamente verificados/vinculados a este título (mesmo quando Razão Social do Sacado difere do Tomador cadastrado) */
+  verifiedShipmentIds?: string[];
   transactionId?: string;
   invoiceNumber: string;
   /** Nr. Banco / Nosso Número (ex: 26/200412-1) */
@@ -493,6 +513,20 @@ export function areReceivablePartiesCompatible(
     return true;
   }
 
+  // 1.5 Grupos econômicos / equivalências conhecidas entre Tomador no sistema e Sacado no Atua
+  const normA = String(aName || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const normB = String(bName || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const KNOWN_PARTY_ALIASES: Array<[RegExp, RegExp]> = [
+    [/MASSARI/, /MORRO\s+VERDE/],
+    [/NSA\s+SENHORA\s+DE\s+FATIMA|NOSSA\s+SENHORA\s+DE\s+FATIMA/, /GELCI\s+ZANCANARO/],
+    [/GEFOSCAL/, /CENTRAL\s+ENERGETICA\s+CONTINENTAL/],
+  ];
+  for (const [rx1, rx2] of KNOWN_PARTY_ALIASES) {
+    if ((rx1.test(normA) && rx2.test(normB)) || (rx2.test(normA) && rx1.test(normB))) {
+      return true;
+    }
+  }
+
   // 2. Compara tokens distintivos da Razão Social / Nome Fantasia
   //    (suporta grupos econômicos com CNPJs distintos por filial/unidade, ex.:
   //     "ORGANICS (Sudoeste)" ↔ "ORGANICS SP NOROESTE / GO LESTE / TO SUL",
@@ -630,16 +664,18 @@ export function findReceivableEntry(
     return score;
   };
 
-  // 1ª passagem: match direto por shipmentId ou shipmentIds[] COM validação estrita de cliente
+  // 1ª passagem: match direto por shipmentId, verifiedShipmentIds[] ou shipmentIds[] COM validação estrita de cliente
   const shipmentCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
   if (shipmentId) {
     for (const [key, inv] of Object.entries(invoicesMap)) {
       if (!inv) continue;
+      const isVerifiedLink = Array.isArray(inv.verifiedShipmentIds) && inv.verifiedShipmentIds.includes(shipmentId);
       const matchesShip =
+        isVerifiedLink ||
         inv.shipmentId === shipmentId ||
         (Array.isArray(inv.shipmentIds) && inv.shipmentIds.includes(shipmentId));
       if (!matchesShip) continue;
-      if (!doesReceivableMatchClient(inv, context)) continue;
+      if (!isVerifiedLink && !doesReceivableMatchClient(inv, context)) continue;
 
       // Proteção extra: se o registro possui lista de CT-es e o embarque possui CT-e emitido, exige correspondência exata do CT-e
       const invCtes = getReceivableRecordCtes(inv);
@@ -673,6 +709,210 @@ export function findReceivableEntry(
   }
 
   return undefined;
+}
+
+export interface ReceivablesLookupIndex {
+  rawMap: Record<string, ReceivableInvoiceRecord>;
+  byShipmentId: Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>;
+  byCte: Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>;
+  groupedByInvoiceLookup: Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>;
+  ctesByKey: Map<string, string[]>;
+}
+
+/**
+ * Constrói índice O(M) em memória para buscas O(1) de Fatura/Boleto por embarque/CT-e
+ * sem perder nenhuma validação estrita de cliente, filial ou pontuação de desempate.
+ */
+export function createReceivablesLookupIndex(
+  invoicesMap?: Record<string, ReceivableInvoiceRecord> | null
+): ReceivablesLookupIndex {
+  const rawMap = invoicesMap && typeof invoicesMap === 'object' ? invoicesMap : {};
+  const byShipmentId = new Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>();
+  const byCte = new Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>();
+  const groupedByInvoiceLookup = new Map<string, Array<{ key: string; record: ReceivableInvoiceRecord }>>();
+  const ctesByKey = new Map<string, string[]>();
+
+  for (const [key, inv] of Object.entries(rawMap)) {
+    if (!inv) continue;
+    const entry = { key, record: inv };
+
+    const invCtes = getReceivableRecordCtes(inv);
+    ctesByKey.set(key, invCtes);
+
+    if (isGroupedAtuaReceivable(inv)) {
+      const lookup = normalizeInvoiceLookupKey(inv.invoiceNumber, inv.installment);
+      if (lookup) {
+        const list = groupedByInvoiceLookup.get(lookup);
+        if (list) list.push(entry);
+        else groupedByInvoiceLookup.set(lookup, [entry]);
+      }
+    }
+
+    const sids = new Set<string>();
+    if (inv.shipmentId) sids.add(inv.shipmentId);
+    if (Array.isArray(inv.shipmentIds)) {
+      for (const sid of inv.shipmentIds) {
+        if (sid) sids.add(sid);
+      }
+    }
+    if (Array.isArray(inv.verifiedShipmentIds)) {
+      for (const sid of inv.verifiedShipmentIds) {
+        if (sid) sids.add(sid);
+      }
+    }
+    for (const sid of sids) {
+      const list = byShipmentId.get(sid);
+      if (list) list.push(entry);
+      else byShipmentId.set(sid, [entry]);
+    }
+
+    for (const cte of invCtes) {
+      const list = byCte.get(cte);
+      if (list) list.push(entry);
+      else byCte.set(cte, [entry]);
+    }
+  }
+
+  return { rawMap, byShipmentId, byCte, groupedByInvoiceLookup, ctesByKey };
+}
+
+/**
+ * Versão indexada O(1) de `findReceivableEntry` com semântica 100% equivalente.
+ */
+export function findReceivableEntryIndexed(
+  index: ReceivablesLookupIndex,
+  shipmentId?: string,
+  cteNumber?: string,
+  context?: ReceivableMatchContext
+): { key: string; record: ReceivableInvoiceRecord } | undefined {
+  const { rawMap, byShipmentId, byCte, groupedByInvoiceLookup, ctesByKey } = index;
+  const targetCtes = extractNormalizedCtes(cteNumber);
+
+  // 0ª passagem: registro 1:1 salvo diretamente na chave do shipmentId
+  if (shipmentId) {
+    const directCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
+    if (rawMap[shipmentId]) {
+      directCandidates.push({ key: shipmentId, record: rawMap[shipmentId] });
+    }
+    const cteKey = `cte_${shipmentId}`;
+    if (rawMap[cteKey]) {
+      directCandidates.push({ key: cteKey, record: rawMap[cteKey] });
+    }
+    const validDirect = directCandidates.find(c => doesReceivableMatchClient(c.record, context));
+    if (validDirect) {
+      const directLookup = normalizeInvoiceLookupKey(validDirect.record.invoiceNumber, validDirect.record.installment);
+      if (directLookup) {
+        const groupedList = groupedByInvoiceLookup.get(directLookup);
+        const canonicalGroupedEntry = groupedList?.find(
+          item => item.key !== validDirect.key && doesReceivableMatchClient(item.record, context)
+        );
+        if (canonicalGroupedEntry) {
+          const { key: grpKey, record: grpRec } = canonicalGroupedEntry;
+          const useDirectManual = Boolean(validDirect.record.isManualModality && !grpRec.isManualModality);
+          const unifiedRecord: ReceivableInvoiceRecord = {
+            ...grpRec,
+            billingModality: useDirectManual ? validDirect.record.billingModality : grpRec.billingModality,
+            paymentMethod: useDirectManual ? validDirect.record.paymentMethod : grpRec.paymentMethod,
+            isManualModality: useDirectManual ? true : grpRec.isManualModality,
+            faturaFileUrl: grpRec.faturaFileUrl || validDirect.record.faturaFileUrl,
+            faturaFileName: grpRec.faturaFileName || validDirect.record.faturaFileName,
+            faturaFileType: grpRec.faturaFileType || validDirect.record.faturaFileType,
+            boletoFileUrl: grpRec.boletoFileUrl || validDirect.record.boletoFileUrl,
+            boletoFileName: grpRec.boletoFileName || validDirect.record.boletoFileName,
+            boletoFileType: grpRec.boletoFileType || validDirect.record.boletoFileType,
+          };
+          return { key: grpKey, record: unifiedRecord };
+        }
+      }
+      return validDirect;
+    }
+  }
+
+  const scoreCandidate = (key: string, inv: ReceivableInvoiceRecord): number => {
+    let score = 0;
+    const isGrouped = isGroupedAtuaReceivable(inv);
+    const invCtes = ctesByKey.get(key) || getReceivableRecordCtes(inv);
+    if (shipmentId && inv.shipmentId === shipmentId && !isGrouped) score += 1000;
+    if (shipmentId && Array.isArray(inv.shipmentIds) && inv.shipmentIds.includes(shipmentId)) score += 300;
+    if (targetCtes.length > 0 && targetCtes.some(t => invCtes.includes(t))) score += 200;
+
+    if (context?.expectedAmount && context.expectedAmount > 0 && invCtes.length <= 1) {
+      const invAmt = Number(inv.balanceAmount && inv.balanceAmount > 0 ? inv.balanceAmount : inv.amount) || 0;
+      if (invAmt > 0) {
+        const diff = Math.abs(invAmt - context.expectedAmount);
+        if (diff <= 1.0) score += 250;
+        else if (diff <= context.expectedAmount * 0.05) score += 80;
+      }
+    }
+
+    const docs = resolveReceivableDocs(inv);
+    if (docs.faturaPdfUrl && docs.boletoPdfUrl) score += 40;
+    else if (docs.faturaPdfUrl || docs.boletoPdfUrl) score += 20;
+
+    if (!isGrouped) score += 15;
+    return score;
+  };
+
+  // 1ª passagem: match direto por shipmentId, verifiedShipmentIds[] ou shipmentIds[]
+  if (shipmentId) {
+    const rawShipEntries = byShipmentId.get(shipmentId);
+    if (rawShipEntries && rawShipEntries.length > 0) {
+      const shipmentCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
+      for (const item of rawShipEntries) {
+        const { key, record: inv } = item;
+        const isVerifiedLink = Array.isArray(inv.verifiedShipmentIds) && inv.verifiedShipmentIds.includes(shipmentId);
+        if (!isVerifiedLink && !doesReceivableMatchClient(inv, context)) continue;
+
+        const invCtes = ctesByKey.get(key) || [];
+        if (targetCtes.length > 0 && invCtes.length > 0 && !targetCtes.some(t => invCtes.includes(t))) {
+          continue;
+        }
+        shipmentCandidates.push(item);
+      }
+      if (shipmentCandidates.length > 0) {
+        if (shipmentCandidates.length > 1) {
+          shipmentCandidates.sort((a, b) => scoreCandidate(b.key, b.record) - scoreCandidate(a.key, a.record));
+        }
+        return shipmentCandidates[0];
+      }
+    }
+  }
+
+  // 2ª passagem: match 1:N por número EXATO de CT-e normalizado + validação estrita de cliente
+  if (targetCtes.length > 0) {
+    const seenKeys = new Set<string>();
+    const cteCandidates: Array<{ key: string; record: ReceivableInvoiceRecord }> = [];
+    for (const t of targetCtes) {
+      const list = byCte.get(t);
+      if (!list) continue;
+      for (const item of list) {
+        if (seenKeys.has(item.key)) continue;
+        seenKeys.add(item.key);
+        if (!doesReceivableMatchClient(item.record, context)) continue;
+        cteCandidates.push(item);
+      }
+    }
+    if (cteCandidates.length > 0) {
+      if (cteCandidates.length > 1) {
+        cteCandidates.sort((a, b) => scoreCandidate(b.key, b.record) - scoreCandidate(a.key, a.record));
+      }
+      return cteCandidates[0];
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Versão indexada O(1) de `findReceivableRecord`.
+ */
+export function findReceivableRecordIndexed(
+  index: ReceivablesLookupIndex,
+  shipmentId?: string,
+  cteNumber?: string,
+  context?: ReceivableMatchContext
+): ReceivableInvoiceRecord | undefined {
+  return findReceivableEntryIndexed(index, shipmentId, cteNumber, context)?.record;
 }
 
 /**
@@ -985,7 +1225,12 @@ export function upsertAtuaReceivablesBatch(params: {
           ? 'BOLETO / FATURA'
           : (prev.isManualModality && prev.billingModality ? prev.billingModality : title.modality);
 
-      const mergedCtes = Array.from(new Set([...getReceivableRecordCtes(prev), ...normalizedCtes]));
+      // Para importações autoritativas do Excel Atua com lista explícita de CT-es, usa a lista limpa do Excel
+      // (evitando manter tokens ruidosos legados de PDF como "1", "2", "3" dentro de ctes[])
+      const mergedCtes =
+        title.reportType === 'titulo_credito_excel' && normalizedCtes.length > 0
+          ? normalizedCtes
+          : Array.from(new Set([...getReceivableRecordCtes(prev), ...normalizedCtes]));
       const sanitizedPrevShipmentIds = [
         ...(prev.shipmentIds || []),
         ...(prev.shipmentId ? [prev.shipmentId] : []),
@@ -1150,9 +1395,13 @@ export function upsertAtuaReceivablesBatch(params: {
 }
 
 /**
- * Lê o estado mais recente de Contas a Receber do cache local (localStorage)
+ * Lê o estado mais recente de Contas a Receber (priorizando o cache em memória da sessão,
+ * com fallback para o cache local em localStorage).
  */
 export function getLocalReceivablesState(): ReceivablesCloudState {
+  if (memoryReceivablesCache) {
+    return memoryReceivablesCache;
+  }
   if (typeof window === 'undefined') {
     return { invoicesMap: {}, statusOverrides: {}, paymentDates: {} };
   }
@@ -1178,6 +1427,7 @@ export function getLocalReceivablesState(): ReceivablesCloudState {
  * Dispara evento local imediato para manter todas as abas financeiras sincronizadas em tempo real
  */
 export function notifyReceivablesUpdated(state: ReceivablesCloudState): void {
+  setMemoryReceivablesCache(state);
   if (typeof window === 'undefined') return;
   try {
     window.dispatchEvent(new CustomEvent(RECEIVABLES_UPDATED_EVENT, { detail: state }));
@@ -1230,6 +1480,7 @@ export function subscribeToReceivablesUpdates(
             paymentDates: perms.paymentDates && typeof perms.paymentDates === 'object' ? perms.paymentDates : {},
             updatedAt: perms.updatedAt,
           };
+          setMemoryReceivablesCache(nextState);
           safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, nextState.invoicesMap);
           safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, nextState.statusOverrides);
           safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, nextState.paymentDates || {});
@@ -1413,14 +1664,26 @@ export async function fetchRemoteReceivablesState(): Promise<{
     }
 
     const perms = (data?.permissions || {}) as Partial<ReceivablesCloudState>;
+    const hasReceivablesShape =
+      (perms.invoicesMap && typeof perms.invoicesMap === 'object') ||
+      (perms.statusOverrides && typeof perms.statusOverrides === 'object');
+    if (!hasReceivablesShape && Object.keys(perms).length > 0) {
+      return {
+        ok: false,
+        state: { invoicesMap: {}, statusOverrides: {}, paymentDates: {} },
+        error: 'Registro remoto de Contas a Receber com formato inesperado.',
+      };
+    }
+    const fetchedState: ReceivablesCloudState = {
+      invoicesMap: perms.invoicesMap && typeof perms.invoicesMap === 'object' ? perms.invoicesMap : {},
+      statusOverrides: perms.statusOverrides && typeof perms.statusOverrides === 'object' ? perms.statusOverrides : {},
+      paymentDates: perms.paymentDates && typeof perms.paymentDates === 'object' ? perms.paymentDates : {},
+      updatedAt: perms.updatedAt,
+    };
+    setMemoryReceivablesCache(fetchedState);
     return {
       ok: true,
-      state: {
-        invoicesMap: perms.invoicesMap && typeof perms.invoicesMap === 'object' ? perms.invoicesMap : {},
-        statusOverrides: perms.statusOverrides && typeof perms.statusOverrides === 'object' ? perms.statusOverrides : {},
-        paymentDates: perms.paymentDates && typeof perms.paymentDates === 'object' ? perms.paymentDates : {},
-        updatedAt: perms.updatedAt,
-      },
+      state: fetchedState,
     };
   } catch (err: any) {
     return { ok: false, state: { invoicesMap: {}, statusOverrides: {}, paymentDates: {} }, error: err?.message || 'Erro ao buscar Contas a Receber.' };

@@ -37,12 +37,16 @@ interface FinancialFieldBreakdownModalProps {
   periodLabel?: string;
   contextLabel?: string;
   entries: FinancialBreakdownEntry[];
+  valueUnit?: 'currency' | 'tons';
   onChangeBillingBranch?: (shipmentId: string, cnpjDigits: string) => Promise<void> | void;
   onToggleGuiaAntecipada?: (shipmentId: string, nextValue: boolean) => Promise<void> | void;
 }
 
 const formatCurrency = (val: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
+
+const formatTons = (val: number) =>
+  `${(val || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t`;
 
 const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> = ({
   isOpen,
@@ -52,9 +56,11 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
   periodLabel,
   contextLabel,
   entries,
+  valueUnit = 'currency',
   onChangeBillingBranch,
   onToggleGuiaAntecipada,
 }) => {
+  const formatVal = valueUnit === 'tons' ? formatTons : formatCurrency;
   const [searchTerm, setSearchTerm] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
 
@@ -141,7 +147,7 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
             <div className="text-right hidden sm:block">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">Total do Campo</span>
               <span className="text-base font-black text-blue-700 dark:text-blue-300">
-                {formatCurrency(totalValue)}
+                {formatVal(totalValue)}
               </span>
             </div>
             <button
@@ -199,7 +205,7 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
           </div>
           <div className="sm:hidden text-right">
             <span className="text-xs font-black text-blue-700 dark:text-blue-300">
-              {formatCurrency(totalValue)}
+              {formatVal(totalValue)}
             </span>
           </div>
         </div>
@@ -225,7 +231,7 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
                   {onToggleGuiaAntecipada && (
                     <th className="px-3 py-2.5">Guia ICMS</th>
                   )}
-                  <th className="px-4 py-2.5 text-right">Valor</th>
+                  <th className="px-4 py-2.5 text-right">{valueUnit === 'tons' ? 'Peso (t)' : 'Valor'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
@@ -321,7 +327,7 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
                       </td>
                     )}
                     <td className="px-4 py-2 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                      {formatCurrency(item.value)}
+                      {formatVal(item.value)}
                     </td>
                   </tr>
                 ))}
@@ -360,7 +366,7 @@ const FinancialFieldBreakdownModal: React.FC<FinancialFieldBreakdownModalProps> 
             <div className="flex items-center gap-2">
               <span className="text-slate-500 dark:text-slate-400 font-semibold">Total:</span>
               <span className="text-sm font-black text-blue-700 dark:text-blue-300 font-mono">
-                {formatCurrency(totalValue)}
+                {formatVal(totalValue)}
               </span>
             </div>
           </div>

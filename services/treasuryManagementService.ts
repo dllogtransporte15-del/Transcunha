@@ -1,7 +1,9 @@
 import { supabase } from '../supabase';
 
-export const SUPABASE_TREASURY_CONFIG_ID = 895;
-const LOCAL_STORAGE_KEY = 'transcunha_treasury_management_config_v1';
+export const SUPABASE_TREASURY_CONFIG_ID = 897;
+const LEGACY_LOCAL_STORAGE_KEY = 'transcunha_treasury_management_config_v1';
+const LOCAL_STORAGE_KEY = 'transcunha_treasury_management_config_v2';
+const LOCAL_TREASURY_EVENT = 'transcunha_treasury_config_updated';
 const REALTIME_CHANNEL = 'transcunha_treasury_management_realtime';
 
 export interface TreasuryStatementHistoryEntry {
@@ -130,6 +132,11 @@ const DEFAULT_CONFIG: TreasuryManagementConfig = {
 
 export function getLocalTreasuryConfig(): TreasuryManagementConfig {
   try {
+    // Limpa cache legado (v1) que podia reter saldos fictícios antigos (ex.: R$ 1.090.000,00)
+    try {
+      localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+    } catch {}
+
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<TreasuryManagementConfig>;
@@ -212,6 +219,9 @@ export async function saveTreasuryConfig(config: TreasuryManagementConfig): Prom
 
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(LOCAL_TREASURY_EVENT, { detail: payload }));
+    }
   } catch (err) {
     console.warn('[TreasuryService] Erro ao salvar config local:', err);
   }
@@ -305,8 +315,36 @@ export function subscribeToTreasuryConfig(onUpdate: () => void): () => void {
     )
     .subscribe();
 
+  const handleLocalEvent = () => onUpdate();
+  const handleStorageEvent = (e: StorageEvent) => {
+    if (e.key === LOCAL_STORAGE_KEY) onUpdate();
+  };
+  const handleFocus = () => onUpdate();
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      onUpdate();
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener(LOCAL_TREASURY_EVENT, handleLocalEvent);
+    window.addEventListener('storage', handleStorageEvent);
+    window.addEventListener('focus', handleFocus);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+
   return () => {
     supabase.removeChannel(channel);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(LOCAL_TREASURY_EVENT, handleLocalEvent);
+      window.removeEventListener('storage', handleStorageEvent);
+      window.removeEventListener('focus', handleFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
   };
 }
 

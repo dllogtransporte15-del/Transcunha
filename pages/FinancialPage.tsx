@@ -35,6 +35,11 @@ import {
   type ProjectedBalanceBreakdown,
   type ProjectedBalanceLineItem,
 } from '../components/financial/ProjectedBalanceReportModal';
+import { FinancialAuditLogButton } from '../components/financial/FinancialAuditLogModal';
+import {
+  recordFinancialAuditLog,
+  formatBrlAudit,
+} from '../services/financialAuditLogService';
 
 import { 
   calculateFirstResult, 
@@ -56,6 +61,7 @@ import {
 import {
   fetchRemoteReceivablesState,
   getLocalReceivablesState,
+  notifyReceivablesUpdated,
   subscribeToReceivablesUpdates,
   findReceivableRecord,
   resolveReceivableControlStatus,
@@ -94,6 +100,13 @@ const STORAGE_TRANSACTIONS_KEY = 'transcunha_financial_transactions';
 const STORAGE_ACCOUNTS_KEY = 'transcunha_financial_bank_accounts';
 
 const INITIAL_BANK_ACCOUNTS: BankAccount[] = [];
+const LEGACY_MOCK_TX_IDS = new Set(['tx_pay_folha_1', 'tx_pay_ti_2', 'tx_pay_gr_3']);
+const isLegacyMockFinancialTx = (t?: FinancialTransaction | null): boolean => {
+  if (!t || !t.id) return false;
+  if (LEGACY_MOCK_TX_IDS.has(t.id)) return true;
+  if (t.id.startsWith('tx_pay_ship_') || t.id.startsWith('tx_rec_ship_')) return true;
+  return false;
+};
 
 export const FinancialPage: React.FC<FinancialPageProps> = ({
   shipments,
@@ -172,7 +185,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       fetchTreasuryConfig().then(setTreasuryConfig);
     });
     return unsub;
-  }, [isDemo]);
+  }, [isDemo, activeTab]);
 
   useEffect(() => {
     if (isDemo) return;
@@ -183,6 +196,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         safeSaveLocalStorageJson(STORAGE_CTE_INVOICES_KEY, res.state.invoicesMap || {});
         safeSaveLocalStorageJson(STORAGE_CTE_RECEIVABLES_STATUS_KEY, res.state.statusOverrides || {});
         safeSaveLocalStorageJson(STORAGE_CTE_PAYMENT_DATES_KEY, res.state.paymentDates || {});
+        notifyReceivablesUpdated(res.state);
       }
     });
     const unsub = subscribeToReceivablesUpdates((incoming) => {
@@ -201,7 +215,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     };
   }, [isDemo]);
 
-  // State: Transactions
+  // State: Transactions (apenas lançamentos reais; remove qualquer resíduo mockado legado)
   const [transactions, setTransactions] = useState<FinancialTransaction[]>(() => {
     if (isDemoUser(_currentUser)) return [];
     try {
@@ -209,8 +223,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          // Filtra o Contas a Pagar para manter estritamente embarques já faturados
           return parsed.filter((t: FinancialTransaction) => {
+            if (isLegacyMockFinancialTx(t)) return false;
             if (t.type === 'payable' && shipments && shipments.length > 0) {
               let shipId = t.shipmentId;
               if (!shipId && t.description) {
@@ -234,105 +248,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       console.error('Erro ao ler transações financeiras do localStorage', e);
     }
 
-    // Seed initial financial transactions from existing shipments (apenas embarques já faturados com CT-e)
-    const initialT: FinancialTransaction[] = [];
-    const now = new Date();
-    
-    // Add real shipment-derived receivables & payables (apenas embarques faturados)
-    const faturadoShipments = shipments.filter(s => isShipmentFaturado(s));
-    faturadoShipments.slice(0, 15).forEach((s, idx) => {
-      const cargo = cargos.find(c => c.id === s.cargoId);
-      const client = clients.find(c => c.id === (cargo?.clientId || s.embarcadorId));
-      const clientName = client?.razaoSocial || client?.nomeFantasia || 'Cliente Operacional';
-      const ton = s.shipmentTonnage || 0;
-      const compValue = (cargo?.companyFreightValuePerTon || 0) * ton;
-      const driverValue = s.driverFreightValue || ((cargo?.driverFreightValuePerTon || 0) * ton);
-      const isPaid = idx % 2 === 0;
-
-      // Receivable (Client freight invoice)
-      if (compValue > 0) {
-        initialT.push({
-          id: `tx_rec_ship_${s.id}`,
-          type: 'receivable',
-          description: `Faturamento Frete Embarque ${s.id} - ${clientName}`,
-          amount: compValue,
-          dueDate: new Date(now.getTime() + (idx * 2 - 5) * 86400000).toISOString().split('T')[0],
-          paymentDate: isPaid ? new Date().toISOString().split('T')[0] : undefined,
-          status: isPaid ? FinancialTransactionStatus.Pago : (idx < 3 ? FinancialTransactionStatus.Atrasado : FinancialTransactionStatus.Pendente),
-          category: 'Receita Operacional de Frete',
-          supplierOrClientName: clientName,
-          documentNumber: s.cteNumber || `FAT-${1000 + idx}`,
-          shipmentId: s.id,
-          costCenter: 'Operacional',
-          createdAt: new Date().toISOString()
-        });
-      }
-
-      // Payable (Driver freight payment)
-      if (driverValue > 0) {
-        initialT.push({
-          id: `tx_pay_ship_${s.id}`,
-          type: 'payable',
-          description: `Frete Motorista Embarque ${s.id} - ${s.driverName || 'Motorista Terceiro'}`,
-          amount: driverValue,
-          dueDate: new Date(now.getTime() + (idx * 2 - 4) * 86400000).toISOString().split('T')[0],
-          paymentDate: isPaid ? new Date().toISOString().split('T')[0] : undefined,
-          status: isPaid ? FinancialTransactionStatus.Pago : FinancialTransactionStatus.Pendente,
-          category: 'Custos com Motoristas / Terceiros',
-          supplierOrClientName: s.driverName || 'Motorista Terceiro',
-          documentNumber: `CTE-${s.cteNumber || (2000 + idx)}`,
-          shipmentId: s.id,
-          costCenter: 'Operacional',
-          createdAt: new Date().toISOString()
-        });
-      }
-    });
-
-    // Add baseline overhead costs
-    initialT.push(
-      {
-        id: 'tx_pay_folha_1',
-        type: 'payable',
-        description: 'Folha de Pagamento Salarial e Encargos - Equipe Operacional',
-        amount: 34500.00,
-        dueDate: new Date(now.getFullYear(), now.getMonth(), 5).toISOString().split('T')[0],
-        paymentDate: new Date(now.getFullYear(), now.getMonth(), 5).toISOString().split('T')[0],
-        status: FinancialTransactionStatus.Pago,
-        category: 'Despesas com Pessoal / Salários',
-        supplierOrClientName: 'Colaboradores Transcunha',
-        documentNumber: 'FOLHA-01',
-        costCenter: 'Operacional',
-        createdAt: new Date().toISOString()
-      },
-      {
-        id: 'tx_pay_ti_2',
-        type: 'payable',
-        description: 'Sistemas TMS, Rastreamento e Infraestrutura em Nuvem',
-        amount: 4200.00,
-        dueDate: new Date(now.getFullYear(), now.getMonth(), 15).toISOString().split('T')[0],
-        status: FinancialTransactionStatus.Pendente,
-        category: 'Tecnologia / Sistemas TMS',
-        supplierOrClientName: 'Provedores de Tecnologia & Nuvem',
-        documentNumber: 'NF-8921',
-        costCenter: 'Administrativo',
-        createdAt: new Date().toISOString()
-      },
-      {
-        id: 'tx_pay_gr_3',
-        type: 'payable',
-        description: 'Mensalidade Gerenciamento de Risco e Consultas ANTT/Seguradora',
-        amount: 6850.00,
-        dueDate: new Date(now.getFullYear(), now.getMonth(), 20).toISOString().split('T')[0],
-        status: FinancialTransactionStatus.Pendente,
-        category: 'Seguros e Gerenciamento de Risco',
-        supplierOrClientName: 'Buonny / Brasil Risk',
-        documentNumber: 'FAT-9901',
-        costCenter: 'Operacional',
-        createdAt: new Date().toISOString()
-      }
-    );
-
-    return initialT;
+    return [];
   });
 
   // Notificação automática para perfil Demonstração ao acessar o módulo Financeiro
@@ -397,7 +313,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             });
 
             for (const t of sortedRemote) {
-              if (!t || !t.id || remoteById.has(t.id)) continue;
+              if (!t || !t.id || isLegacyMockFinancialTx(t) || remoteById.has(t.id)) continue;
               const sig = txSignature(t);
               const existing = remoteBySig.get(sig);
               if (existing) {
@@ -416,7 +332,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             // Mantém transações locais que ainda não estejam na nuvem (nem por ID nem por assinatura idêntica)
             const merged = [...dedupedRemote];
             prev.forEach(p => {
-              if (!p || !p.id) return;
+              if (!p || !p.id || isLegacyMockFinancialTx(p)) return;
               if (remoteById.has(p.id)) return;
               if (remoteBySig.has(txSignature(p))) return;
               merged.push(p);
@@ -469,6 +385,17 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
         console.warn('[FinancialPage] Erro ao persistir transação na nuvem:', err);
       });
     }
+
+    const auditMod = newTx.type === 'receivable' ? 'receivables' : 'payables';
+    recordFinancialAuditLog({
+      module: auditMod,
+      action: 'create',
+      user: _currentUser,
+      entityLabel: newTx.documentNumber || newTx.category || newTx.id,
+      fieldName: newTx.type === 'receivable' ? 'Lançamento a Receber' : 'Lançamento a Pagar',
+      newValue: formatBrlAudit(newTx.amount),
+      description: `Criou lançamento ${newTx.type === 'receivable' ? 'a receber' : 'a pagar'}: "${newTx.description}" (${newTx.category}) — ${formatBrlAudit(newTx.amount)} • Vencimento: ${newTx.dueDate || '-'}.`,
+    });
   };
 
   const handleUpdateStatus = (id: string, status: FinancialTransactionStatus) => {
@@ -476,7 +403,10 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       showToast('Acesso restrito: alterações financeiras não são permitidas no perfil Demonstração.', 'warning');
       return;
     }
-    const paymentDate = status === FinancialTransactionStatus.Pago ? new Date().toISOString().split('T')[0] : undefined;
+    const existing = transactions.find(t => t.id === id);
+    const paymentDate = status === FinancialTransactionStatus.Pago || status === FinancialTransactionStatus.Recebido
+      ? new Date().toISOString().split('T')[0]
+      : undefined;
     setTransactions(prev => prev.map(t => {
       if (t.id === id) {
         return {
@@ -492,6 +422,20 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     taxTransactionService.updateTaxTransaction(id, { status, paymentDate }).catch(err => {
       console.warn('[FinancialPage] Erro ao atualizar status na nuvem:', err);
     });
+
+    if (existing) {
+      const isPaidAction = status === FinancialTransactionStatus.Pago || status === FinancialTransactionStatus.Recebido;
+      recordFinancialAuditLog({
+        module: existing.type === 'receivable' ? 'receivables' : 'payables',
+        action: isPaidAction ? 'payment' : 'reopen',
+        user: _currentUser,
+        entityLabel: existing.documentNumber || existing.description || existing.id,
+        fieldName: 'Status',
+        previousValue: String(existing.status),
+        newValue: String(status),
+        description: `${isPaidAction ? 'Deu baixa em' : 'Reabriu'} "${existing.description}" (${formatBrlAudit(existing.amount)}): ${existing.status} → ${status}.`,
+      });
+    }
   };
 
   const handleUpdateTransaction = (id: string, updates: Partial<FinancialTransaction>) => {
@@ -499,6 +443,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       showToast('Acesso restrito: alterações financeiras não são permitidas no perfil Demonstração.', 'warning');
       return;
     }
+    const existing = transactions.find(t => t.id === id);
     setTransactions(prev => prev.map(t => {
       if (t.id === id) {
         return {
@@ -513,6 +458,37 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     taxTransactionService.updateTaxTransaction(id, updates).catch(err => {
       console.warn('[FinancialPage] Erro ao atualizar transação na nuvem:', err);
     });
+
+    if (existing) {
+      const changedFields: string[] = [];
+      if (updates.status !== undefined && updates.status !== existing.status) changedFields.push(`Status: ${existing.status} → ${updates.status}`);
+      if (updates.amount !== undefined && updates.amount !== existing.amount) changedFields.push(`Valor: ${formatBrlAudit(existing.amount)} → ${formatBrlAudit(updates.amount)}`);
+      if (updates.dueDate !== undefined && updates.dueDate !== existing.dueDate) changedFields.push(`Vencimento: ${existing.dueDate || '-'} → ${updates.dueDate}`);
+      if (updates.description !== undefined && updates.description !== existing.description) changedFields.push(`Descrição alterada`);
+      if (updates.isReconciled !== undefined && updates.isReconciled !== existing.isReconciled) {
+        changedFields.push(updates.isReconciled ? 'Conciliado com OFX' : 'Desconciliado do OFX');
+      }
+      const isReconcileOp = updates.isReconciled !== undefined && updates.isReconciled !== existing.isReconciled;
+      const isPaymentOp =
+        updates.status !== undefined &&
+        updates.status !== existing.status &&
+        (updates.status === FinancialTransactionStatus.Pago || updates.status === FinancialTransactionStatus.Recebido);
+      const isReopenOp =
+        updates.status !== undefined &&
+        updates.status !== existing.status &&
+        (existing.status === FinancialTransactionStatus.Pago || existing.status === FinancialTransactionStatus.Recebido);
+
+      recordFinancialAuditLog({
+        module: isReconcileOp ? 'control-banking' : (existing.type === 'receivable' ? 'receivables' : 'payables'),
+        action: isReconcileOp ? 'reconcile' : isPaymentOp ? 'payment' : isReopenOp ? 'reopen' : 'update',
+        user: _currentUser,
+        entityLabel: existing.documentNumber || existing.description || existing.id,
+        fieldName: changedFields.length === 1 ? changedFields[0].split(':')[0] : 'Lançamento',
+        previousValue: updates.amount !== undefined && updates.amount !== existing.amount ? formatBrlAudit(existing.amount) : (updates.status !== undefined && updates.status !== existing.status ? String(existing.status) : undefined),
+        newValue: updates.amount !== undefined && updates.amount !== existing.amount ? formatBrlAudit(updates.amount) : (updates.status !== undefined && updates.status !== existing.status ? String(updates.status) : undefined),
+        description: `Atualizou "${existing.description}"${changedFields.length > 0 ? ` (${changedFields.join(' | ')})` : ''}.`,
+      });
+    }
   };
 
   const handleDeleteTransaction = (id: string) => {
@@ -520,12 +496,25 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       showToast('Acesso restrito: alterações financeiras não são permitidas no perfil Demonstração.', 'warning');
       return;
     }
+    const existing = transactions.find(t => t.id === id);
     setTransactions(prev => prev.filter(t => t.id !== id));
 
     // Exclui na nuvem Supabase e propaga para todos os usuários
     taxTransactionService.deleteTaxTransaction(id).catch(err => {
       console.warn('[FinancialPage] Erro ao excluir transação na nuvem:', err);
     });
+
+    if (existing) {
+      recordFinancialAuditLog({
+        module: existing.type === 'receivable' ? 'receivables' : 'payables',
+        action: 'delete',
+        user: _currentUser,
+        entityLabel: existing.documentNumber || existing.description || existing.id,
+        fieldName: 'Lançamento',
+        previousValue: formatBrlAudit(existing.amount),
+        description: `Excluiu lançamento ${existing.type === 'receivable' ? 'a receber' : 'a pagar'}: "${existing.description}" (${formatBrlAudit(existing.amount)}).`,
+      });
+    }
   };
 
   const handleAddBankAccount = (acc: Omit<BankAccount, 'id' | 'createdAt'>) => {
@@ -539,6 +528,15 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       createdAt: new Date().toISOString()
     };
     setBankAccounts(prev => [...prev, newAcc]);
+    recordFinancialAuditLog({
+      module: 'control-banking',
+      action: 'create',
+      user: _currentUser,
+      entityLabel: newAcc.bankName,
+      fieldName: 'Conta Bancária',
+      newValue: formatBrlAudit(newAcc.currentBalance),
+      description: `Cadastrou conta bancária "${newAcc.bankName}" (Ag: ${newAcc.agency || '-'} / Conta: ${newAcc.accountNumber || '-'}) com saldo inicial ${formatBrlAudit(newAcc.currentBalance)}.`,
+    });
   };
 
   const handleUpdateAccountBalance = (id: string, newBalance: number) => {
@@ -546,7 +544,20 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       showToast('Acesso restrito: alterações financeiras não são permitidas no perfil Demonstração.', 'warning');
       return;
     }
+    const existing = bankAccounts.find(a => a.id === id);
     setBankAccounts(prev => prev.map(a => a.id === id ? { ...a, currentBalance: newBalance } : a));
+    if (existing) {
+      recordFinancialAuditLog({
+        module: 'control-banking',
+        action: 'update',
+        user: _currentUser,
+        entityLabel: existing.bankName,
+        fieldName: 'Saldo Bancário',
+        previousValue: formatBrlAudit(existing.currentBalance),
+        newValue: formatBrlAudit(newBalance),
+        description: `Atualizou saldo da conta "${existing.bankName}" de ${formatBrlAudit(existing.currentBalance)} para ${formatBrlAudit(newBalance)}.`,
+      });
+    }
   };
 
   // Dados efetivos: no perfil Demonstração, oculta históricos e registros particulares da empresa mantendo todas as funções visíveis
@@ -634,8 +645,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     const treasuryBankTotal = treasuryBanks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
     const activeLegacyBanks = isDemo ? [] : bankAccounts.filter(a => a.active);
     const legacyBankTotal = activeLegacyBanks.reduce((sum, a) => sum + (Number(a.currentBalance) || 0), 0);
-    const useTreasuryBanks = treasuryBankTotal !== 0 || treasuryBanks.length > 0;
-    const totalBankBalance = treasuryBankTotal !== 0 ? treasuryBankTotal : legacyBankTotal;
+    const useTreasuryBanks = treasuryBanks.length > 0;
+    const totalBankBalance = useTreasuryBanks ? treasuryBankTotal : legacyBankTotal;
 
     if (useTreasuryBanks && treasuryBanks.length > 0) {
       for (const b of treasuryBanks) {
@@ -643,7 +654,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           id: `bank_${b.id}`,
           group: 'bank',
           category: 'Conta Bancária (Tesouraria)',
-          document: b.bankName || b.name,
+          document: b.name,
           party: b.name,
           description: b.lastStatementDate ? `Último extrato: ${b.lastStatementDate}` : 'Saldo configurado em Tesouraria',
           date: b.lastStatementDate || todayYmd,
@@ -653,12 +664,13 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       }
     } else {
       for (const a of activeLegacyBanks) {
+        const legacyLabel = a.bankName || (a as any).name || a.accountNumber || 'Conta Bancária';
         bankItems.push({
           id: `bank_${a.id}`,
           group: 'bank',
           category: 'Conta Bancária',
-          document: a.bankName || a.name,
-          party: a.name,
+          document: legacyLabel,
+          party: legacyLabel,
           description: a.accountNumber ? `Ag ${a.agency || '-'} / CC ${a.accountNumber}` : 'Conta bancária',
           date: todayYmd,
           status: 'Ativa',
@@ -687,6 +699,19 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     let billedCompanyFreightReceivable = 0;
     let receivedCompanyFreight = 0;
     let futureReceivablesOutsidePeriod = 0;
+    // Vencidos acumulados (inclui títulos vencidos de períodos/anos anteriores ainda em aberto até o fim do período selecionado)
+    let overdueReceivablesTotal = 0;
+    let overdueReceivablesCount = 0;
+    let overduePriorYearsTotal = 0;
+    let overduePriorYearsCount = 0;
+    const overduePriorYearsTitles: Array<{
+      id: string;
+      invoiceNumber: string;
+      clientName: string;
+      dueDate: string;
+      amount: number;
+      ctes: string[];
+    }> = [];
     const countedGroupedIds = new Set<string>();
     const coveredShipmentIds = new Set<string>();
     const coveredCteClientPairs: Array<{ cte: string; clientName?: string; clientCnpj?: string }> = [];
@@ -746,6 +771,23 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           });
         }
       } else {
+        // Vencidos acumulados: inclui sempre títulos vencidos ainda em aberto (inclusive de anos anteriores) até o fim do período
+        if (controlStatus === 'VENCIDO' && (!summaryDateRange.endDate || !refDate || refDate <= summaryDateRange.endDate)) {
+          overdueReceivablesTotal += amt;
+          overdueReceivablesCount += 1;
+          if (summaryDateRange.startDate && refDate && refDate < summaryDateRange.startDate && (!issueYmd || issueYmd < summaryDateRange.startDate)) {
+            overduePriorYearsTotal += amt;
+            overduePriorYearsCount += 1;
+            overduePriorYearsTitles.push({
+              id: grpId,
+              invoiceNumber: rec.invoiceNumber || grpId,
+              clientName: rec.clientName || 'Cliente',
+              dueDate: refDate,
+              amount: Number(amt.toFixed(2)),
+              ctes: recCtes,
+            });
+          }
+        }
         // Consistente com Contas a Receber e o Relatório Analítico do Atua (Movimento >= 01/01):
         // inclui títulos em aberto cujo vencimento OU emissão/movimento esteja dentro do período filtrado.
         if (isInSummaryRange(refDate) || (issueYmd && isInSummaryRange(issueYmd))) {
@@ -781,6 +823,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     // 1B. CT-es de Embarques não cobertos por título pai 1:N + 2A. Fretes de Motoristas
     let driverFreightPayable = 0;
     let driverFreightPaid = 0;
+    const countedDriverShipmentIds = new Set<string>();
 
     for (const s of shipments) {
       if (s.status === ShipmentStatus.Cancelado) continue;
@@ -856,6 +899,22 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             });
           }
         } else {
+          if (controlStatus === 'VENCIDO' && (!summaryDateRange.endDate || !refDate || refDate <= summaryDateRange.endDate)) {
+            overdueReceivablesTotal += amt;
+            overdueReceivablesCount += 1;
+            if (summaryDateRange.startDate && refDate && refDate < summaryDateRange.startDate && (!sDate || sDate < summaryDateRange.startDate)) {
+              overduePriorYearsTotal += amt;
+              overduePriorYearsCount += 1;
+              overduePriorYearsTitles.push({
+                id: `cte_${s.id}`,
+                invoiceNumber: recRecord?.invoiceNumber || `CT-e ${cteVal}`,
+                clientName,
+                dueDate: refDate,
+                amount: Number(amt.toFixed(2)),
+                ctes: normCtes,
+              });
+            }
+          }
           if (isInSummaryRange(refDate) || (sDate && isInSummaryRange(sDate))) {
             billedCompanyFreightReceivable += amt;
             receivableItems.push({
@@ -901,6 +960,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       const driverFreightTotal = Number((driverFreightBase + offSystemDriverPaid).toFixed(2));
 
       if (driverFreightTotal <= 0) continue;
+      countedDriverShipmentIds.add(s.id);
 
       const docs: any = s.documents || {};
       const hasDoc = (val: any) => Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim() !== '');
@@ -983,6 +1043,25 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
       if (amt <= 0) continue;
       const isPaidTx = t.status === FinancialTransactionStatus.Pago || t.status === FinancialTransactionStatus.Recebido;
       const dt = isPaidTx ? (t.paymentDate || t.dueDate || t.createdAt) : (t.dueDate || t.paymentDate || t.createdAt);
+      const dtYmd = dt ? (parseDateToYmd(dt) || String(dt).slice(0, 10)) : '';
+
+      if (!isPaidTx && dtYmd && dtYmd < todayYmd && (!summaryDateRange.endDate || dtYmd <= summaryDateRange.endDate)) {
+        overdueReceivablesTotal += amt;
+        overdueReceivablesCount += 1;
+        if (summaryDateRange.startDate && dtYmd < summaryDateRange.startDate) {
+          overduePriorYearsTotal += amt;
+          overduePriorYearsCount += 1;
+          overduePriorYearsTitles.push({
+            id: `man_${t.id}`,
+            invoiceNumber: t.documentNumber || 'Avulso',
+            clientName: t.supplierOrClientName || 'Cliente',
+            dueDate: dtYmd,
+            amount: Number(amt.toFixed(2)),
+            ctes: [],
+          });
+        }
+      }
+
       if (!isInSummaryRange(dt)) continue;
 
       if (isPaidTx) {
@@ -1021,7 +1100,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     let manualAndTaxPayables = 0;
     let manualAndTaxPaid = 0;
     for (const t of transactions) {
-      if (t.type !== 'payable' || t.id.startsWith('tx_pay_ship_') || t.status === FinancialTransactionStatus.Cancelado) continue;
+      if (t.type !== 'payable' || isLegacyMockFinancialTx(t) || t.status === FinancialTransactionStatus.Cancelado) continue;
+      if (t.shipmentId && countedDriverShipmentIds.has(t.shipmentId)) continue;
       const amt = Number(t.amount) || 0;
       if (amt <= 0) continue;
       const isPaidTx = t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl);
@@ -1070,7 +1150,9 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     let paidInvoices = 0;
     for (const inv of invoices) {
       if (!inv || inv.status === 'Cancelado' || inv.status === 'Somente Volume') continue;
-      const amt = Number(inv.payableAmount ?? inv.totalAmount) || 0;
+      const amt = (inv.payableAmount !== undefined && Number(inv.payableAmount) > 0)
+        ? Number(inv.payableAmount)
+        : (Number(inv.totalAmount) || 0);
       if (amt <= 0) continue;
       const isPaidInv = inv.status === 'Pago' || Boolean((inv as any).receiptFileUrl);
       const dt = isPaidInv
@@ -1109,7 +1191,19 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
 
     // 2D. Folha de Pagamento e Vales
     let payrollPayable = 0;
+    let payrollPayableFuture = 0;
+    let payrollPayableOverdue = 0;
+    let payrollPayableOverdueCount = 0;
     let payrollPaid = 0;
+    const addPayrollOpen = (val: number, dueDateYmd: string) => {
+      payrollPayable += val;
+      if (dueDateYmd && dueDateYmd < todayYmd) {
+        payrollPayableOverdue += val;
+        payrollPayableOverdueCount += 1;
+      } else {
+        payrollPayableFuture += val;
+      }
+    };
     try {
       const readJson = (key: string, fallback: any) => {
         const raw = localStorage.getItem(key);
@@ -1158,7 +1252,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               amount: val,
             });
           } else {
-            payrollPayable += val;
+            const pDate = `${refMonthKey}-05`;
+            addPayrollOpen(val, pDate);
             payableItems.push({
               id: `pay_pay_${key}_${userId}`,
               group: 'payable',
@@ -1166,8 +1261,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               document: `Ref ${refMonthKey}`,
               party: uName,
               description: label,
-              date: `${refMonthKey}-05`,
-              status: 'Pendente',
+              date: pDate,
+              status: pDate < todayYmd ? 'Vencido' : 'Pendente',
               amount: val,
             });
           }
@@ -1217,7 +1312,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               if (inst.isSettled || (item.userId && isUserPayrollPaid(item.userId, mk))) {
                 payrollPaid += val;
               } else {
-                payrollPayable += val;
+                const instDate = `${mk}-05`;
+                addPayrollOpen(val, instDate);
                 payableItems.push({
                   id: `pay_vale_${item.id}_${inst.installmentNumber}`,
                   group: 'payable',
@@ -1225,8 +1321,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                   document: `Parc ${inst.installmentNumber}/${inst.totalInstallments}`,
                   party: uName,
                   description: item.description || 'Vale Salarial',
-                  date: `${mk}-05`,
-                  status: 'Pendente',
+                  date: instDate,
+                  status: instDate < todayYmd ? 'Vencido' : 'Pendente',
                   amount: val,
                 });
               }
@@ -1239,7 +1335,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             if (item.userId && isUserPayrollPaid(item.userId, mk)) {
               payrollPaid += val;
             } else {
-              payrollPayable += val;
+              const valeDate = (item.issueDate ? String(item.issueDate).slice(0, 10) : '') || `${mk}-05`;
+              addPayrollOpen(val, valeDate);
               payableItems.push({
                 id: `pay_vale_${item.id || mk}`,
                 group: 'payable',
@@ -1247,8 +1344,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 document: `Vale ${mk}`,
                 party: uName,
                 description: item.description || 'Vale Salarial',
-                date: item.issueDate || `${mk}-05`,
-                status: 'Pendente',
+                date: valeDate,
+                status: valeDate < todayYmd ? 'Vencido' : 'Pendente',
                 amount: val,
               });
             }
@@ -1261,6 +1358,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     const totalPaid = Number((driverFreightPaid + manualAndTaxPaid + paidInvoices + payrollPaid).toFixed(2));
     const roundedPendingReceivables = Number(pendingReceivables.toFixed(2));
     const roundedTotalReceived = Number(totalReceived.toFixed(2));
+    const overdueReceivables = Number(overdueReceivablesTotal.toFixed(2));
     const projectedCashBalance = Number((totalBankBalance + roundedPendingReceivables - pendingPayables).toFixed(2));
     const realizedCashFlow = Number((roundedTotalReceived - totalPaid).toFixed(2));
 
@@ -1305,9 +1403,24 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     return {
       totalBankBalance,
       pendingReceivables: roundedPendingReceivables,
+      overdueReceivables,
+      overdueReceivablesCount,
+      overdueSummary: {
+        amount: overdueReceivables,
+        count: overdueReceivablesCount,
+        priorYearsAmount: Number(overduePriorYearsTotal.toFixed(2)),
+        priorYearsCount: overduePriorYearsCount,
+        priorYearsTitles: overduePriorYearsTitles.sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+      },
       totalReceived: roundedTotalReceived,
       pendingPayables,
       totalPaid,
+      payablesPayrollSummary: {
+        pendingFuture: Number(payrollPayableFuture.toFixed(2)),
+        overdue: Number(payrollPayableOverdue.toFixed(2)),
+        overdueCount: payrollPayableOverdueCount,
+        paid: Number(payrollPaid.toFixed(2)),
+      },
       projectedCashBalance,
       breakdown,
     };
@@ -1416,9 +1529,18 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 <DollarSign className="w-8 h-8 text-white" />
               </div>
               <div>
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white flex items-center gap-2">
-                  Módulo Financeiro & Controladoria
-                </h1>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white flex items-center gap-2">
+                    Módulo Financeiro & Controladoria
+                  </h1>
+                  {!isDemo && (
+                    <FinancialAuditLogButton
+                      module="all"
+                      users={effectiveUsers}
+                      variant="header"
+                    />
+                  )}
+                </div>
                 <p className="text-sm text-slate-300 mt-0.5">
                   Gestão integrada de contas a pagar, receber, conciliação OFX, DREs em 3 níveis e auditoria de embarques.
                 </p>
@@ -1441,74 +1563,93 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               endDate={summaryDateRange.endDate}
             />
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-white/5 border border-white/10 rounded-2xl p-2 backdrop-blur-md">
+            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2 bg-white/5 border border-white/10 rounded-2xl p-2 backdrop-blur-md">
             <button
               type="button"
               onClick={() => handleTabChange('control-banking')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Controladoria Bancária"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 Saldo Bancário
               </span>
-              <span className="text-base sm:text-lg font-black text-emerald-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-emerald-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalBankBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('receivables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Contas a Receber"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-sky-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                 A Receber
               </span>
-              <span className="text-base sm:text-lg font-black text-sky-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-sky-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('receivables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              title="Soma dos títulos vencidos em aberto em Contas a Receber"
+            >
+              <span className="text-[11px] font-semibold text-slate-400 group-hover:text-red-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                Vencidos
+              </span>
+              <span className="text-base sm:text-lg font-black text-red-400 block mt-0.5 whitespace-nowrap">
+                {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.overdueReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </span>
+              {!isDemo && (
+                <span className="text-[10px] font-bold text-red-300/80 block mt-0.5">
+                  {summaryKpis.overdueReceivablesCount} título{summaryKpis.overdueReceivablesCount === 1 ? '' : 's'}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('receivables')}
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Recebidos em Contas a Receber"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-teal-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
                 Recebido
               </span>
-              <span className="text-base sm:text-lg font-black text-teal-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-teal-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalReceived.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Contas a Pagar"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-rose-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
                 A Pagar
               </span>
-              <span className="text-base sm:text-lg font-black text-rose-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-rose-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.pendingPayables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Pagos em Contas a Pagar"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-orange-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-orange-400" />
                 Pago
               </span>
-              <span className="text-base sm:text-lg font-black text-orange-400 block mt-0.5">
+              <span className="text-base sm:text-lg font-black text-orange-400 block mt-0.5 whitespace-nowrap">
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.totalPaid.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
             </button>
@@ -1517,7 +1658,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               onClick={() => {
                 if (!isDemo) setIsProjectedReportOpen(true);
               }}
-              className="text-left px-3.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="text-left px-3 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Relatório Analítico do Saldo Projetado (composição detalhada + PDF/Excel)"
             >
               <span className="text-[11px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center justify-between gap-1 uppercase tracking-wider transition-colors">
@@ -1527,11 +1668,11 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 </span>
                 <FileText className="w-3 h-3 text-amber-300/80 group-hover:text-amber-200 shrink-0" />
               </span>
-              <span className={`text-base sm:text-lg font-black block mt-0.5 ${summaryKpis.projectedCashBalance < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
+              <span className={`text-base sm:text-lg font-black block mt-0.5 whitespace-nowrap ${summaryKpis.projectedCashBalance < 0 ? 'text-rose-400' : 'text-amber-400'}`}>
                 {isDemo ? 'R$ ••••••' : `R$ ${summaryKpis.projectedCashBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
               </span>
               {!isDemo && (
-                <span className="text-[10px] font-bold text-amber-300/80 group-hover:text-amber-200 flex items-center gap-1 mt-0.5">
+                <span className="text-[10px] font-bold text-amber-300/80 group-hover:text-amber-200 flex items-center gap-1 mt-0.5 whitespace-nowrap">
                   Ver Relatório Analítico →
                 </span>
               )}
@@ -1607,6 +1748,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             branches={effectiveBranches}
             currentUser={_currentUser}
             initialSection={urlTab === 'invoices' ? 'invoices' : 'all'}
+            sharedPayablesPayroll={summaryKpis.payablesPayrollSummary}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
             sharedCustomEndDate={summaryCustomEnd}
@@ -1625,6 +1767,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             cargos={effectiveCargos}
             clients={effectiveClients}
             users={effectiveUsers}
+            branches={effectiveBranches}
             currentUser={_currentUser}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
@@ -1664,6 +1807,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             users={effectiveUsers}
             branches={effectiveBranches}
             stays={effectiveStays}
+            currentUser={_currentUser}
             onUpdateShipmentData={onUpdateShipmentData}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
@@ -1680,6 +1824,8 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             shipments={effectiveShipments}
             cargos={effectiveCargos}
             transactions={effectiveTransactions}
+            users={effectiveUsers}
+            currentUser={_currentUser}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
             sharedCustomEndDate={summaryCustomEnd}
@@ -1704,6 +1850,9 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             stays={effectiveStays}
             onUpdateShipmentData={onUpdateShipmentData}
             onNavigateToFiscal={() => handleTabChange('control-fiscal')}
+            onNavigateToReceivables={() => handleTabChange('receivables')}
+            sharedReceivablesState={receivablesState}
+            sharedOverdueSummary={summaryKpis.overdueSummary}
             sharedPeriodFilter={summaryPeriod}
             sharedCustomStartDate={summaryCustomStart}
             sharedCustomEndDate={summaryCustomEnd}
@@ -1717,6 +1866,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
           <ControlFiscalTab
             branches={effectiveBranches}
             clients={effectiveClients}
+            users={effectiveUsers}
             currentUser={_currentUser}
           />
         )}
@@ -1729,6 +1879,7 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             initialSubTab={activeTab === 'ofx' ? 'ofx' : 'accounts'}
             canAccessOfx={canAccessOfx}
             transactions={effectiveTransactions}
+            users={effectiveUsers}
             currentUser={_currentUser}
             onUpdateTransaction={handleUpdateTransaction}
             onAddTransaction={handleAddTransaction}

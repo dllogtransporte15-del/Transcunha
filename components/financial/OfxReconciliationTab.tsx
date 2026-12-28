@@ -18,6 +18,7 @@ import {
 } from '../../utils/ofxMatching';
 import { financialInvoiceService } from '../../services/financialInvoiceService';
 import { canUnreconcileTransaction, isDemoUser } from '../../auth';
+import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
 import { 
   UploadCloud, 
   CheckCircle2, 
@@ -201,6 +202,15 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
         setSplitSelectedOfxId(null);
         setSplitSelectedSysId(null);
         setViewMode('matches');
+        recordFinancialAuditLog({
+          module: 'control-banking',
+          action: 'import',
+          user: currentUser,
+          entityLabel: file.name,
+          fieldName: 'Extrato OFX',
+          newValue: `${parsed.transactions.length} lançamentos`,
+          description: `Importou extrato OFX "${file.name}" (${log.bankAccountId} • ${parsed.transactions.length} transações no período ${log.startDate || '-'} a ${log.endDate || '-'}).`,
+        });
       } catch (err) {
         console.error('Erro ao ler arquivo OFX:', err);
         alert('Não foi possível processar o arquivo OFX selecionado. Verifique a formatação do extrato bancário.');
@@ -438,6 +448,15 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
       if (onReconcileTransaction) {
         onReconcileTransaction(ofxTrn.id);
       }
+      recordFinancialAuditLog({
+        module: 'control-banking',
+        action: 'reconcile',
+        user: currentUser,
+        entityLabel: systemItem.docNumber || systemItem.entityName,
+        fieldName: 'Conciliação OFX',
+        newValue: formatBrlAudit(Math.abs(ofxTrn.amount)),
+        description: `Conciliou lançamento OFX "${ofxTrn.description}" (${formatBrlAudit(Math.abs(ofxTrn.amount))} • ${ofxTrn.date}) com "${systemItem.docNumber} — ${systemItem.entityName}".`,
+      });
     } catch (err) {
       console.error('Erro ao conciliar par:', err);
       alert('Erro ao registrar conciliação.');
@@ -533,6 +552,16 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
       setUnreconcileModalOpen(false);
       setUnreconcileTarget(null);
       setUnreconcileReason('');
+      recordFinancialAuditLog({
+        module: 'control-banking',
+        action: 'reopen',
+        user: currentUser,
+        entityLabel: sys?.docNumber || trn?.description || 'Lançamento OFX',
+        fieldName: 'Desconciliação OFX',
+        previousValue: 'Conciliado',
+        newValue: 'Desconciliado',
+        description: `Desconciliou "${sys?.docNumber || trn?.description || 'lançamento'}" — Justificativa: "${unreconcileReason.trim()}".`,
+      });
       alert('Lançamento desconciliado com sucesso. A trava contábil foi removida.');
     } catch (err) {
       console.error('Erro ao desconciliar:', err);

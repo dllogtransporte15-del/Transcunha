@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import type { ThirdLevelFinancialResult } from '../../utils/financialCalculations';
 import { calculateFirstResult, calculateSecondResult, calculateThirdResult } from '../../utils/financialCalculations';
-import type { Shipment, Cargo, FinancialTransaction } from '../../types';
+import type { Shipment, Cargo, FinancialTransaction, User } from '../../types';
 import { ShipmentStatus } from '../../types';
 import { getStandardPeriodRange, getShipmentEffectiveDate, parseDateToYmd, StandardPeriodFilter, toLocalYmd } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
 import { Target, TrendingUp, BarChart3, ArrowUpRight, ArrowDownLeft, ShieldCheck, CalendarClock } from 'lucide-react';
 
 interface ThirdResultTabProps {
@@ -12,6 +13,8 @@ interface ThirdResultTabProps {
   shipments?: Shipment[];
   cargos?: Cargo[];
   transactions?: FinancialTransaction[];
+  users?: User[];
+  currentUser?: User | null;
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
   sharedCustomEndDate?: string;
@@ -25,6 +28,7 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
   shipments = [],
   cargos = [],
   transactions = [],
+  users = [],
   sharedPeriodFilter,
   sharedCustomStartDate,
   sharedCustomEndDate,
@@ -97,9 +101,12 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
       <div className="bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-950 p-6 rounded-3xl text-white shadow-xl">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <span className="text-xs uppercase font-bold tracking-widest text-emerald-400">
-              Visão Estratégica, EBITDA & Projeções
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs uppercase font-bold tracking-widest text-emerald-400">
+                Visão Estratégica, EBITDA & Projeções
+              </span>
+              <FinancialAuditLogButton module="result-3" users={users} variant="header" />
+            </div>
             <h2 className="text-2xl font-black mt-1">3º Resultado Financeiro</h2>
             <p className="text-sm text-emerald-200/90 mt-1 max-w-2xl">
               Resultado Líquido Final da empresa após receitas e despesas financeiras, margens estratégicas de lucro e projeções de fluxo de caixa futuro.

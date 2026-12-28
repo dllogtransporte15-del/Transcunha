@@ -25,7 +25,7 @@ import MultiSelectDropdown from '../MultiSelectDropdown';
 import AttachmentModal from '../AttachmentModal';
 import { isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { openDocumentInNewTab } from '../../utils/documentViewer';
-import { getShipmentCte, getShipmentEffectiveDate, isCteApplicableForStatus, isStayForShipment, hasCteAttached, normalizeWeightTonnage } from '../../utils';
+import { getShipmentCte, getShipmentCteCount, getShipmentEffectiveDate, isCteApplicableForStatus, isStayForShipment, hasCteAttached, normalizeWeightTonnage } from '../../utils';
 import CteCostAutomationPanel from '../CteCostAutomationPanel';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { addPdfLogo } from '../../utils/pdfGenerator';
@@ -558,6 +558,7 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
   // Totais Gerais
   const totals = useMemo(() => {
     const totalShipments = enrichedRows.length;
+    const totalCtes = enrichedRows.reduce((acc, r) => acc + Math.max(1, getShipmentCteCount(r.shipment)), 0);
     const sumWeight = enrichedRows.reduce((acc, r) => acc + (r.weight || 0), 0);
     const sumCompanyFreight = enrichedRows.reduce((acc, r) => acc + r.companyFreight, 0);
     const sumDriverFreight = enrichedRows.reduce((acc, r) => acc + r.driverFreight, 0);
@@ -582,6 +583,7 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
 
     return {
       totalShipments,
+      totalCtes,
       sumWeight,
       sumCompanyFreight,
       sumDriverFreight,
@@ -1142,17 +1144,20 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
         )}
 
         {/* Total de Embarques & OCR */}
-        <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs relative overflow-hidden">
+        <div
+          className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs relative overflow-hidden"
+          title={`${totals.totalCtes} CT-es ativos em ${totals.totalShipments} embarques`}
+        >
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-              Embarques Filtrados
+              CT-es / Embarques
             </span>
             <div className="p-1 rounded-md bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400">
               <Sparkles className="w-3.5 h-3.5" />
             </div>
           </div>
           <p className="text-base sm:text-lg font-mono font-black text-gray-900 dark:text-white">
-            {totals.totalShipments} <span className="text-[11px] font-normal text-gray-500">emb.</span>
+            {totals.totalCtes} <span className="text-[11px] font-normal text-gray-500">CT-es{totals.totalCtes !== totals.totalShipments ? ` (${totals.totalShipments} emb.)` : ''}</span>
           </p>
           <p className="text-[10px] text-indigo-600 dark:text-indigo-400 mt-0.5 font-semibold">
             {totals.countOcr} com comprovante OCR

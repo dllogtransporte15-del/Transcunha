@@ -81,6 +81,8 @@ import {
   Download,
 } from 'lucide-react';
 import { BankStatementSyncCard } from './BankStatementSyncCard';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
 import {
   generateTreasuryAuditDrawerPdf,
   generateExecutiveResultSectionsPdf,
@@ -148,6 +150,7 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
   users = [],
   branches = [],
   stays = [],
+  currentUser,
   sharedPeriodFilter,
   sharedCustomStartDate,
   sharedCustomEndDate,
@@ -280,6 +283,7 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
   const commitEditLabel = (key: string) => {
     const trimmed = editingLabelValue.trim();
+    const prevVal = config.cardLabels?.[key] || config.bankAccounts.find(b => b.id === key)?.name || config.creditLimits.find(l => l.id === key)?.name || key;
     const nextLabels = { ...(config.cardLabels || {}) };
     if (trimmed) nextLabels[key] = trimmed;
     else delete nextLabels[key];
@@ -293,6 +297,16 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       bankAccounts: nextBanks,
       creditLimits: nextLimits,
       cardLabels: nextLabels,
+    });
+    recordFinancialAuditLog({
+      module: 'treasury',
+      action: 'update',
+      user: currentUser,
+      entityLabel: key,
+      fieldName: 'Rótulo / Nome',
+      previousValue: prevVal,
+      newValue: trimmed || '(padrão)',
+      description: `Renomeou "${prevVal}" para "${trimmed || 'padrão'}" na Gestão Financeira / Tesouraria.`,
     });
     setEditingLabelKey(null);
   };
@@ -352,14 +366,38 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
     const parsed = parseFloat(editingBalanceVal.replace(',', '.'));
     const safeVal = isNaN(parsed) ? 0 : Number(parsed.toFixed(2));
     if (kind === 'bank') {
+      const target = config.bankAccounts.find(b => b.id === id);
+      const label = target ? (config.cardLabels?.[target.id] || target.name) : id;
       persistConfig({
         ...config,
         bankAccounts: config.bankAccounts.map(b => (b.id === id ? { ...b, balance: safeVal } : b)),
       });
+      recordFinancialAuditLog({
+        module: 'treasury',
+        action: 'update',
+        user: currentUser,
+        entityLabel: label,
+        fieldName: 'Saldo Bancário',
+        previousValue: target ? formatBrlAudit(target.balance) : undefined,
+        newValue: formatBrlAudit(safeVal),
+        description: `Editou saldo da conta "${label}" na Tesouraria: ${target ? `${formatBrlAudit(target.balance)} → ` : ''}${formatBrlAudit(safeVal)}.`,
+      });
     } else {
+      const target = config.creditLimits.find(l => l.id === id);
+      const label = target ? (config.cardLabels?.[target.id] || target.name) : id;
       persistConfig({
         ...config,
         creditLimits: config.creditLimits.map(l => (l.id === id ? { ...l, limitValue: safeVal } : l)),
+      });
+      recordFinancialAuditLog({
+        module: 'treasury',
+        action: 'update',
+        user: currentUser,
+        entityLabel: label,
+        fieldName: 'Limite de Crédito',
+        previousValue: target ? formatBrlAudit(target.limitValue) : undefined,
+        newValue: formatBrlAudit(safeVal),
+        description: `Editou limite de crédito "${label}" na Tesouraria: ${target ? `${formatBrlAudit(target.limitValue)} → ` : ''}${formatBrlAudit(safeVal)}.`,
       });
     }
     setEditingBalanceId(null);
@@ -378,6 +416,15 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
       ...config,
       bankAccounts: [...config.bankAccounts, nextItem],
     });
+    recordFinancialAuditLog({
+      module: 'treasury',
+      action: 'create',
+      user: currentUser,
+      entityLabel: name,
+      fieldName: 'Conta Bancária',
+      newValue: formatBrlAudit(nextItem.balance),
+      description: `Adicionou conta bancária "${name}" na Tesouraria com saldo inicial ${formatBrlAudit(nextItem.balance)}.`,
+    });
     setNewBankName('');
     setNewBankBalance('');
     setIsAddingBank(false);
@@ -385,17 +432,40 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
   const handleRemoveBankAccount = (id: string) => {
     if (config.bankAccounts.length <= 1) return;
+    const target = config.bankAccounts.find(b => b.id === id);
+    const label = target ? (config.cardLabels?.[target.id] || target.name) : id;
     persistConfig({
       ...config,
       bankAccounts: config.bankAccounts.filter(b => b.id !== id),
+    });
+    recordFinancialAuditLog({
+      module: 'treasury',
+      action: 'delete',
+      user: currentUser,
+      entityLabel: label,
+      fieldName: 'Conta Bancária',
+      previousValue: target ? formatBrlAudit(target.balance) : undefined,
+      description: `Removeu conta bancária "${label}" da Tesouraria.`,
     });
   };
 
   const handleApplySyncedStatement = useCallback(
     (params: ApplyStatementParams) => {
+      const prevAcc = config.bankAccounts.find(b => b.id === params.accountId);
+      const label = prevAcc ? (config.cardLabels?.[prevAcc.id] || prevAcc.name) : (params.newBankNameIfCreated || 'Nova Conta');
       persistConfig(applyStatementToTreasuryConfig(config, params));
+      recordFinancialAuditLog({
+        module: 'treasury',
+        action: 'attachment',
+        user: currentUser,
+        entityLabel: label,
+        fieldName: 'Extrato Bancário',
+        previousValue: prevAcc ? formatBrlAudit(prevAcc.balance) : undefined,
+        newValue: formatBrlAudit(params.newBalance),
+        description: `Sincronizou extrato "${params.statementFileName}" na conta "${label}" (Tesouraria): ${prevAcc ? `${formatBrlAudit(prevAcc.balance)} → ` : ''}${formatBrlAudit(params.newBalance)}.`,
+      });
     },
-    [config, persistConfig]
+    [config, persistConfig, currentUser]
   );
 
   const [statementPanelAccId, setStatementPanelAccId] = useState<string | null>(null);
@@ -1289,6 +1359,8 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
               <Download className="w-3.5 h-3.5" />
               Gerar PDF
             </button>
+
+            <FinancialAuditLogButton module="treasury" users={users} />
 
             <button
               type="button"

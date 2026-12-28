@@ -16,7 +16,7 @@ import type {
 } from '../../types';
 import { FinancialTransactionStatus, UserProfile, ShipmentStatus, INTERNAL_PROFILES, FinancialCategoryType } from '../../types';
 import { isDeveloperUser, isDemoUser } from '../../auth';
-import { isShipment100PercentAdvance } from '../../utils/freightCalculation';
+import { isShipment100PercentAdvance, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
 import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import {
@@ -93,6 +93,8 @@ import { parseHoleriteFile, type ParsedHoleriteData } from '../../utils/holerite
 import { TaxInvoiceImportModal, type TaxImportItem } from './TaxInvoiceImportModal';
 import { TaxManualModal } from './TaxManualModal';
 import { taxTransactionService } from '../../services/taxTransactionService';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
 import { parseReceiptFile } from '../../utils/sicrediReceiptParser';
 
 export const formatMonthKeyToLabel = (monthKey: string): string => {
@@ -446,6 +448,12 @@ interface AccountsPayableTabProps {
   currentUser?: User | null;
   onNavigateToInvoices?: () => void;
   initialSection?: 'all' | 'invoices' | 'cte' | 'manual' | 'leaders';
+  sharedPayablesPayroll?: {
+    pendingFuture: number;
+    overdue: number;
+    overdueCount: number;
+    paid: number;
+  };
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
   sharedCustomEndDate?: string;
@@ -453,6 +461,19 @@ interface AccountsPayableTabProps {
   onSharedCustomStartDateChange?: (val: string) => void;
   onSharedCustomEndDateChange?: (val: string) => void;
 }
+
+const LEGACY_MOCK_PAYABLE_TX_IDS = new Set(['tx_pay_folha_1', 'tx_pay_ti_2', 'tx_pay_gr_3']);
+const isLegacyMockPayableTx = (t?: FinancialTransaction | null): boolean => {
+  if (!t || !t.id) return false;
+  if (LEGACY_MOCK_PAYABLE_TX_IDS.has(t.id)) return true;
+  if (t.id.startsWith('tx_pay_ship_') || t.id.startsWith('tx_rec_ship_')) return true;
+  return false;
+};
+
+const normalizePayableYmd = (dateStr?: string | null): string => {
+  if (!dateStr) return '';
+  return parseDateToYmd(dateStr) || String(dateStr).slice(0, 10);
+};
 
 export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   transactions = [],
@@ -468,6 +489,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   currentUser,
   onNavigateToInvoices: _onNavigateToInvoices,
   initialSection = 'all',
+  sharedPayablesPayroll,
   sharedPeriodFilter,
   sharedCustomStartDate,
   sharedCustomEndDate,
@@ -877,12 +899,21 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     showToast(`Mês de desconto do vale atualizado para ${formatMonthKeyToLabel(newStartMonth)}!`, 'success');
   };
 
-  // Excluir Vale
+    // Excluir Vale
   const handleDeleteVale = (valeId: string, valeAmount: number) => {
     if (!confirm(`Tem certeza que deseja excluir este vale de ${formatBrl(valeAmount)}? As parcelas serão removidas das folhas correspondentes.`)) {
       return;
     }
     savePayrollAdvanceItems(prev => prev.filter(v => v.id !== valeId));
+    recordFinancialAuditLog({
+      module: 'payables',
+      action: 'delete',
+      user: currentUser,
+      entityLabel: editingUserForValues?.name || valeId,
+      fieldName: 'Vale / Adiantamento',
+      previousValue: formatBrlAudit(valeAmount),
+      description: `Excluiu vale/adiantamento de ${formatBrlAudit(valeAmount)}${editingUserForValues?.name ? ` de ${editingUserForValues.name}` : ''}.`,
+    });
     showToast('Vale excluído com sucesso.', 'info');
   };
 
@@ -926,10 +957,22 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
   // Atualizar Regime de um Colaborador
   const handleUpdateUserRegime = (userId: string, regime: 'CLT' | 'PJ' | 'Gestor AG') => {
+    const prevRegime = userRegimes[userId];
+    const targetUser = (users || []).find(u => u.id === userId);
     setUserRegimes(prev => {
       const next = { ...prev, [userId]: regime };
       try { localStorage.setItem('transcunha_payroll_regimes', JSON.stringify(next)); } catch { }
       return next;
+    });
+    recordFinancialAuditLog({
+      module: 'payables',
+      action: 'update',
+      user: currentUser,
+      entityLabel: targetUser?.name || userId,
+      fieldName: 'Regime Folha',
+      previousValue: prevRegime || '-',
+      newValue: regime,
+      description: `Alterou o regime de folha de "${targetUser?.name || userId}" de ${prevRegime || '-'} para ${regime}.`,
     });
   };
 
@@ -1212,6 +1255,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       try { localStorage.setItem('transcunha_payroll_advances', JSON.stringify(next)); } catch { }
       return next;
     });
+    recordFinancialAuditLog({
+      module: 'payables',
+      action: 'update',
+      user: currentUser,
+      entityLabel: `${editingUserForValues.name} (${targetMonth})`,
+      fieldName: 'Valores da Folha',
+      newValue: `Sal: ${formatBrlAudit(parsedSal)} | Trib: ${formatBrlAudit(parsedTax)} | Ad: ${formatBrlAudit(parsedAdv)}`,
+      description: `Atualizou valores da folha de "${editingUserForValues.name}" (${targetMonth}) — Regime: ${editRegime}, Salário: ${formatBrlAudit(parsedSal)}, Tributos: ${formatBrlAudit(parsedTax)}, Adiantamento: ${formatBrlAudit(parsedAdv)}.`,
+    });
 
     showToast(`Configurações de "${editingUserForValues.name}" gravadas com sucesso!`, 'success');
     setEditingUserForValues(null);
@@ -1219,9 +1271,31 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     setEditingSettlementItem(null);
   };
 
+  // Helper para verificar se a transação é uma Guia de Imposto / Tributo (prioridade absoluta na partição)
+  const isTaxTx = useCallback((t: FinancialTransaction): boolean => {
+    if (t.taxType) return true;
+    const cat = (t.category || '').toLowerCase();
+    const desc = (t.description || '').toLowerCase();
+    const notes = (t.notes || '').toLowerCase();
+    return (
+      cat.includes('imposto') ||
+      cat.includes('tributo') ||
+      cat === 'custoimposto' ||
+      desc.includes('dare') ||
+      desc.includes('darf') ||
+      desc.includes('dctfweb') ||
+      desc.includes('pis / cofins') ||
+      desc.includes('pis/cofins') ||
+      desc.includes('fgts digital') ||
+      desc.includes('icms transporte') ||
+      notes.includes('[imposto]')
+    );
+  }, []);
+
   // Helper para verificar se uma transação pertence à Folha de Pagamento
   const isLeaderTx = (t: FinancialTransaction) => {
     if (t.type !== 'payable') return false;
+    if (isTaxTx(t)) return false;
     // Vales / Adiantamentos Salariais pertencem a Lançamentos Avulsos e são abatidos na Folha pelo colaborador indicado
     if (isValeTransaction(t)) return false;
     const cat = t.category?.toLowerCase() || '';
@@ -1262,13 +1336,23 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     );
   };
 
-  // 2. Processar Notas Fiscais a Pagar
+  // 2. Processar Notas Fiscais a Pagar (mesma regra de status e data de referência do cabeçalho Financeiro)
   const invoicePayables = useMemo(() => {
     return (invoices || [])
-      .filter(inv => inv.status !== 'Cancelado' && inv.status !== 'Somente Volume')
+      .filter(inv => inv && inv.status !== 'Cancelado' && inv.status !== 'Somente Volume')
       .map(inv => {
-        const isOverdue = inv.status === 'Atrasado' || (inv.status === 'Pendente' && inv.dueDate < todayStr);
-        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = inv.status === 'Pago' ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const isPaid = inv.status === 'Pago' || Boolean(inv.receiptFileUrl);
+        const dueYmd = normalizePayableYmd(inv.dueDate);
+        const isOverdue = !isPaid && (inv.status === 'Atrasado' || (Boolean(dueYmd) && dueYmd < todayStr));
+        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const periodRefDate = normalizePayableYmd(
+          isPaid
+            ? (inv.paymentDate || inv.dueDate || inv.issueDate || inv.createdAt)
+            : (inv.dueDate || inv.issueDate || inv.createdAt)
+        );
+        const amt = (inv.payableAmount !== undefined && Number(inv.payableAmount) > 0)
+          ? Number(inv.payableAmount)
+          : (Number(inv.totalAmount) || 0);
 
         return {
           id: inv.id,
@@ -1278,9 +1362,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           supplierName: inv.supplierName,
           supplierCnpjCpf: inv.supplierCnpjCpf,
           totalAmount: inv.totalAmount,
-          payableAmount: inv.payableAmount !== undefined && inv.payableAmount > 0 ? inv.payableAmount : inv.totalAmount,
+          payableAmount: amt,
           issueDate: inv.issueDate,
           dueDate: inv.dueDate,
+          periodRefDate,
           paymentDate: inv.paymentDate,
           status: displayStatus,
           rawStatus: inv.status,
@@ -1309,16 +1394,25 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           createdAt: inv.createdAt,
           originalItem: inv,
         };
-      }).sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
+      })
+      .filter(inv => inv.payableAmount > 0)
+      .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
   }, [invoices, todayStr]);
 
   // 3. Processar Lançamentos de Agenciadores Líder
   const leaderPayables = useMemo(() => {
     return (transactions || [])
-      .filter(t => isLeaderTx(t))
+      .filter(t => isLeaderTx(t) && t.status !== FinancialTransactionStatus.Cancelado && !isLegacyMockPayableTx(t))
       .map(t => {
-        const isOverdue = t.status === FinancialTransactionStatus.Atrasado || (t.status === FinancialTransactionStatus.Pendente && t.dueDate < todayStr);
-        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = t.status === FinancialTransactionStatus.Pago ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const isPaid = t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl);
+        const dueYmd = normalizePayableYmd(t.dueDate);
+        const isOverdue = !isPaid && (t.status === FinancialTransactionStatus.Atrasado || (Boolean(dueYmd) && dueYmd < todayStr));
+        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const periodRefDate = normalizePayableYmd(
+          isPaid
+            ? (t.paymentDate || t.dueDate || t.createdAt)
+            : (t.dueDate || t.paymentDate || t.createdAt)
+        );
 
         // Extrair chave PIX ou dados de pagamento das notes se houver
         let parsedPixKey = '';
@@ -1333,9 +1427,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           supplierName: t.supplierOrClientName || 'Agenciador Líder',
           category: t.category,
           costCenter: t.costCenter || 'Operacional',
-          totalAmount: t.amount,
-          payableAmount: t.amount,
+          totalAmount: Number(t.amount) || 0,
+          payableAmount: Number(t.amount) || 0,
           dueDate: t.dueDate,
+          periodRefDate,
           paymentDate: t.paymentDate,
           status: displayStatus,
           rawStatus: t.status,
@@ -1355,12 +1450,14 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           originalItem: t,
         };
       })
+      .filter(item => item.payableAmount > 0)
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
   }, [transactions, todayStr, leaderUsers]);
 
   // Helper para verificar se uma transação pertence a Fretes / Doc CT-e
   const isCteTx = (t: FinancialTransaction): boolean => {
     if (t.type !== 'payable') return false;
+    if (isTaxTx(t)) return false;
     if (isLeaderTx(t)) return false;
     const doc = (t.documentNumber || '').toUpperCase();
     const desc = (t.description || '').toUpperCase();
@@ -1376,17 +1473,141 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     );
   };
 
-  // 3. Processar Fretes / Doc CT-e (contas a pagar de fretes vinculados ESTRITAMENTE a embarques já faturados)
+  // 3. Processar Fretes / Doc CT-e (regra canônica 100% idêntica ao cabeçalho A PAGAR / PAGO em FinancialPage)
   const ctePayables = useMemo(() => {
     const list: any[] = [];
     const processedShipmentIds = new Set<string>();
+    const localCargoMap = new Map<string, Cargo>();
+    (cargos || []).forEach(c => localCargoMap.set(c.id, c));
 
-    // 1. Processar transações existentes que pertençam a CT-e e verificar se o embarque está faturado
+    const hasDoc = (val: any) => Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim() !== '');
+
+    // 1. Embarques reais com CT-e emitido (fonte canônica — evita status falso de seeds legados tx_pay_ship_*)
+    (shipments || []).forEach(s => {
+      if (s.status === ShipmentStatus.Cancelado) return;
+      const cteVal = getShipmentCte(s);
+      const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
+      if (!hasCte && !isShipmentFaturado(s)) return;
+
+      const sDate = getShipmentEffectiveDate(s) || (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) || s.createdAt?.split('T')[0] || '';
+      const cargo = localCargoMap.get(s.cargoId);
+      const ton = Number(s.shipmentTonnage || 0);
+      const offSystemDriverPaid = Number(s.offSystemDriverPayment ?? (s.documents as any)?.off_system_driver_payment ?? 0) || 0;
+      const isZeroAtuaDriver = Boolean(
+        s.driverFreightValue === 0 &&
+        (s.isComplementar || (s.documents as any)?.is_complementar || offSystemDriverPaid > 0 || s.driverFreightRateSnapshot === 0)
+      );
+      const driverRate = isZeroAtuaDriver ? 0 : (s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+      const driverFreightBase = (s.driverFreightValue && Number(s.driverFreightValue) > 0)
+        ? Number(s.driverFreightValue)
+        : (driverRate > 0 ? driverRate * ton : 0);
+      const driverFreightTotal = Number((driverFreightBase + offSystemDriverPaid).toFixed(2));
+      if (driverFreightTotal <= 0) return;
+
+      processedShipmentIds.add(s.id);
+
+      const docs: any = s.documents || {};
+      const cteDocUrl = docs['CT-e']?.[0] || docs['CTE']?.[0] || docs['Conhecimento de Transporte']?.[0] || null;
+      const contractDocUrl = docs['Contrato de Transporte']?.[0] || docs['Carta Frete']?.[0] || docs['Contrato']?.[0] || null;
+      const hasAdvanceProof = Boolean(
+        hasDoc(docs['Comprovante de Adiantamento']) ||
+        hasDoc(docs.comprovante_adiantamento) ||
+        hasDoc(docs['Comprovante Adiantamento'])
+      );
+      const hasBalanceProof = Boolean(
+        Boolean((s as any).balancePaymentReceiptUrl) ||
+        hasDoc(docs['Comprovante de Pagamento de Saldo']) ||
+        hasDoc(docs['Comprovante de Saldo']) ||
+        hasDoc(docs.comprovante_saldo) ||
+        hasDoc(docs.comprovante_pagamento_saldo)
+      );
+
+      let remainingDriverPayable = driverFreightTotal;
+      if (s.status === ShipmentStatus.Finalizado) {
+        remainingDriverPayable = 0;
+      } else if (isShipment100PercentAdvance(s)) {
+        if (hasAdvanceProof || hasBalanceProof) {
+          remainingDriverPayable = 0;
+        }
+      } else if (hasAdvanceProof && hasBalanceProof) {
+        remainingDriverPayable = 0;
+      } else if (hasAdvanceProof) {
+        const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
+        const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
+        const paidAdvance = (s.advanceValue && Number(s.advanceValue) > 0)
+          ? Number(s.advanceValue)
+          : (pixInfo.advancePix > 0 ? pixInfo.advancePix : Number((driverFreightTotal * (advPct / 100)).toFixed(2)));
+        remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidAdvance)).toFixed(2)));
+      } else if (hasBalanceProof) {
+        const pixInfo = getShipmentPixAdvanceAndBalance(s, cargo);
+        const advPct = (s.advancePercentage !== undefined && s.advancePercentage !== null) ? Number(s.advancePercentage) : 70;
+        const paidBalance = pixInfo.balancePix > 0
+          ? pixInfo.balancePix
+          : Number((driverFreightTotal * ((100 - advPct) / 100)).toFixed(2));
+        remainingDriverPayable = Math.max(0, Number((driverFreightTotal - Math.min(driverFreightTotal, paidBalance)).toFixed(2)));
+      }
+
+      const paidPortion = Math.max(0, Number((driverFreightTotal - remainingDriverPayable).toFixed(2)));
+      const isFullyPaid = remainingDriverPayable <= 0;
+      const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isFullyPaid
+        ? 'Pago'
+        : (sDate && sDate < todayStr ? 'Atrasado' : 'Pendente');
+
+      const driverName = s.driverName || 'Motorista Terceiro';
+      const horsePlate = s.horsePlate ? ` • Placa ${s.horsePlate}` : '';
+      const shipInfo = ` • Embarque ${s.id}`;
+      const partialNote = !isFullyPaid && paidPortion > 0 ? ` • Adiant. pago: ${formatBrl(paidPortion)}` : '';
+
+      list.push({
+        id: `ship_pay_${s.id}`,
+        description: `Frete Motorista Embarque ${s.id} - ${driverName}${horsePlate}`,
+        supplierName: driverName,
+        category: 'Custos com Motoristas / Terceiros',
+        costCenter: 'Operacional',
+        totalAmount: driverFreightTotal,
+        payableAmount: isFullyPaid ? driverFreightTotal : remainingDriverPayable,
+        openAmount: remainingDriverPayable,
+        paidPortion,
+        dueDate: sDate,
+        periodRefDate: sDate,
+        paymentDate: isFullyPaid ? sDate : undefined,
+        status: displayStatus,
+        rawStatus: isFullyPaid ? FinancialTransactionStatus.Pago : FinancialTransactionStatus.Pendente,
+        shipmentId: s.id,
+        documentNumber: cteVal && cteVal !== '-' ? (cteVal.startsWith('CTE') ? cteVal : `CTE-${cteVal}`) : 'Doc CT-e',
+        documentUrl: cteDocUrl,
+        contractUrl: contractDocUrl,
+        receiptFileUrl: (s as any).balancePaymentReceiptUrl || null,
+        receiptFileName: (s as any).balancePaymentReceiptUrl ? 'Comprovante_Saldo.pdf' : undefined,
+        bankAccount: 'Sicredi',
+        isReconciled: false,
+        createdAt: s.createdAt,
+        pixKey: s.pixKey,
+        details: `Frete Motorista${horsePlate}${shipInfo}${partialNote}`,
+        originalItem: {
+          id: `ship_pay_${s.id}`,
+          type: 'payable',
+          amount: isFullyPaid ? driverFreightTotal : remainingDriverPayable,
+          dueDate: sDate,
+          supplierOrClientName: driverName,
+          documentNumber: cteVal && cteVal !== '-' ? `CTE-${cteVal}` : 'Doc CT-e',
+          shipmentId: s.id,
+          category: 'Custos com Motoristas / Terceiros',
+          costCenter: 'Operacional',
+          status: isFullyPaid ? FinancialTransactionStatus.Pago : FinancialTransactionStatus.Pendente
+        },
+        linkedShipment: s,
+      });
+    });
+
+    // 2. Transações manuais de CT-e/Frete sem embarque já contabilizado acima (exclui seeds tx_pay_ship_* e cancelados)
     (transactions || [])
-      .filter(t => isCteTx(t))
+      .filter(t => isCteTx(t) && t.status !== FinancialTransactionStatus.Cancelado && !isLegacyMockPayableTx(t))
       .forEach(t => {
-        let linkedShipment = t.shipmentId 
-          ? shipments?.find(s => s.id === t.shipmentId || String((s as any).sequenceId) === String(t.shipmentId)) 
+        if (t.shipmentId && processedShipmentIds.has(t.shipmentId)) return;
+
+        let linkedShipment = t.shipmentId
+          ? shipments?.find(s => s.id === t.shipmentId || String((s as any).sequenceId) === String(t.shipmentId))
           : null;
 
         if (!linkedShipment && t.description) {
@@ -1397,17 +1618,21 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           }
         }
 
-        // Regra Estrita: Se houver embarque vinculado, deve estar OBRIGATORIAMENTE já faturado com CT-e emitido
-        if (linkedShipment && !isShipmentFaturado(linkedShipment)) {
-          return; // Embarque ainda não faturado (ex: Ag. Cadastro, Ag. Carregamento, Ag. Nota ou Cancelado) não entra no Contas a Pagar
-        }
+        if (linkedShipment && processedShipmentIds.has(linkedShipment.id)) return;
+        if (linkedShipment && !isShipmentFaturado(linkedShipment)) return;
 
-        if (linkedShipment) {
-          processedShipmentIds.add(linkedShipment.id);
-        }
+        const amt = Number(t.amount) || 0;
+        if (amt <= 0) return;
 
-        const isOverdue = t.status === FinancialTransactionStatus.Atrasado || (t.status === FinancialTransactionStatus.Pendente && t.dueDate < todayStr);
-        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = t.status === FinancialTransactionStatus.Pago ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const isPaid = t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl);
+        const dueYmd = normalizePayableYmd(t.dueDate);
+        const isOverdue = !isPaid && (t.status === FinancialTransactionStatus.Atrasado || (Boolean(dueYmd) && dueYmd < todayStr));
+        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const periodRefDate = normalizePayableYmd(
+          isPaid
+            ? (t.paymentDate || t.dueDate || t.createdAt)
+            : (t.dueDate || t.paymentDate || t.createdAt)
+        );
 
         const docs: any = linkedShipment?.documents || {};
         const cteDocUrl = docs['CT-e']?.[0] || docs['CTE']?.[0] || docs['Conhecimento de Transporte']?.[0] || null;
@@ -1423,13 +1648,12 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           supplierName: driverName,
           category: t.category || 'Custos com Motoristas / Terceiros',
           costCenter: t.costCenter || 'Operacional',
-          totalAmount: t.amount,
-          payableAmount: (t as any).paidAmount !== undefined && displayStatus === 'Pago'
-            ? (t as any).paidAmount
-            : (t as any).payableAmount !== undefined
-              ? (t as any).payableAmount
-              : t.amount,
+          totalAmount: amt,
+          payableAmount: amt,
+          openAmount: isPaid ? 0 : amt,
+          paidPortion: isPaid ? amt : 0,
           dueDate: t.dueDate,
+          periodRefDate,
           paymentDate: t.paymentDate,
           status: displayStatus,
           rawStatus: t.status,
@@ -1453,106 +1677,23 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         });
       });
 
-    // 2. Além disso, garante que QUALQUER embarque já faturado da base que tenha frete a pagar conste na aba Fretes / Doc CT-e
-    (shipments || []).forEach(s => {
-      if (!isShipmentFaturado(s)) return;
-      if (processedShipmentIds.has(s.id)) return;
-
-      const driverVal = s.driverFreightValue || 0;
-      if (driverVal <= 0) return;
-
-      const docs: any = s.documents || {};
-      const cteDocUrl = docs['CT-e']?.[0] || docs['CTE']?.[0] || docs['Conhecimento de Transporte']?.[0] || null;
-      const contractDocUrl = docs['Contrato de Transporte']?.[0] || docs['Carta Frete']?.[0] || docs['Contrato']?.[0] || null;
-
-      const driverName = s.driverName || 'Motorista Terceiro';
-      const horsePlate = s.horsePlate ? ` • Placa ${s.horsePlate}` : '';
-      const shipInfo = ` • Embarque ${s.id}`;
-      const cteNum = getShipmentCte(s);
-      const effectiveDate = getShipmentEffectiveDate(s) || s.scheduledDate || todayStr;
-
-      const hasDoc = (val: any) => Array.isArray(val) ? val.length > 0 : Boolean(val && String(val).trim() !== '');
-      const is100PctAdvPaid = isShipment100PercentAdvance(s) && (hasDoc(docs['Comprovante de Adiantamento']) || hasDoc(docs.comprovante_adiantamento) || (s.advanceValue !== undefined && s.advanceValue > 0));
-      const hasBalanceProof = Boolean(
-        (s as any).balancePaymentReceiptUrl ||
-        hasDoc(docs['Comprovante de Pagamento de Saldo']) ||
-        hasDoc(docs['Comprovante de Saldo']) ||
-        hasDoc(docs.comprovante_saldo) ||
-        hasDoc(docs.comprovante_pagamento_saldo)
-      );
-      const isPaid = s.status === ShipmentStatus.Finalizado || hasBalanceProof || is100PctAdvPaid;
-      const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : (effectiveDate < todayStr ? 'Atrasado' : 'Pendente');
-
-      list.push({
-        id: `ship_pay_${s.id}`,
-        description: `Frete Motorista Embarque ${s.id} - ${driverName}${horsePlate}`,
-        supplierName: driverName,
-        category: 'Custos com Motoristas / Terceiros',
-        costCenter: 'Operacional',
-        totalAmount: driverVal,
-        payableAmount: driverVal,
-        dueDate: effectiveDate,
-        paymentDate: isPaid ? effectiveDate : undefined,
-        status: displayStatus,
-        rawStatus: isPaid ? FinancialTransactionStatus.Pago : FinancialTransactionStatus.Pendente,
-        shipmentId: s.id,
-        documentNumber: cteNum && cteNum !== '-' ? (cteNum.startsWith('CTE') ? cteNum : `CTE-${cteNum}`) : 'Doc CT-e',
-        documentUrl: cteDocUrl,
-        contractUrl: contractDocUrl,
-        receiptFileUrl: (s as any).balancePaymentReceiptUrl || null,
-        receiptFileName: (s as any).balancePaymentReceiptUrl ? 'Comprovante_Saldo.pdf' : undefined,
-        bankAccount: 'Sicredi',
-        isReconciled: false,
-        createdAt: s.createdAt,
-        pixKey: s.pixKey,
-        details: `Frete Motorista${horsePlate}${shipInfo}`,
-        originalItem: {
-          id: `ship_pay_${s.id}`,
-          type: 'payable',
-          amount: driverVal,
-          dueDate: effectiveDate,
-          supplierOrClientName: driverName,
-          documentNumber: cteNum && cteNum !== '-' ? `CTE-${cteNum}` : 'Doc CT-e',
-          shipmentId: s.id,
-          category: 'Custos com Motoristas / Terceiros',
-          costCenter: 'Operacional',
-          status: isPaid ? FinancialTransactionStatus.Pago : FinancialTransactionStatus.Pendente
-        },
-        linkedShipment: s,
-      });
-    });
-
     return list.sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
-  }, [transactions, todayStr, shipments]);
-
-  // Helper para verificar se a transação é uma Guia de Imposto / Tributo
-  const isTaxTx = useCallback((t: FinancialTransaction): boolean => {
-    if (t.taxType) return true;
-    const cat = (t.category || '').toLowerCase();
-    const desc = (t.description || '').toLowerCase();
-    const notes = (t.notes || '').toLowerCase();
-    return (
-      cat.includes('imposto') ||
-      cat.includes('tributo') ||
-      cat === 'custoimposto' ||
-      desc.includes('dare') ||
-      desc.includes('darf') ||
-      desc.includes('dctfweb') ||
-      desc.includes('pis / cofins') ||
-      desc.includes('pis/cofins') ||
-      desc.includes('fgts digital') ||
-      desc.includes('icms transporte') ||
-      notes.includes('[imposto]')
-    );
-  }, []);
+  }, [transactions, todayStr, shipments, cargos]);
 
   // 4. Processar Lançamentos Manuais Avulsos Gerais (não-líderes, NÃO-CTE e NÃO-IMPOSTOS)
   const manualPayables = useMemo(() => {
     return (transactions || [])
-      .filter(t => t.type === 'payable' && !isLeaderTx(t) && !isCteTx(t) && !isTaxTx(t))
+      .filter(t => t.type === 'payable' && t.status !== FinancialTransactionStatus.Cancelado && !isLegacyMockPayableTx(t) && !isLeaderTx(t) && !isCteTx(t) && !isTaxTx(t))
       .map(t => {
-        const isOverdue = t.status === FinancialTransactionStatus.Atrasado || (t.status === FinancialTransactionStatus.Pendente && t.dueDate < todayStr);
-        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = t.status === FinancialTransactionStatus.Pago ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const isPaid = t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl);
+        const dueYmd = normalizePayableYmd(t.dueDate);
+        const isOverdue = !isPaid && (t.status === FinancialTransactionStatus.Atrasado || (Boolean(dueYmd) && dueYmd < todayStr));
+        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const periodRefDate = normalizePayableYmd(
+          isPaid
+            ? (t.paymentDate || t.dueDate || t.createdAt)
+            : (t.dueDate || t.paymentDate || t.createdAt)
+        );
 
         return {
           id: t.id,
@@ -1560,9 +1701,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           supplierName: t.supplierOrClientName || 'Despesa Geral',
           category: t.category,
           costCenter: t.costCenter || 'Operacional',
-          totalAmount: t.amount,
-          payableAmount: t.amount,
+          totalAmount: Number(t.amount) || 0,
+          payableAmount: Number(t.amount) || 0,
           dueDate: t.dueDate,
+          periodRefDate,
           paymentDate: t.paymentDate,
           status: displayStatus,
           rawStatus: t.status,
@@ -1582,16 +1724,24 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           originalItem: t,
         };
       })
+      .filter(item => item.payableAmount > 0)
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
   }, [transactions, todayStr, leaderUsers, payrollUsers, isTaxTx]);
 
   // 5. Processar Guias de Impostos e Tributos
   const taxPayables = useMemo(() => {
     return (transactions || [])
-      .filter(t => t.type === 'payable' && isTaxTx(t))
+      .filter(t => t.type === 'payable' && t.status !== FinancialTransactionStatus.Cancelado && !isLegacyMockPayableTx(t) && isTaxTx(t))
       .map(t => {
-        const isOverdue = t.status === FinancialTransactionStatus.Atrasado || (t.status === FinancialTransactionStatus.Pendente && t.dueDate < todayStr);
-        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = t.status === FinancialTransactionStatus.Pago ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const isPaid = t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl);
+        const dueYmd = normalizePayableYmd(t.dueDate);
+        const isOverdue = !isPaid && (t.status === FinancialTransactionStatus.Atrasado || (Boolean(dueYmd) && dueYmd < todayStr));
+        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const periodRefDate = normalizePayableYmd(
+          isPaid
+            ? (t.paymentDate || t.dueDate || t.createdAt)
+            : (t.dueDate || t.paymentDate || t.createdAt)
+        );
 
         let detectedTaxType: TaxType = t.taxType || 'OUTROS';
         let detectedTaxTypeName = 'Guia Tributária';
@@ -1644,9 +1794,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           beneficiaryName: t.supplierOrClientName || 'Órgão Arrecadador / Fisco',
           category: t.category || 'Impostos e Tributos',
           costCenter: t.costCenter || 'Fiscal / Tributário',
-          totalAmount: t.amount,
-          payableAmount: t.amount,
+          totalAmount: Number(t.amount) || 0,
+          payableAmount: Number(t.amount) || 0,
           dueDate: t.dueDate,
+          periodRefDate,
           paymentDate: t.paymentDate,
           status: displayStatus,
           rawStatus: t.status,
@@ -1673,6 +1824,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           originalItem: t,
         };
       })
+      .filter(item => item.payableAmount > 0)
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
   }, [transactions, todayStr, isTaxTx]);
 
@@ -1715,6 +1867,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         status: newStatus,
         paymentDate: newStatus === 'Pago' ? todayStr : undefined
       } : inv));
+      recordFinancialAuditLog({
+        module: 'payables',
+        action: newStatus === 'Pago' ? 'payment' : 'reopen',
+        user: currentUser,
+        entityLabel: targetInvoice ? `${targetInvoice.documentType === 'Fatura' ? 'Fatura' : 'NF'} ${targetInvoice.invoiceNumber}` : invoiceId,
+        fieldName: 'Status',
+        previousValue: currentStatus,
+        newValue: newStatus,
+        description: `${newStatus === 'Pago' ? 'Marcou como paga' : 'Reabriu'} ${targetInvoice ? `${targetInvoice.documentType === 'Fatura' ? 'Fatura' : 'NF'} nº ${targetInvoice.invoiceNumber} ("${targetInvoice.supplierName}" • ${formatBrlAudit(targetInvoice.payableAmount || targetInvoice.totalAmount)})` : invoiceId}.`,
+      });
     } catch (err) {
       console.error('Erro ao alternar status da nota fiscal:', err);
     }
@@ -1854,6 +2016,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         } : inv));
 
         showToast('Baixa confirmada com sucesso! Status atualizado para Pago.', 'success');
+        recordFinancialAuditLog({
+          module: 'payables',
+          action: 'payment',
+          user: currentUser,
+          entityLabel: settlingItem.docNumber || settlingItem.id,
+          fieldName: 'Baixa / Pagamento',
+          previousValue: String((settlingItem as any).status || settlingItem.originalItem?.status || 'Pendente'),
+          newValue: `Pago (${formatBrlAudit(data.paidAmount ?? settlingItem.payableAmount ?? settlingItem.totalAmount)})`,
+          description: `Confirmou baixa de ${settlingItem.docNumber || settlingItem.title} ("${settlingItem.entityName}") — Valor pago: ${formatBrlAudit(data.paidAmount ?? settlingItem.payableAmount ?? settlingItem.totalAmount)}${data.bankAccount ? ` • Banco: ${data.bankAccount}` : ''}${data.receiptFileName ? ` • Comprovante: ${data.receiptFileName}` : ''}.`,
+        });
       } else {
         // Lançamentos Manuais, Líderes e Motoristas
         if (settlingItem.id.startsWith('ship_pay_')) {
@@ -1962,12 +2134,14 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   };
 
 
-  // Filtro de Período Padronizado
-  const matchesPeriod = (dateStr: string) => {
-    if (!dateStr) return true;
+  // Filtro de Período Padronizado (idêntico ao isInSummaryRange do cabeçalho Financeiro)
+  const matchesPeriod = (dateStr?: string | null) => {
     const { startDate, endDate } = getStandardPeriodRange(periodPreset, customStartDate, customEndDate);
-    if (startDate && dateStr < startDate) return false;
-    if (endDate && dateStr > endDate) return false;
+    if (!startDate && !endDate) return true;
+    const ymd = normalizePayableYmd(dateStr);
+    if (!ymd) return false;
+    if (startDate && ymd < startDate) return false;
+    if (endDate && ymd > endDate) return false;
     return true;
   };
 
@@ -1989,7 +2163,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         return false;
       }
 
-      if (!matchesPeriod(item.dueDate) && !matchesPeriod(item.issueDate)) {
+      if (!matchesPeriod(item.periodRefDate || item.dueDate)) {
         return false;
       }
 
@@ -2017,7 +2191,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         return false;
       }
 
-      if (!matchesPeriod(item.dueDate)) {
+      if (!matchesPeriod(item.periodRefDate || item.dueDate)) {
         return false;
       }
 
@@ -2042,7 +2216,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         return false;
       }
 
-      if (!matchesPeriod(item.dueDate)) {
+      if (!matchesPeriod(item.periodRefDate || item.dueDate)) {
         return false;
       }
 
@@ -2075,7 +2249,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         return false;
       }
 
-      if (!matchesPeriod(item.dueDate) && !(item.paymentDate && matchesPeriod(item.paymentDate))) {
+      if (!matchesPeriod(item.periodRefDate || item.dueDate)) {
         return false;
       }
 
@@ -2128,7 +2302,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         return false;
       }
 
-      if (!matchesPeriod(item.dueDate) && !(item.paymentDate && matchesPeriod(item.paymentDate))) {
+      if (!matchesPeriod(item.periodRefDate || item.dueDate)) {
         return false;
       }
 
@@ -2710,6 +2884,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       isCompleted: willComplete,
       completedAt: willComplete ? new Date().toISOString() : undefined
     });
+    recordFinancialAuditLog({
+      module: 'payables',
+      action: willComplete ? 'payment' : 'attachment',
+      user: currentUser,
+      entityLabel: settlement ? `${settlement.user.name} (${settlement.monthLabel})` : docKey,
+      fieldName: 'Documentos / Folha',
+      newValue: willComplete ? 'Quitado' : 'Docs atualizados',
+      description: `${willComplete ? 'Concluiu quitação da folha' : 'Atualizou documentos da folha'} de "${settlement?.user.name || docKey}" (${settlement?.monthLabel || ''})${data.invoiceNumber ? ` • NF: ${data.invoiceNumber}` : ''}${data.receiptFileName ? ` • Comprovante: ${data.receiptFileName}` : ''}.`,
+    });
 
     if (data.markAsPaid && settlement && settlement.balancePending > 0) {
       onAddTransaction({
@@ -2958,13 +3141,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     };
   }, [consolidatedList]);
 
-  // Todas as contas mapeadas no período selecionado (independente do statusFilter da tabela para alimentar com precisão os KPIs gerais do período)
+  // Todas as contas mapeadas no período selecionado (100% alinhadas ao cabeçalho A PAGAR e PAGO do Financeiro)
   const allPeriodPayables = useMemo(() => {
     const list: Array<{
       id: string;
       kind: 'invoice' | 'cte' | 'manual' | 'leader' | 'tax';
       totalAmount: number;
       payableAmount: number;
+      openAmount: number;
+      paidPortion: number;
       status: string;
       dueDate: string;
       issueDate?: string;
@@ -2972,12 +3157,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     }> = [];
 
     invoicePayables.forEach(inv => {
-      if (matchesPeriod(inv.dueDate) || matchesPeriod(inv.issueDate)) {
+      if (matchesPeriod(inv.periodRefDate || inv.dueDate)) {
+        const amt = inv.payableAmount !== undefined ? inv.payableAmount : inv.totalAmount;
+        const isPaid = inv.status === 'Pago';
         list.push({
           id: `inv_${inv.id}`,
           kind: 'invoice',
           totalAmount: inv.totalAmount,
-          payableAmount: inv.payableAmount !== undefined ? inv.payableAmount : inv.totalAmount,
+          payableAmount: amt,
+          openAmount: isPaid ? 0 : amt,
+          paidPortion: isPaid ? amt : 0,
           status: inv.status,
           dueDate: inv.dueDate,
           issueDate: inv.issueDate,
@@ -2987,12 +3176,17 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     });
 
     ctePayables.forEach(c => {
-      if (matchesPeriod(c.dueDate)) {
+      if (matchesPeriod(c.periodRefDate || c.dueDate)) {
+        const amt = c.payableAmount !== undefined ? c.payableAmount : c.totalAmount;
+        const openAmt = c.openAmount !== undefined ? c.openAmount : (c.status === 'Pago' ? 0 : amt);
+        const paidAmt = c.paidPortion !== undefined ? c.paidPortion : (c.status === 'Pago' ? amt : 0);
         list.push({
           id: `cte_${c.id}`,
           kind: 'cte',
           totalAmount: c.totalAmount,
-          payableAmount: c.payableAmount !== undefined ? c.payableAmount : c.totalAmount,
+          payableAmount: amt,
+          openAmount: openAmt,
+          paidPortion: paidAmt,
           status: c.status,
           dueDate: c.dueDate,
           originalItem: c.originalItem || c,
@@ -3001,12 +3195,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     });
 
     manualPayables.forEach(m => {
-      if (matchesPeriod(m.dueDate)) {
+      if (matchesPeriod(m.periodRefDate || m.dueDate)) {
+        const amt = m.payableAmount !== undefined ? m.payableAmount : m.totalAmount;
+        const isPaid = m.status === 'Pago';
         list.push({
           id: `man_${m.id}`,
           kind: 'manual',
           totalAmount: m.totalAmount,
-          payableAmount: m.payableAmount !== undefined ? m.payableAmount : m.totalAmount,
+          payableAmount: amt,
+          openAmount: isPaid ? 0 : amt,
+          paidPortion: isPaid ? amt : 0,
           status: m.status,
           dueDate: m.dueDate,
           originalItem: m.originalItem || m,
@@ -3015,12 +3213,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     });
 
     leaderPayables.forEach(l => {
-      if (matchesPeriod(l.dueDate)) {
+      if (matchesPeriod(l.periodRefDate || l.dueDate)) {
+        const amt = l.payableAmount !== undefined ? l.payableAmount : l.totalAmount;
+        const isPaid = l.status === 'Pago';
         list.push({
           id: `lead_${l.id}`,
           kind: 'leader',
           totalAmount: l.totalAmount,
-          payableAmount: l.payableAmount !== undefined ? l.payableAmount : l.totalAmount,
+          payableAmount: amt,
+          openAmount: isPaid ? 0 : amt,
+          paidPortion: isPaid ? amt : 0,
           status: l.status,
           dueDate: l.dueDate,
           originalItem: l.originalItem || l,
@@ -3029,12 +3231,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     });
 
     taxPayables.forEach(tax => {
-      if (matchesPeriod(tax.dueDate) || (tax.paymentDate && matchesPeriod(tax.paymentDate))) {
+      if (matchesPeriod(tax.periodRefDate || tax.dueDate)) {
+        const amt = tax.payableAmount !== undefined ? tax.payableAmount : tax.totalAmount;
+        const isPaid = tax.status === 'Pago';
         list.push({
           id: `tax_${tax.id}`,
           kind: 'tax',
           totalAmount: tax.totalAmount,
-          payableAmount: tax.payableAmount !== undefined ? tax.payableAmount : tax.totalAmount,
+          payableAmount: amt,
+          openAmount: isPaid ? 0 : amt,
+          paidPortion: isPaid ? amt : 0,
           status: tax.status,
           dueDate: tax.dueDate,
           issueDate: tax.createdAt ? tax.createdAt.split('T')[0] : tax.dueDate,
@@ -3048,12 +3254,8 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
   // Contas vencidas / em atraso no período selecionado
   const overduePeriodItems = useMemo(() => {
-    return allPeriodPayables.filter(item => {
-      const isPaid = item.status === 'Pago';
-      if (isPaid) return false;
-      return item.status === 'Atrasado' || (item.dueDate && item.dueDate < todayStr);
-    });
-  }, [allPeriodPayables, todayStr]);
+    return allPeriodPayables.filter(item => item.status === 'Atrasado' && item.openAmount > 0);
+  }, [allPeriodPayables]);
 
   // Apuração de Juros e Multas nas Contas em Atraso no período selecionado
   const overdueLateFees = useMemo(() => {
@@ -3076,10 +3278,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       interest: Number(interest.toFixed(2)),
       fine: Number(fine.toFixed(2)),
       total: Number(total.toFixed(2)),
-      count: overduePeriodItems.length,
+      count: overduePeriodItems.length + (sharedPayablesPayroll?.overdueCount || 0),
       itemsWithFeesCount,
     };
-  }, [overduePeriodItems, todayStr]);
+  }, [overduePeriodItems, todayStr, sharedPayablesPayroll]);
 
   // Total de Juros e Multas apurados em todas as contas do período (incluindo baixadas com juros)
   const periodAllLateFees = useMemo(() => {
@@ -3091,31 +3293,31 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     return Number(total.toFixed(2));
   }, [allPeriodPayables, todayStr]);
 
-  // KPIs Gerais
+  // KPIs Gerais — estáveis ao clicar nos cards (sempre espelham 100% o cabeçalho A PAGAR e PAGO: kpiPending + kpiOverdue === A PAGAR)
   const kpiPending = useMemo(() => {
-    if (statusFilter === 'Pendente') {
-      return consolidatedList.reduce((acc, i) => acc + i.payableAmount, 0);
-    }
-    return allPeriodPayables.filter(i => i.status === 'Pendente' && i.dueDate >= todayStr).reduce((acc, i) => acc + i.payableAmount, 0);
-  }, [statusFilter, consolidatedList, allPeriodPayables, todayStr]);
+    const sum = allPeriodPayables
+      .filter(i => i.status === 'Pendente' && i.openAmount > 0)
+      .reduce((acc, i) => acc + i.openAmount, 0);
+    return Number((sum + (sharedPayablesPayroll?.pendingFuture || 0)).toFixed(2));
+  }, [allPeriodPayables, sharedPayablesPayroll]);
 
   const kpiPaid = useMemo(() => {
-    if (statusFilter === 'Pago') {
-      return consolidatedList.reduce((acc, i) => acc + i.payableAmount, 0);
-    }
-    return allPeriodPayables.filter(i => i.status === 'Pago').reduce((acc, i) => acc + i.payableAmount, 0);
-  }, [statusFilter, consolidatedList, allPeriodPayables]);
+    const sum = allPeriodPayables.reduce((acc, i) => acc + i.paidPortion, 0);
+    return Number((sum + (sharedPayablesPayroll?.paid || 0)).toFixed(2));
+  }, [allPeriodPayables, sharedPayablesPayroll]);
 
   const kpiOverdue = useMemo(() => {
-    if (statusFilter === 'Atrasado') {
-      return consolidatedList.reduce((acc, i) => acc + i.payableAmount, 0);
-    }
-    return overduePeriodItems.reduce((acc, i) => acc + i.payableAmount, 0);
-  }, [statusFilter, consolidatedList, overduePeriodItems]);
+    const sum = overduePeriodItems.reduce((acc, i) => acc + i.openAmount, 0);
+    return Number((sum + (sharedPayablesPayroll?.overdue || 0)).toFixed(2));
+  }, [overduePeriodItems, sharedPayablesPayroll]);
+
+  const kpiTotalOpenPayables = useMemo(() => {
+    return Number((kpiPending + kpiOverdue).toFixed(2));
+  }, [kpiPending, kpiOverdue]);
 
   const kpiTotal = useMemo(() => {
-    return allPeriodPayables.reduce((acc, i) => acc + i.payableAmount, 0);
-  }, [allPeriodPayables]);
+    return Number((kpiTotalOpenPayables + kpiPaid).toFixed(2));
+  }, [kpiTotalOpenPayables, kpiPaid]);
 
   const subtotalInvoices = useMemo(() => filteredInvoices.reduce((acc, i) => acc + i.payableAmount, 0), [filteredInvoices]);
   const subtotalCte = useMemo(() => filteredCtePayables.reduce((acc, i) => acc + i.payableAmount, 0), [filteredCtePayables]);
@@ -3804,6 +4006,8 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
         {/* Botões de Ação no Cabeçalho */}
         <div className="flex items-center gap-2 px-1 pb-1 sm:pb-0 flex-wrap shrink-0">
+          <FinancialAuditLogButton module="payables" users={users} />
+
           {/* Botão de Alternar Resumo Bancário */}
           <button
             type="button"
@@ -4187,7 +4391,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                 {formatBrl(kpiPending)}
               </div>
               <span className="text-[11px] text-slate-400 mt-0.5 block">
-                Obrigações em aberto
+                A vencer (no prazo) • Total A Pagar: <strong className="text-slate-600 dark:text-slate-300">{formatBrl(kpiTotalOpenPayables)}</strong>
               </span>
             </div>
             <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 rounded-2xl">

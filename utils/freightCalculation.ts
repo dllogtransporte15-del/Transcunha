@@ -85,23 +85,173 @@ export function isShipmentPixPayment(s: Pick<Shipment, 'paymentMethod'>): boolea
 }
 
 /**
+ * Detecta se o driverFreightValue salvo no embarque JÁ está líquido de pedágio
+ * (padrão Atua TMS "Vl. Frete Mot"):
+ * 1. Embarques importados do Atua (ID 'ATUA-*' ou metadados atua_cd_ctrc / atua_tipo / atua_import_source)
+ * 2. Cargas configuradas como "+ Pedágio" (pedágio pago à parte pelo cliente)
+ * 3. Embarques nativos já sincronizados com o Atua onde (savedAdv + savedBal) bate direto com driverVal
+ *    (sem ultrapassá-lo) ou onde driverVal ≈ rate*ton - toll.
+ */
+export function isDriverFreightAlreadyNetOfToll(
+  s: Shipment,
+  cargo?: Cargo | null,
+  driverVal?: number,
+  safeToll?: number
+): boolean {
+  const docs: any = s.documents || {};
+  const isAtuaImport =
+    String(s.id || '').startsWith('ATUA-') ||
+    Boolean(docs.atua_cd_ctrc || docs.atua_tipo || docs.atua_import_source);
+  if (isAtuaImport) return true;
+
+  const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
+  const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
+  if (isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', s)) return true;
+
+  const drv = driverVal !== undefined ? driverVal : Number(s.driverFreightValue || 0);
+  const rawToll = safeToll !== undefined
+    ? safeToll
+    : Number(
+        s.tollValue ??
+        (s.realProfitData as any)?.tollValue ??
+        docs.toll_value ??
+        docs.pedagio ??
+        0
+      );
+  const toll = (!isNaN(rawToll) && rawToll > 0 && rawToll <= 25000) ? rawToll : 0;
+  if (toll <= 0 || drv <= 0) return true;
+
+  const ton = Number(s.shipmentTonnage ?? s.loadedTonnage ?? 0);
+  const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+  const rateXton = rate > 0 && ton > 0 ? Number((rate * ton).toFixed(2)) : 0;
+  if (rateXton > 0 && Math.abs(drv - (rateXton - toll)) <= 5.0) {
+    return true;
+  }
+
+  const savedAdv = s.advanceValue !== undefined && s.advanceValue !== null ? Number(s.advanceValue) : null;
+  const savedNetBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null ? Number(s.netBalanceValue) : null;
+  const savedBalToRec = s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null ? Number(s.balanceToReceiveValue) : null;
+  if (savedAdv !== null && !isNaN(savedAdv)) {
+    const savedBal = savedNetBal !== null && !isNaN(savedNetBal)
+      ? savedNetBal
+      : (savedBalToRec !== null && !isNaN(savedBalToRec) ? savedBalToRec : 0);
+    const savedSum = Number((savedAdv + savedBal).toFixed(2));
+    if (
+      savedSum > 0 &&
+      savedSum <= drv + 5.0 &&
+      Math.abs(savedSum - drv) < Math.abs(savedSum - Math.max(0, drv - toll))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Retorna o Frete Motorista efetivo do embarque no padrão sincronizado com o Atua TMS (líquido de pedágio incluso):
+ * - Respeita zeramento explícito de CT-es complementares (sem puxar tarifa × peso indevidamente)
+ * - Não abate pedágio duas vezes em embarques importados/sincronizados do Atua ou cargas "+ Pedágio"
+ * - Abate o pedágio quando incluso no driverFreightValue bruto de embarques nativos
+ */
+export function getSyncedDriverFreightNet(s: Shipment, cargo?: Cargo | null): number {
+  const docs: any = s.documents || {};
+  const offSystemDriverPaid = Number(
+    s.offSystemDriverPayment ??
+    docs.off_system_driver_payment ??
+    s.realProfitData?.offSystemDriverPayment ??
+    0
+  ) || 0;
+  const isExplicitComp = Boolean(
+    s.isComplementar ||
+    (s as any)?.is_complementar ||
+    docs.is_complementar ||
+    docs.isComplementar ||
+    String(s.id || '').endsWith('-COMP')
+  );
+  const isZeroDriverExplicit = Boolean(
+    s.driverFreightValue === 0 &&
+    (isExplicitComp || offSystemDriverPaid > 0 || s.driverFreightRateSnapshot === 0 || s.realProfitData?.driverFreight === 0)
+  );
+  if (isZeroDriverExplicit) return 0;
+
+  const ton = Number(s.shipmentTonnage ?? s.loadedTonnage ?? 0);
+  const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
+  const rawDrv = Number(s.driverFreightValue || 0) > 0
+    ? Number(s.driverFreightValue)
+    : (s.realProfitData?.driverFreight !== undefined && Number(s.realProfitData.driverFreight) > 0
+        ? Number(s.realProfitData.driverFreight)
+        : (rate > 0 && ton > 0 ? Number((rate * ton).toFixed(2)) : 0));
+  if (rawDrv <= 0) return 0;
+
+  const rawToll = Number(
+    s.tollValue ??
+    (s.realProfitData as any)?.tollValue ??
+    docs.toll_value ??
+    docs.pedagio ??
+    0
+  );
+  const safeToll = (!isNaN(rawToll) && rawToll > 0 && rawToll <= 25000) ? rawToll : 0;
+
+  if (safeToll > 0 && rawDrv > safeToll && !isDriverFreightAlreadyNetOfToll(s, cargo, rawDrv, safeToll)) {
+    return Number((rawDrv - safeToll).toFixed(2));
+  }
+  return Number(rawDrv.toFixed(2));
+}
+
+/**
  * Retorna os valores reais de Adiantamento e Saldo pagos ao motorista para um embarque
  * (cobre PIX, SMS Carta Frete e Depósito em Conta, mantendo sincronia entre Planilha, Resultado 1 e Resultado 2):
- * - Desconsidera Vale-Pedágio (Tag) quando incluso no frete e, para Pessoa Física (PF / TAC), garante a exclusão
- *   das retenções fiscais (INSS, SEST/SENAT e IRRF) para não somar descontos como valor depositado.
+ * - Respeita embarques complementares com frete motorista zerado no Atua (retorna R$ 0,00)
+ * - Evita dupla contagem em embarques importados/sincronizados do Atua (ex.: advanceValue nulo + netBalanceValue = 100%)
+ * - Desconsidera Vale-Pedágio (Tag) apenas quando incluso no frete bruto (sem abater 2x em embarques já líquidos do Atua)
+ * - Para Pessoa Física (PF / TAC), exclui retenções fiscais (INSS, SEST/SENAT e IRRF)
  */
 export function getShipmentPixAdvanceAndBalance(
   s: Shipment,
   cargo?: Cargo
 ): { isPix: boolean; advancePix: number; balancePix: number } {
   const isPix = isShipmentPixPayment(s);
+  const docs: any = s.documents || {};
+
+  const offSystemDriverPaid = Number(
+    s.offSystemDriverPayment ??
+    docs.off_system_driver_payment ??
+    s.realProfitData?.offSystemDriverPayment ??
+    0
+  ) || 0;
+  const isExplicitComp = Boolean(
+    s.isComplementar ||
+    (s as any)?.is_complementar ||
+    docs.is_complementar ||
+    docs.isComplementar ||
+    String(s.id || '').endsWith('-COMP')
+  );
+  const isZeroDriverExplicit = Boolean(
+    s.driverFreightValue === 0 &&
+    (isExplicitComp || offSystemDriverPaid > 0 || s.driverFreightRateSnapshot === 0 || s.realProfitData?.driverFreight === 0)
+  );
+  if (isZeroDriverExplicit) {
+    return { isPix, advancePix: 0, balancePix: 0 };
+  }
 
   const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
   const rate = Number(s.driverFreightRateSnapshot ?? cargo?.driverFreightValuePerTon ?? 0);
   const driverVal = Number(s.driverFreightValue || 0) > 0
     ? Number(s.driverFreightValue)
-    : (rate * ton);
-  const rawToll = Number(s.tollValue);
+    : (s.realProfitData?.driverFreight !== undefined && Number(s.realProfitData.driverFreight) > 0
+        ? Number(s.realProfitData.driverFreight)
+        : (rate * ton));
+  if (driverVal <= 0) {
+    return { isPix, advancePix: 0, balancePix: 0 };
+  }
+
+  const rawToll = Number(
+    s.tollValue ??
+    (s.realProfitData as any)?.tollValue ??
+    docs.toll_value ??
+    docs.pedagio ??
+    0
+  );
   const safeToll = (!isNaN(rawToll) && rawToll >= 0 && rawToll <= 25000) ? rawToll : 0;
   const advPct = s.advancePercentage !== undefined && s.advancePercentage !== null
     ? Number(s.advancePercentage)
@@ -109,7 +259,11 @@ export function getShipmentPixAdvanceAndBalance(
 
   const isExplicitPj = s.driverFreightType === 'PJ' || s.anttModality === 'ETC';
   const isPf = !isExplicitPj && (s.driverFreightType === 'PF' || s.anttModality === 'TAC');
-  const tollPaidSeparately = isDriverFreightPlusToll(cargo, isPf ? 'PF' : 'PJ', s);
+  const isAtuaImport =
+    String(s.id || '').startsWith('ATUA-') ||
+    Boolean(docs.atua_cd_ctrc || docs.atua_tipo || docs.atua_import_source);
+  const tollAlreadyExcluded = isDriverFreightAlreadyNetOfToll(s, cargo, driverVal, safeToll);
+  const baseAfterToll = tollAlreadyExcluded ? driverVal : Math.max(0, Number((driverVal - safeToll).toFixed(2)));
 
   const calc = calculateAdvanceAndBalance({
     driverFreightValue: driverVal,
@@ -118,7 +272,7 @@ export function getShipmentPixAdvanceAndBalance(
     tollValue: safeToll,
     advancePercentage: advPct,
     driverFreightType: isPf ? 'PF' : 'PJ',
-    tollPaidSeparately,
+    tollPaidSeparately: tollAlreadyExcluded,
   });
 
   // 1. Adiantamento PIX (líquido de pedágio e, no PF 100%, líquido de INSS + SEST/SENAT + IRRF)
@@ -128,13 +282,33 @@ export function getShipmentPixAdvanceAndBalance(
         ? Number((s.realProfitData as any).advanceValue)
         : null);
 
+  const discountVal = Math.max(0, Number(s.discountValue || 0));
+  const hasExplicitNetBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null && !isNaN(Number(s.netBalanceValue));
+  const netBalNum = hasExplicitNetBal ? Number(s.netBalanceValue) : null;
+  const balToRecNum =
+    s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null && !isNaN(Number(s.balanceToReceiveValue))
+      ? Number(s.balanceToReceiveValue)
+      : null;
+
+  // Caso histórico Atua CTRC: sem advanceValue informado e netBalanceValue = 100% do frete motorista
+  // (evita inventar 70% de adiantamento somado aos 100% de saldo = 170% do frete!)
+  if (
+    isAtuaImport &&
+    rawSavedAdv === null &&
+    netBalNum !== null &&
+    Math.abs(netBalNum - baseAfterToll) <= 1.50
+  ) {
+    const cleanBal = Math.max(0, Number((Math.min(baseAfterToll, netBalNum) - discountVal).toFixed(2)));
+    return { isPix, advancePix: 0, balancePix: cleanBal };
+  }
+
   let advancePix = rawSavedAdv !== null && !isNaN(rawSavedAdv)
     ? rawSavedAdv
     : calc.advanceInAccountValue;
 
   // Blindagem para cargas "+ Pedágio" (pago à parte pelo cliente): se o adiantamento gravado no banco
   // ainda refletir o cálculo antigo com pedágio abatido, usa o valor correto sem desconto do pedágio
-  if (tollPaidSeparately && safeToll > 0 && driverVal > 0 && rawSavedAdv !== null && !isNaN(rawSavedAdv)) {
+  if (tollAlreadyExcluded && !isAtuaImport && safeToll > 0 && driverVal > 0 && rawSavedAdv !== null && !isNaN(rawSavedAdv)) {
     const legacyWithTollDeducted = Number((Math.max(0, driverVal - safeToll) * (advPct / 100)).toFixed(2));
     if (
       Math.abs(rawSavedAdv - legacyWithTollDeducted) <= 1.50 &&
@@ -147,19 +321,9 @@ export function getShipmentPixAdvanceAndBalance(
   if (isPf && advPct >= 100 && advancePix > calc.advanceInAccountValue + 0.05) {
     advancePix = calc.advanceInAccountValue;
   }
-  advancePix = Math.max(0, Number(advancePix.toFixed(2)));
+  advancePix = Math.min(baseAfterToll, Math.max(0, Number(advancePix.toFixed(2))));
 
   // 2. Saldo PIX (líquido de pedágio, quebras e, no PF, líquido de INSS + SEST/SENAT + IRRF)
-  const discountVal = Math.max(0, Number(s.discountValue || 0));
-  const hasExplicitNetBal = s.netBalanceValue !== undefined && s.netBalanceValue !== null && !isNaN(Number(s.netBalanceValue));
-  const netBalNum = hasExplicitNetBal ? Number(s.netBalanceValue) : null;
-  const balToRecNum =
-    s.balanceToReceiveValue !== undefined && s.balanceToReceiveValue !== null && !isNaN(Number(s.balanceToReceiveValue))
-      ? Number(s.balanceToReceiveValue)
-      : null;
-
-  // Blindagem: se o embarque NÃO é 100% adiantamento, não tem desconto/quebra que zere o saldo,
-  // e net_balance_value ficou zerado indevidamente enquanto há saldo contratual > 0, usa o saldo real calculado/a receber
   const isAccidentalZeroNetBal =
     netBalNum === 0 &&
     advPct < 100 &&
@@ -177,8 +341,6 @@ export function getShipmentPixAdvanceAndBalance(
     balancePix = 0;
   } else if (rawSavedBal !== null && !isNaN(rawSavedBal)) {
     balancePix = rawSavedBal;
-    // Só aplica teto teórico PF se netBalanceValue não foi gravado líquido (ex: quando contém o saldo bruto pré-impostos)
-    const baseAfterToll = tollPaidSeparately ? driverVal : Math.max(0, driverVal - safeToll);
     const remainingGrossBeforePfTaxes = Math.max(0, Number((baseAfterToll - advancePix).toFixed(2)));
     const isUntaxedGrossSaved =
       !hasExplicitNetBal ||
@@ -191,6 +353,12 @@ export function getShipmentPixAdvanceAndBalance(
     }
   } else {
     balancePix = Math.max(0, Number((calc.balanceToReceiveValue - discountVal).toFixed(2)));
+  }
+
+  // Blindagem final pós-sincronização Atua: Adiantamento + Saldo nunca pode superar o Frete Motorista líquido
+  const maxRemainingBalance = Math.max(0, Number((baseAfterToll - advancePix).toFixed(2)));
+  if (balancePix > maxRemainingBalance + 0.05) {
+    balancePix = maxRemainingBalance;
   }
   balancePix = Math.max(0, Number(balancePix.toFixed(2)));
 

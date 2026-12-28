@@ -326,6 +326,57 @@ export function isShipmentFaturado(shipment?: { status?: any; cteNumber?: string
   return (cteNum !== '-' && cteNum.trim() !== '') || hasCteAttached(shipment);
 }
 
+/**
+ * Retorna a quantidade real de CT-es ATIVOS emitidos em um embarque.
+ * - Embarque sem CT-e, cancelado ou em status pré-CT-e: 0
+ * - Embarque comum ou com reemissão fiscal após cancelamento (cancelled_ctes): 1
+ * - Embarque multi-CT-e (ex: FEL-818 com 2111/2112, FEL-810 com 2114/2115 via subCtes / documents.sub_ctes):
+ *   retorna o total de sub-CT-es ativos distintos (excluindo cancelados).
+ */
+export function getShipmentCteCount(
+  shipment?: { status?: any; cteNumber?: string; subCtes?: any[]; documents?: any } | null
+): number {
+  if (!shipment) return 0;
+  const statusStr = String(shipment.status || '');
+  if (shipment.status === ShipmentStatus.Cancelado || statusStr === 'Cancelado') return 0;
+  if (shipment.status && !isCteApplicableForStatus(shipment.status)) return 0;
+
+  const cteVal = getShipmentCte(shipment);
+  const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '');
+  if (!hasCte) return 0;
+
+  const docs = shipment.documents || {};
+  const cancelledSet = new Set<string>();
+  if (Array.isArray(docs.cancelled_ctes)) {
+    for (const c of docs.cancelled_ctes) {
+      const clean = String(c?.cteNumber || '').replace(/\D/g, '').replace(/^0+/, '');
+      if (clean) cancelledSet.add(clean);
+    }
+  }
+
+  const rawSubs = Array.isArray(shipment.subCtes)
+    ? shipment.subCtes
+    : (Array.isArray(docs.sub_ctes)
+        ? docs.sub_ctes
+        : (Array.isArray(docs.subCtes) ? docs.subCtes : []));
+
+  if (rawSubs.length > 1) {
+    const uniqueActiveSubs = new Set<string>();
+    for (const sc of rawSubs) {
+      const rawNum = typeof sc === 'string' ? sc : (sc?.cteNumber || sc?.cte_number || sc?.number || '');
+      const clean = String(rawNum).replace(/\D/g, '').replace(/^0+/, '');
+      if (clean && !cancelledSet.has(clean)) {
+        uniqueActiveSubs.add(clean);
+      }
+    }
+    if (uniqueActiveSubs.size > 1) {
+      return uniqueActiveSubs.size;
+    }
+  }
+
+  return 1;
+}
+
 export const getShipmentCteNumber = getShipmentCte;
 
 /**

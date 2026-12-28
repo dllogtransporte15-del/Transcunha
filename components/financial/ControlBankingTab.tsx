@@ -23,6 +23,8 @@ import {
 } from '../../services/treasuryManagementService';
 import { BankStatementSyncCard } from './BankStatementSyncCard';
 import { OfxReconciliationTab } from './OfxReconciliationTab';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
 
 interface ControlBankingTabProps {
   accounts: BankAccount[];
@@ -31,6 +33,7 @@ interface ControlBankingTabProps {
   initialSubTab?: 'accounts' | 'ofx';
   canAccessOfx?: boolean;
   transactions?: FinancialTransaction[];
+  users?: User[];
   currentUser?: User | null;
   onUpdateTransaction?: (id: string, updates: Partial<FinancialTransaction>) => void;
   onAddTransaction?: (t: Omit<FinancialTransaction, 'id' | 'createdAt'>) => void;
@@ -52,6 +55,7 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
   initialSubTab = 'accounts',
   canAccessOfx = true,
   transactions = [],
+  users = [],
   currentUser,
   onUpdateTransaction,
   onAddTransaction,
@@ -106,15 +110,27 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
     0
   );
   const legacyTotal = accounts.reduce((s, a) => s + (a.active ? a.currentBalance : 0), 0);
-  const totalCurrentBalance = treasuryTotal !== 0 || accounts.length === 0 ? treasuryTotal : legacyTotal;
+  const totalCurrentBalance = treasuryConfig.bankAccounts.length > 0 ? treasuryTotal : legacyTotal;
 
   const [statementPanelAccId, setStatementPanelAccId] = useState<string | null>(null);
 
   const handleApplySyncedStatement = useCallback(
     (params: ApplyStatementParams) => {
+      const prevAcc = treasuryConfig.bankAccounts.find(b => b.id === params.accountId);
+      const label = prevAcc ? (treasuryConfig.cardLabels?.[prevAcc.id] || prevAcc.name) : (params.newBankNameIfCreated || 'Nova Conta');
       persistTreasury(applyStatementToTreasuryConfig(treasuryConfig, params));
+      recordFinancialAuditLog({
+        module: 'control-banking',
+        action: 'attachment',
+        user: currentUser,
+        entityLabel: label,
+        fieldName: 'Extrato Bancário',
+        previousValue: prevAcc ? formatBrlAudit(prevAcc.balance) : undefined,
+        newValue: formatBrlAudit(params.newBalance),
+        description: `Sincronizou extrato "${params.statementFileName}" na conta "${label}": saldo ${prevAcc ? `${formatBrlAudit(prevAcc.balance)} → ` : ''}${formatBrlAudit(params.newBalance)}${params.statementDate ? ` (ref. ${params.statementDate})` : ''}.`,
+      });
     },
-    [treasuryConfig, persistTreasury]
+    [treasuryConfig, persistTreasury, currentUser]
   );
 
 
@@ -136,6 +152,15 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
     persistTreasury({
       ...treasuryConfig,
       bankAccounts: [...treasuryConfig.bankAccounts, nextItem],
+    });
+    recordFinancialAuditLog({
+      module: 'control-banking',
+      action: 'create',
+      user: currentUser,
+      entityLabel: nextItem.name,
+      fieldName: 'Conta Bancária',
+      newValue: formatBrlAudit(nextItem.balance),
+      description: `Cadastrou conta bancária "${nextItem.name}" na Controladoria Bancária com saldo ${formatBrlAudit(nextItem.balance)}.`,
     });
 
     if (agency && accountNumber) {
@@ -163,11 +188,23 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
     const val = parseFloat(newBalanceInput.replace(',', '.'));
     if (!isNaN(val)) {
       if (editingTreasuryAcc) {
+        const prevBal = editingTreasuryAcc.balance;
+        const label = treasuryConfig.cardLabels?.[editingTreasuryAcc.id] || editingTreasuryAcc.name;
         persistTreasury({
           ...treasuryConfig,
           bankAccounts: treasuryConfig.bankAccounts.map(b =>
             b.id === editingTreasuryAcc.id ? { ...b, balance: Number(val.toFixed(2)) } : b
           ),
+        });
+        recordFinancialAuditLog({
+          module: 'control-banking',
+          action: 'update',
+          user: currentUser,
+          entityLabel: label,
+          fieldName: 'Saldo Bancário',
+          previousValue: formatBrlAudit(prevBal),
+          newValue: formatBrlAudit(val),
+          description: `Ajustou saldo da conta "${label}" de ${formatBrlAudit(prevBal)} para ${formatBrlAudit(val)}.`,
         });
       } else if (editingLegacyAcc) {
         onUpdateAccountBalance(editingLegacyAcc.id, val);
@@ -180,9 +217,20 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
 
   const handleDeleteTreasuryAcc = (id: string) => {
     if (treasuryConfig.bankAccounts.length <= 1) return;
+    const target = treasuryConfig.bankAccounts.find(b => b.id === id);
+    const label = target ? (treasuryConfig.cardLabels?.[target.id] || target.name) : id;
     persistTreasury({
       ...treasuryConfig,
       bankAccounts: treasuryConfig.bankAccounts.filter(b => b.id !== id),
+    });
+    recordFinancialAuditLog({
+      module: 'control-banking',
+      action: 'delete',
+      user: currentUser,
+      entityLabel: label,
+      fieldName: 'Conta Bancária',
+      previousValue: target ? formatBrlAudit(target.balance) : undefined,
+      description: `Removeu conta bancária "${label}" da Controladoria Bancária.`,
     });
   };
 
@@ -229,9 +277,12 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
           )}
         </div>
 
-        <span className="text-[11px] font-semibold text-slate-400 px-2 hidden sm:inline">
-          Controladoria Bancária Unificada
-        </span>
+        <div className="flex items-center gap-2 pr-1">
+          <FinancialAuditLogButton module="control-banking" users={users} />
+          <span className="text-[11px] font-semibold text-slate-400 px-2 hidden md:inline">
+            Controladoria Bancária Unificada
+          </span>
+        </div>
       </div>
 
       {activeSubTab === 'ofx' && canAccessOfx ? (

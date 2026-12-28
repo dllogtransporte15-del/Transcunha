@@ -5,6 +5,7 @@ import type {
   Cargo, 
   Client, 
   User,
+  Branch,
   ReceivableBillingModality
 } from '../../types';
 import { FinancialTransactionStatus, ShipmentStatus } from '../../types';
@@ -46,7 +47,7 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { getShipmentCteFileUrl, openDocumentInNewTab } from '../../utils/documentViewer';
-import { getShipmentCte, getShipmentEffectiveDate, getShipmentCteEmissionDate } from '../../utils';
+import { getShipmentCte, getShipmentEffectiveDate, getShipmentCteEmissionDate, isCteApplicableForStatus, isShipmentFaturado, parseDateToYmd } from '../../utils';
 import { parseBrazilianCurrency, formatBrl } from '../../utils/financialCalculations';
 import {
   extractDataFromBoletoFile,
@@ -54,6 +55,7 @@ import {
 } from '../../utils/invoiceExtractionService';
 import {
   areReceivablePartiesCompatible,
+  areReceivableFilialsCompatible,
   getAuthoritativeAtuaExcelCutoffDate,
   fetchRemoteReceivablesState,
   saveRemoteReceivablesState,
@@ -79,6 +81,9 @@ import {
   type ReceivableInvoiceRecord,
 } from '../../services/receivablesCloudService';
 import { AtuaReceivablesImportModal } from './AtuaReceivablesImportModal';
+import { resolveTranscunhaBranch } from './ControlShipmentsTab';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
 import type { AtuaReceivableTitle } from '../../utils/atuaReceivablesReportParser';
 
 export type CteInvoice = ReceivableInvoiceRecord;
@@ -91,6 +96,7 @@ interface AccountsReceivableTabProps {
   cargos?: Cargo[];
   clients?: Client[];
   users?: User[];
+  branches?: Branch[];
   currentUser?: User | null;
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
@@ -108,6 +114,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   cargos = [],
   clients = [],
   users = [],
+  branches = [],
   currentUser,
   sharedPeriodFilter,
   sharedCustomStartDate,
@@ -123,6 +130,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
   const [isImportingAtua, setIsImportingAtua] = useState(false);
   const [importSuccessBanner, setImportSuccessBanner] = useState<string | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
+  const [openCteDocsRowId, setOpenCteDocsRowId] = useState<string | null>(null);
 
   // Paginação leve (15 em 15 quando sem filtro ativo; exibe todos os resultados quando filtrado)
   const [visibleRowsCount, setVisibleRowsCount] = useState<number>(15);
@@ -378,33 +386,91 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     return { currentMonthPrefix: curPrefix, lastMonthPrefix: lastPrefix };
   }, []);
 
-  // Índice rápido de CT-e -> Embarques (com cliente e CNPJ para validação estrita em títulos 1:N)
-  const shipmentsByNormCte = useMemo(() => {
-    const map = new Map<string, Array<{ shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string; clientCnpj?: string }>>();
+  // Índices rápidos de Embarques ativos por ID e por CT-e (com cliente, CNPJ, filial e URL do PDF do CT-e)
+  const { shipmentsByNormCte, shipmentMetaById } = useMemo(() => {
+    type LinkedShipMeta = {
+      shipmentId: string;
+      cteNumber: string;
+      normCtes: string[];
+      cteUrl?: string | null;
+      clientName: string;
+      clientNames: string[];
+      clientCnpj?: string;
+      filialName: string;
+      companyFreight: number;
+    };
+    const byCte = new Map<string, LinkedShipMeta[]>();
+    const byId = new Map<string, LinkedShipMeta>();
     const cargosMap = new Map((cargos || []).map(c => [c.id, c]));
     const clientsMap = new Map((clients || []).map(cl => [cl.id, cl]));
+    const fullUserMap = new Map((users || []).map(u => [u.id, u]));
+
     for (const s of shipments || []) {
+      if (s.status === ShipmentStatus.Cancelado) continue;
       const cteRaw = getShipmentCte(s) || s.cteNumber || '';
-      const norms = extractNormalizedCtes(cteRaw);
-      if (norms.length === 0) continue;
+      const subCtesRaw = Array.isArray((s.documents as any)?.sub_ctes)
+        ? (s.documents as any).sub_ctes.map((x: any) => (typeof x === 'string' ? x : (x?.number || x?.cteNumber || ''))).join(' ')
+        : '';
+      const norms = extractNormalizedCtes(`${cteRaw} ${subCtesRaw}`);
       const cargo = s.cargoId ? cargosMap.get(s.cargoId) : undefined;
       const client = cargo?.clientId ? clientsMap.get(cargo.clientId) : undefined;
-      const cName =
-        (s.documents as any)?.cte_tomador ||
-        client?.nomeFantasia ||
-        client?.razaoSocial ||
-        'Cliente';
+      const branchMatch = cargo?.clientBranchId
+        ? client?.secondaryCnpjs?.find(b => b.id === cargo.clientBranchId)
+        : undefined;
+      const tomadorDoc = (s.documents as any)?.cte_tomador;
+      const clientNames = Array.from(
+        new Set(
+          [
+            tomadorDoc,
+            branchMatch?.razaoSocial,
+            branchMatch?.nomeFantasia,
+            client?.nomeFantasia,
+            client?.razaoSocial,
+          ]
+            .map(v => (typeof v === 'string' ? v.trim() : ''))
+            .filter(Boolean)
+        )
+      );
+      const cName = clientNames[0] || 'Cliente';
+      const cCnpj =
+        (s.documents as any)?.cte_tomador_cnpj ||
+        branchMatch?.cnpj ||
+        cargo?.clientCnpj ||
+        client?.cnpj;
       const url = getShipmentCteFileUrl(s);
+      const tcBranch = resolveTranscunhaBranch(s, cargo, fullUserMap, branches);
+      const ton = Number(s.loadedTonnage || s.shipmentTonnage || 0);
+      const companyRate = s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0;
+      const companyFreight =
+        s.realProfitData?.companyFreight && s.realProfitData.companyFreight > 0
+          ? Number(s.realProfitData.companyFreight)
+          : companyRate > 0
+          ? Number((ton * companyRate).toFixed(2))
+          : 0;
+
+      const meta: LinkedShipMeta = {
+        shipmentId: s.id,
+        cteNumber: cteRaw || (norms[0] || 'S/N'),
+        normCtes: norms,
+        cteUrl: url,
+        clientName: cName,
+        clientNames,
+        clientCnpj: cCnpj,
+        filialName: tcBranch.unitName,
+        companyFreight,
+      };
+      byId.set(s.id, meta);
+
       for (const n of norms) {
-        const list = map.get(n) || [];
+        const list = byCte.get(n) || [];
         if (!list.some(item => item.shipmentId === s.id)) {
-          list.push({ shipmentId: s.id, cteNumber: cteRaw, cteUrl: url, clientName: cName, clientCnpj: client?.cnpj });
+          list.push(meta);
         }
-        map.set(n, list);
+        byCte.set(n, list);
       }
     }
-    return map;
-  }, [shipments, cargos, clients]);
+    return { shipmentsByNormCte: byCte, shipmentMetaById: byId };
+  }, [shipments, cargos, clients, users, branches]);
 
   // 0. Processar Títulos Agrupados / Importados do Atua (1 Fatura/Boleto ↔ N CT-es)
   const atuaGroupReceivables = useMemo(() => {
@@ -427,6 +493,18 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       portador?: string;
     }> = [];
 
+    const isMetaPartyCompatible = (
+      inv: CteInvoice,
+      m: { clientName: string; clientNames: string[]; clientCnpj?: string }
+    ): boolean => {
+      if (m.clientNames.length === 0) {
+        return areReceivablePartiesCompatible(inv.clientName, inv.clientCnpj, m.clientName, m.clientCnpj);
+      }
+      return m.clientNames.some(cn =>
+        areReceivablePartiesCompatible(inv.clientName, inv.clientCnpj, cn, m.clientCnpj)
+      );
+    };
+
     for (const [mapKey, inv] of Object.entries(invoicesMap || {})) {
       if (!inv || !isGroupedAtuaReceivable(inv)) continue;
       const dedupId = inv.id || mapKey;
@@ -435,26 +513,71 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
       const ctes = getReceivableRecordCtes(inv);
       const linkedShipmentsMap = new Map<string, { shipmentId: string; cteNumber: string; cteUrl?: string | null; clientName: string; clientCnpj?: string }>();
-      for (const cte of ctes) {
-        const matches = shipmentsByNormCte.get(cte) || [];
-        matches
-          .filter(m => areReceivablePartiesCompatible(inv.clientName, inv.clientCnpj, m.clientName, m.clientCnpj))
-          .forEach(m => linkedShipmentsMap.set(m.shipmentId, m));
+
+      // 1. Vínculos explicitamente verificados (prevalecem mesmo quando o Sacado no Atua difere do Tomador cadastrado)
+      if (Array.isArray(inv.verifiedShipmentIds)) {
+        for (const sid of inv.verifiedShipmentIds) {
+          const meta = shipmentMetaById.get(sid);
+          if (meta) linkedShipmentsMap.set(meta.shipmentId, meta);
+        }
       }
 
-      const effectiveDue = normalizeDateToYmd(inv.dueDate) || todayStr;
-      const effectiveIssue = normalizeDateToYmd(inv.issueDate) || effectiveDue;
+      // 2. Vínculos por shipmentIds / shipmentId com validação de filial, cliente e CT-e
+      const explicitSids = [
+        ...(Array.isArray(inv.shipmentIds) ? inv.shipmentIds : []),
+        ...(inv.shipmentId ? [inv.shipmentId] : []),
+      ];
+      for (const sid of explicitSids) {
+        if (linkedShipmentsMap.has(sid)) continue;
+        const meta = shipmentMetaById.get(sid);
+        if (!meta) continue;
+        if (inv.filialName && !areReceivableFilialsCompatible(inv.filialName, meta.filialName)) continue;
+        if (!isMetaPartyCompatible(inv, meta)) continue;
+        if (ctes.length > 0 && meta.normCtes.length > 0 && !meta.normCtes.some(c => ctes.includes(c))) continue;
+        linkedShipmentsMap.set(meta.shipmentId, meta);
+      }
+
+      // 3. Vínculo 1:N por número exato de CT-e + filial compatível + cliente compatível
+      for (const cte of ctes) {
+        const matches = shipmentsByNormCte.get(cte) || [];
+        const strictMatches = matches.filter(
+          m =>
+            (!inv.filialName || areReceivableFilialsCompatible(inv.filialName, m.filialName)) &&
+            isMetaPartyCompatible(inv, m)
+        );
+        if (strictMatches.length > 0) {
+          strictMatches.forEach(m => linkedShipmentsMap.set(m.shipmentId, m));
+        } else if (ctes.length === 1) {
+          // Fallback controlado para títulos 1:1 com divergência de razão social: mesmo CT-e + mesma filial + mesmo valor
+          const invAmt = Number(inv.balanceAmount && inv.balanceAmount > 0 ? inv.balanceAmount : inv.amount) || 0;
+          const amountMatches = matches.filter(
+            m =>
+              (!inv.filialName || areReceivableFilialsCompatible(inv.filialName, m.filialName)) &&
+              invAmt > 0 &&
+              m.companyFreight > 0 &&
+              Math.abs(m.companyFreight - invAmt) <= 1.0
+          );
+          if (amountMatches.length === 1) {
+            linkedShipmentsMap.set(amountMatches[0].shipmentId, amountMatches[0]);
+          }
+        }
+      }
+
+      const effectiveDue = normalizeDateToYmd(inv.dueDate) || normalizeDateToYmd(inv.issueDate) || '';
+      const effectiveIssue = normalizeDateToYmd(inv.issueDate) || '';
       const override = resolveReceivableStatusOverride(cteStatusOverrides, inv);
       const status = resolveReceivableDisplayStatus({
         invoice: inv,
         statusOverride: override,
         todayYmd: todayStr,
       });
-      const payDate = resolveReceivablePaymentDate(paymentDates, inv);
+      const payDate = normalizeDateToYmd(resolveReceivablePaymentDate(paymentDates, inv));
 
       const effectiveAmount = status === 'Recebido'
         ? Number(inv.paidAmount && inv.paidAmount > 0 ? inv.paidAmount : inv.amount) || 0
         : Number(inv.balanceAmount && inv.balanceAmount > 0 ? inv.balanceAmount : inv.amount) || 0;
+
+      if (effectiveAmount <= 0) continue;
 
       results.push({
         id: `atua_${dedupId}`,
@@ -462,7 +585,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         invoice: inv,
         invoiceNumber: inv.invoiceNumber,
         clientName: inv.clientName || 'Cliente não identificado',
-        dueDate: effectiveDue,
+        dueDate: effectiveDue || todayStr,
         issueDate: effectiveIssue,
         paymentDate: payDate,
         receivableAmount: effectiveAmount,
@@ -476,9 +599,9 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
 
     return results.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
-  }, [invoicesMap, cteStatusOverrides, paymentDates, shipmentsByNormCte, todayStr]);
+  }, [invoicesMap, cteStatusOverrides, paymentDates, shipmentsByNormCte, shipmentMetaById, todayStr]);
 
-  // Conjunto de embarques/CT-es já cobertos por títulos 1:N (com filtro estrito por cliente para evitar ocultar CT-e homônimo de outro cliente)
+  // Conjunto de embarques/CT-es já cobertos por títulos 1:N (mesma regra exata do cabeçalho global FinancialPage)
   const coveredByAtuaGroup = useMemo(() => {
     const shipmentIds = new Set<string>();
     const cteClientPairs: Array<{ cte: string; clientName?: string; clientCnpj?: string }> = [];
@@ -490,79 +613,100 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           clientCnpj: grp.invoice.clientCnpj,
         })
       );
+      if (Array.isArray(grp.invoice.shipmentIds)) {
+        grp.invoice.shipmentIds.forEach(sid => shipmentIds.add(sid));
+      }
+      if (Array.isArray(grp.invoice.verifiedShipmentIds)) {
+        grp.invoice.verifiedShipmentIds.forEach(sid => shipmentIds.add(sid));
+      }
+      if (grp.invoice.shipmentId) shipmentIds.add(grp.invoice.shipmentId);
       grp.linkedShipments.forEach(ls => shipmentIds.add(ls.shipmentId));
     }
     return { shipmentIds, cteClientPairs };
   }, [atuaGroupReceivables]);
 
-  // 1. Processar CT-es como Contas a Receber por Cliente
+  // 1. Processar CT-es como Contas a Receber por Cliente (mesma regra exata do FinancialPage)
   const cteReceivables = useMemo(() => {
     if (!shipments || shipments.length === 0) return [];
 
     const cargosMap = new Map((cargos || []).map(c => [c.id, c]));
     const clientsMap = new Map((clients || []).map(cl => [cl.id, cl]));
+    const fullUserMap = new Map((users || []).map(u => [u.id, u]));
 
     return shipments
       .filter(s => {
-        const cteFile = getShipmentCteFileUrl(s);
-        return Boolean(s.cteNumber || cteFile);
+        if (s.status === ShipmentStatus.Cancelado) return false;
+        const cteVal = getShipmentCte(s);
+        const hasCte = Boolean(cteVal && cteVal !== '-' && cteVal.trim() !== '' && isCteApplicableForStatus(s.status));
+        return hasCte || isShipmentFaturado(s);
       })
       .map(s => {
         const cargo = s.cargoId ? cargosMap.get(s.cargoId) : undefined;
         const client = cargo?.clientId ? clientsMap.get(cargo.clientId) : undefined;
         const cteFile = getShipmentCteFileUrl(s);
-        const cteNum = s.cteNumber || 'S/N';
+        const resolvedCte = getShipmentCte(s);
+        const cteNum = (resolvedCte && resolvedCte !== '-') ? resolvedCte : (s.cteNumber || 'S/N');
+        const tcBranch = resolveTranscunhaBranch(s, cargo, fullUserMap, branches);
         const clientDisplayName =
           (s.documents as any)?.cte_tomador ||
           client?.nomeFantasia ||
           client?.razaoSocial ||
-          'Cliente não identificado';
+          'Cliente Tomador';
         const clientId = client?.id || cargo?.clientId || '';
 
         const ton = Number(s.shipmentTonnage) || 0;
         const companyRate = s.companyFreightRateSnapshot ?? cargo?.companyFreightValuePerTon ?? 0;
-        const companyFreightTotal = companyRate > 0 
-          ? (companyRate * ton) 
-          : ((Number(s.driverFreightValue) || 0) * 1.15);
+        const companyFreightTotal = (s.realProfitData?.companyFreight && s.realProfitData.companyFreight > 0)
+          ? Number(s.realProfitData.companyFreight)
+          : (companyRate > 0 ? companyRate * ton : ((Number(s.driverFreightValue) || 0) * 1.15));
 
-        const dateVal = normalizeDateToYmd(getShipmentEffectiveDate(s)) || normalizeDateToYmd(s.scheduledDate) || normalizeDateToYmd(s.createdAt) || todayStr;
+        const sDate =
+          getShipmentEffectiveDate(s) ||
+          (s.scheduledDate ? parseDateToYmd(s.scheduledDate) : null) ||
+          s.createdAt?.split('T')[0] ||
+          '';
+        const dateVal = normalizeDateToYmd(sDate) || todayStr;
         const rawEmission = getShipmentCteEmissionDate(s);
         const emissionDate = normalizeDateToYmd(rawEmission) || dateVal;
         const linkedEntry = findReceivableEntry(invoicesMap, s.id, cteNum, {
           clientName: clientDisplayName,
           clientCnpj: client?.cnpj,
           expectedAmount: companyFreightTotal,
+          filialName: tcBranch.unitName,
         });
         const linkedInv = linkedEntry?.record;
         const normalizedInvDue = normalizeDateToYmd(linkedInv?.dueDate);
         const effectiveDueDate = normalizedInvDue || dateVal;
+        const receivableAmt = linkedInv?.amount && linkedInv.amount > 0 ? Number(linkedInv.amount) : companyFreightTotal;
 
-        // Status unificado com Planilha de Embarques: padrão Pendente; Recebido só com baixa explícita;
-        // Atrasado (VENCIDO) automaticamente quando hoje > DATA VENCIM.
+        // Status 100% unificado com o cabeçalho do Financeiro e Planilha de Embarques:
+        // CT-e sem fatura/vencimento registrado permanece 'Pendente' (A Receber), nunca 'Atrasado'.
         const override = resolveReceivableStatusOverride(cteStatusOverrides, linkedInv, s.id);
         const status = resolveReceivableDisplayStatus({
           invoice: linkedInv,
           statusOverride: override,
-          fallbackDueDate: linkedInv ? undefined : dateVal,
           todayYmd: todayStr,
         });
 
         return {
           id: `cte_${s.id}`,
           shipmentId: s.id,
+          shipmentStatus: s.status,
           orderId: s.orderId,
           cteNumber: cteNum,
           cteUrl: cteFile,
+          sDate: dateVal,
           emissionDate,
           dueDate: effectiveDueDate,
-          paymentDate: resolveReceivablePaymentDate(paymentDates, linkedInv, s.id),
+          paymentDate: normalizeDateToYmd(resolveReceivablePaymentDate(paymentDates, linkedInv, s.id)),
           clientId,
           clientName: clientDisplayName,
           clientCnpj: client?.cnpj,
           driverName: s.driverName || 'Motorista',
           horsePlate: s.horsePlate || '-',
           tonnage: ton,
-          receivableAmount: companyFreightTotal,
+          companyFreightTotal,
+          receivableAmount: receivableAmt,
           status,
           origin: cargo?.origin || 'Origem',
           destination: cargo?.destination || 'Destino',
@@ -570,18 +714,26 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           linkedInvoiceKey: linkedEntry?.key,
         };
       })
+      .filter(item => item.companyFreightTotal > 0 && item.receivableAmount > 0)
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
-  }, [shipments, cargos, clients, cteStatusOverrides, invoicesMap, paymentDates, todayStr]);
+  }, [shipments, cargos, clients, users, branches, cteStatusOverrides, invoicesMap, paymentDates, todayStr]);
 
-  // 2. Processar Lançamentos Manuais a Receber
+  // 2. Processar Lançamentos Manuais a Receber (exclui duplicatas automáticas tx_rec_ship_* e cancelados — igual ao FinancialPage)
   const manualReceivables = useMemo(() => {
     return (transactions || [])
-      .filter(t => t.type === 'receivable')
+      .filter(t =>
+        t.type === 'receivable' &&
+        !t.id.startsWith('tx_rec_ship_') &&
+        t.status !== FinancialTransactionStatus.Cancelado &&
+        (Number(t.amount) || 0) > 0
+      )
       .map(t => {
         const linkedInv = invoicesMap[t.id];
-        const normalizedDue = normalizeDateToYmd(linkedInv?.dueDate) || normalizeDateToYmd(t.dueDate) || todayStr;
         const isReceived = t.status === FinancialTransactionStatus.Recebido || t.status === FinancialTransactionStatus.Pago;
-        const isOverdue = t.status === FinancialTransactionStatus.Atrasado || (!isReceived && todayStr > normalizedDue);
+        const rawDt = isReceived ? (t.paymentDate || t.dueDate || t.createdAt) : (t.dueDate || t.paymentDate || t.createdAt);
+        const dtYmd = normalizeDateToYmd(rawDt) || (rawDt ? String(rawDt).slice(0, 10) : todayStr);
+        const normalizedDue = normalizeDateToYmd(linkedInv?.dueDate) || dtYmd;
+        const isOverdue = !isReceived && Boolean(normalizedDue && normalizedDue < todayStr);
         const displayStatus: 'Pendente' | 'Recebido' | 'Atrasado' = isReceived ? 'Recebido' : isOverdue ? 'Atrasado' : 'Pendente';
 
         return {
@@ -589,8 +741,9 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           description: t.description,
           clientName: t.supplierOrClientName || 'Cliente Geral',
           category: t.category,
-          receivableAmount: linkedInv?.amount && linkedInv.amount > 0 ? linkedInv.amount : t.amount,
+          receivableAmount: Number(t.amount) || 0,
           dueDate: normalizedDue,
+          paymentDate: isReceived ? dtYmd : undefined,
           status: displayStatus,
           documentNumber: t.documentNumber,
         };
@@ -656,6 +809,17 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         setCloudSyncError(`Erro ao salvar baixa na nuvem: ${res.error || 'verifique sua conexão'}`);
       }
     }
+
+    recordFinancialAuditLog({
+      module: 'receivables',
+      action: markingReceived ? 'payment' : 'reopen',
+      user: currentUser,
+      entityLabel: linkedRecord?.invoiceNumber || targetKey,
+      fieldName: 'Status de Recebimento',
+      previousValue: currentStatus,
+      newValue: newStatus,
+      description: `${markingReceived ? 'Registrou recebimento (baixa)' : 'Reabriu título'} ${linkedRecord?.invoiceNumber ? `${linkedRecord.invoiceNumber} (${linkedRecord.clientName || 'Cliente'})` : targetKey}${linkedRecord?.amount ? ` — ${formatBrlAudit(linkedRecord.amount)}` : ''}.`,
+    });
   };
 
   // Confirmar Importação do Relatório Analítico / Título de Crédito Detalhado do Atua (Upsert inteligente 1:N com validação estrita de cliente e filial)
@@ -723,21 +887,74 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       setImportSuccessBanner(
         `Sincronização Atua concluída: ${batchRes.createdCount} novo(s), ${batchRes.updatedCount} atualizado(s)${paidInfo} (PDFs existentes preservados) e ${batchRes.linkedShipmentsCount} embarque(s)/CT-e(s) vinculados automaticamente na Planilha.`
       );
+      recordFinancialAuditLog({
+        module: 'receivables',
+        action: 'import',
+        user: currentUser,
+        entityLabel: `Relatório Atua (${selectedTitles.length} títulos)`,
+        fieldName: 'Importação Atua',
+        newValue: `${batchRes.createdCount} novo(s) • ${batchRes.updatedCount} atualizado(s)`,
+        description: `Importou Relatório Atua em Contas a Receber: ${batchRes.createdCount} título(s) criado(s), ${batchRes.updatedCount} atualizado(s)${paidInfo}, ${batchRes.linkedShipmentsCount} embarque(s) vinculado(s).`,
+      });
     } finally {
       setIsImportingAtua(false);
     }
   };
 
-  // Filtro de Período Padronizado
-  const matchesPeriod = (dateStr: string) => {
-    const { startDate, endDate } = getStandardPeriodRange(periodPreset, customStartDate, customEndDate);
-    if (startDate && dateStr < startDate) return false;
-    if (endDate && dateStr > endDate) return false;
+  // Filtro de Período Padronizado (100% alinhado à regra do cabeçalho global FinancialPage)
+  const periodRange = useMemo(
+    () => getStandardPeriodRange(periodPreset, customStartDate, customEndDate),
+    [periodPreset, customStartDate, customEndDate]
+  );
+
+  const matchesPeriod = (dateStr?: string | null) => {
+    if (!periodRange.startDate && !periodRange.endDate) return true;
+    const ymd = dateStr ? (normalizeDateToYmd(dateStr) || String(dateStr).slice(0, 10)) : '';
+    if (!ymd) return false;
+    if (periodRange.startDate && ymd < periodRange.startDate) return false;
+    if (periodRange.endDate && ymd > periodRange.endDate) return false;
     return true;
   };
 
-  // Filtragem: Títulos Agrupados / Importados do Atua (1:N)
-  const filteredAtuaGroups = useMemo(() => {
+  // Classificação temporal idêntica ao cabeçalho do Financeiro:
+  // - Recebido: entra se (paymentDate || dueDate) estiver no período
+  // - A Receber: em aberto (Pendente ou Atrasado) com vencimento OU emissão no período
+  // - Vencidos: todos os títulos em aberto atrasados com vencimento <= fim do período (inclui anos anteriores)
+  const classifyReceivablePeriod = (params: {
+    status: 'Pendente' | 'Recebido' | 'Atrasado';
+    dueDate?: string;
+    issueOrBaseDate?: string;
+    paymentDate?: string;
+  }) => {
+    const { status, dueDate, issueOrBaseDate, paymentDate } = params;
+    if (status === 'Recebido') {
+      const refDate = paymentDate || dueDate || issueOrBaseDate || '';
+      const inReceived = matchesPeriod(refDate);
+      return {
+        visible: inReceived,
+        countsInPeriodReceivable: false,
+        countsInPeriodReceived: inReceived,
+        countsInAccumulatedOverdue: false,
+      };
+    }
+
+    const refDate = dueDate || issueOrBaseDate || '';
+    const inPeriodOpen =
+      matchesPeriod(refDate) || (Boolean(issueOrBaseDate) && matchesPeriod(issueOrBaseDate));
+    const accumOverdue =
+      status === 'Atrasado' &&
+      (!periodRange.endDate || !refDate || refDate <= periodRange.endDate);
+
+    return {
+      visible: inPeriodOpen || accumOverdue,
+      countsInPeriodReceivable: inPeriodOpen,
+      countsInPeriodReceived: false,
+      countsInAccumulatedOverdue: accumOverdue,
+    };
+  };
+
+  // Filtragem (antes do statusFilter): Títulos Agrupados / Importados do Atua (1:N)
+  const filteredAtuaGroupsBase = useMemo(() => {
     const selectedClientObj = selectedClientId !== 'all' ? (clients || []).find(c => c.id === selectedClientId) : undefined;
     const selectedClientHints = selectedClientObj
       ? [selectedClientObj.nomeFantasia, selectedClientObj.razaoSocial]
@@ -745,108 +962,117 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           .map(n => n!.toLowerCase().trim())
       : [];
 
-    return atuaGroupReceivables.filter(grp => {
-      if (searchTerm) {
-        const s = searchTerm.toLowerCase();
-        const match =
-          grp.invoiceNumber.toLowerCase().includes(s) ||
-          grp.clientName.toLowerCase().includes(s) ||
-          (grp.bankNumber && grp.bankNumber.toLowerCase().includes(s)) ||
-          (grp.portador && grp.portador.toLowerCase().includes(s)) ||
-          grp.ctes.some(c => c.toLowerCase().includes(s));
-        if (!match) return false;
-      }
+    return atuaGroupReceivables
+      .map(grp => ({
+        grp,
+        cls: classifyReceivablePeriod({
+          status: grp.status,
+          dueDate: grp.dueDate,
+          issueOrBaseDate: grp.issueDate,
+          paymentDate: grp.paymentDate,
+        }),
+      }))
+      .filter(({ grp, cls }) => {
+        if (!cls.visible) return false;
 
-      if (selectedClientId !== 'all') {
-        const grpClientLower = grp.clientName.toLowerCase();
-        const nameMatch = selectedClientHints.some(h => grpClientLower.includes(h) || h.includes(grpClientLower));
-        if (!nameMatch) return false;
-      }
+        if (searchTerm) {
+          const s = searchTerm.toLowerCase();
+          const match =
+            grp.invoiceNumber.toLowerCase().includes(s) ||
+            grp.clientName.toLowerCase().includes(s) ||
+            (grp.bankNumber && grp.bankNumber.toLowerCase().includes(s)) ||
+            (grp.portador && grp.portador.toLowerCase().includes(s)) ||
+            grp.ctes.some(c => c.toLowerCase().includes(s));
+          if (!match) return false;
+        }
 
-      if (cteSearchNumber && !grp.ctes.some(c => c.includes(cteSearchNumber.trim()))) {
-        return false;
-      }
+        if (selectedClientId !== 'all') {
+          const grpClientLower = grp.clientName.toLowerCase();
+          const nameMatch = selectedClientHints.some(h => grpClientLower.includes(h) || h.includes(grpClientLower));
+          if (!nameMatch) return false;
+        }
 
-      if (statusFilter !== 'all' && grp.status !== statusFilter) {
-        return false;
-      }
+        if (cteSearchNumber && !grp.ctes.some(c => c.includes(cteSearchNumber.trim()))) {
+          return false;
+        }
 
-      if (!matchesPeriod(grp.dueDate) && !matchesPeriod(grp.issueDate)) {
-        return false;
-      }
+        return true;
+      });
+  }, [atuaGroupReceivables, searchTerm, selectedClientId, clients, cteSearchNumber, periodRange]);
 
-      return true;
-    });
-  }, [atuaGroupReceivables, searchTerm, selectedClientId, clients, cteSearchNumber, statusFilter, periodPreset, customStartDate, customEndDate]);
+  // Filtragem (antes do statusFilter): CT-e
+  const filteredCtesBase = useMemo(() => {
+    return cteReceivables
+      .map(item => ({
+        item,
+        cls: classifyReceivablePeriod({
+          status: item.status,
+          dueDate: item.dueDate,
+          issueOrBaseDate: item.sDate,
+          paymentDate: item.paymentDate,
+        }),
+      }))
+      .filter(({ item, cls }) => {
+        if (!cls.visible) return false;
 
-  // Filtragem: CT-e
-  const filteredCtes = useMemo(() => {
-    return cteReceivables.filter(item => {
-      const inv = item.linkedInvoice || findReceivableRecord(invoicesMap, item.shipmentId, item.cteNumber);
-      if (searchTerm) {
-        const s = searchTerm.toLowerCase();
-        const match = 
-          item.cteNumber.toLowerCase().includes(s) ||
-          item.clientName.toLowerCase().includes(s) ||
-          item.driverName.toLowerCase().includes(s) ||
-          item.horsePlate.toLowerCase().includes(s) ||
-          item.shipmentId.toLowerCase().includes(s) ||
-          (inv?.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(s)) ||
-          (inv?.bankNumber && inv.bankNumber.toLowerCase().includes(s));
-        if (!match) return false;
-      }
+        const inv = item.linkedInvoice || findReceivableRecord(invoicesMap, item.shipmentId, item.cteNumber);
+        if (searchTerm) {
+          const s = searchTerm.toLowerCase();
+          const match =
+            item.cteNumber.toLowerCase().includes(s) ||
+            item.clientName.toLowerCase().includes(s) ||
+            item.driverName.toLowerCase().includes(s) ||
+            item.horsePlate.toLowerCase().includes(s) ||
+            item.shipmentId.toLowerCase().includes(s) ||
+            (inv?.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(s)) ||
+            (inv?.bankNumber && inv.bankNumber.toLowerCase().includes(s));
+          if (!match) return false;
+        }
 
-      if (selectedClientId !== 'all' && item.clientId !== selectedClientId) {
-        return false;
-      }
+        if (selectedClientId !== 'all' && item.clientId !== selectedClientId) {
+          return false;
+        }
 
-      if (cteSearchNumber && !item.cteNumber.toLowerCase().includes(cteSearchNumber.toLowerCase())) {
-        return false;
-      }
+        if (cteSearchNumber && !item.cteNumber.toLowerCase().includes(cteSearchNumber.toLowerCase())) {
+          return false;
+        }
 
-      if (statusFilter !== 'all' && item.status !== statusFilter) {
-        return false;
-      }
+        return true;
+      });
+  }, [cteReceivables, searchTerm, selectedClientId, cteSearchNumber, periodRange, invoicesMap]);
 
-      const effectiveDueDate = normalizeDateToYmd(inv?.dueDate) || item.dueDate;
-      if (!matchesPeriod(effectiveDueDate) && !matchesPeriod(item.emissionDate)) {
-        return false;
-      }
+  // Filtragem (antes do statusFilter): Manuais
+  const filteredManualsBase = useMemo(() => {
+    return manualReceivables
+      .map(item => ({
+        item,
+        cls: classifyReceivablePeriod({
+          status: item.status,
+          dueDate: item.dueDate,
+          paymentDate: item.paymentDate,
+        }),
+      }))
+      .filter(({ item, cls }) => {
+        if (!cls.visible) return false;
 
-      return true;
-    });
-  }, [cteReceivables, searchTerm, selectedClientId, cteSearchNumber, statusFilter, periodPreset, customStartDate, customEndDate, currentMonthPrefix, lastMonthPrefix, invoicesMap]);
+        const inv = invoicesMap[item.id];
+        if (searchTerm) {
+          const s = searchTerm.toLowerCase();
+          const match =
+            item.description.toLowerCase().includes(s) ||
+            item.clientName.toLowerCase().includes(s) ||
+            item.category.toLowerCase().includes(s) ||
+            (item.documentNumber && item.documentNumber.toLowerCase().includes(s)) ||
+            (inv?.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(s));
+          if (!match) return false;
+        }
 
-  // Filtragem: Manuais
-  const filteredManuals = useMemo(() => {
-    return manualReceivables.filter(item => {
-      const inv = invoicesMap[item.id];
-      if (searchTerm) {
-        const s = searchTerm.toLowerCase();
-        const match = 
-          item.description.toLowerCase().includes(s) ||
-          item.clientName.toLowerCase().includes(s) ||
-          item.category.toLowerCase().includes(s) ||
-          (item.documentNumber && item.documentNumber.toLowerCase().includes(s)) ||
-          (inv?.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(s));
-        if (!match) return false;
-      }
+        return true;
+      });
+  }, [manualReceivables, searchTerm, periodRange, invoicesMap]);
 
-      if (statusFilter !== 'all' && item.status !== statusFilter) {
-        return false;
-      }
-
-      const effectiveDueDate = normalizeDateToYmd(inv?.dueDate) || item.dueDate;
-      if (!matchesPeriod(effectiveDueDate)) {
-        return false;
-      }
-
-      return true;
-    });
-  }, [manualReceivables, searchTerm, statusFilter, periodPreset, customStartDate, customEndDate, currentMonthPrefix, lastMonthPrefix, invoicesMap]);
-
-  // Lista Consolidada a Receber (com proteção anti-duplicidade 1:N na visão "Todos")
-  const consolidatedList = useMemo(() => {
+  // Lista Consolidada Base (antes do statusFilter — usada para os KPIs baterem 100% com o cabeçalho do Financeiro)
+  const consolidatedListBase = useMemo(() => {
     const list: Array<{
       id: string;
       kind: 'atua_group' | 'cte' | 'manual';
@@ -857,20 +1083,37 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
       dueDate: string;
       receivableAmount: number;
       status: 'Pendente' | 'Recebido' | 'Atrasado';
+      countsInPeriodReceivable: boolean;
+      countsInPeriodReceived: boolean;
+      countsInAccumulatedOverdue: boolean;
       documentUrl?: string | null;
+      cteDocs: Array<{ shipmentId: string; cteNumber: string; cteUrl: string }>;
       details?: string;
       invoice?: CteInvoice;
       originalItem: any;
     }> = [];
 
     if (activeSection === 'all' || activeSection === 'atua_group') {
-      filteredAtuaGroups.forEach(grp => {
+      filteredAtuaGroupsBase.forEach(({ grp, cls }) => {
         const ctesLabel =
           grp.ctes.length === 0
             ? 'Título importado do Atua (sem CT-e listado)'
             : grp.ctes.length === 1
             ? `CT-e ${grp.ctes[0]}`
             : `${grp.ctes.length} CT-es vinculados (${grp.ctes.slice(0, 5).join(', ')}${grp.ctes.length > 5 ? '...' : ''})`;
+
+        const seenUrls = new Set<string>();
+        const cteDocs: Array<{ shipmentId: string; cteNumber: string; cteUrl: string }> = [];
+        for (const ls of grp.linkedShipments) {
+          if (ls.cteUrl && !seenUrls.has(ls.cteUrl)) {
+            seenUrls.add(ls.cteUrl);
+            cteDocs.push({
+              shipmentId: ls.shipmentId,
+              cteNumber: ls.cteNumber,
+              cteUrl: ls.cteUrl,
+            });
+          }
+        }
 
         list.push({
           id: grp.id,
@@ -882,7 +1125,11 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           dueDate: grp.dueDate,
           receivableAmount: grp.receivableAmount,
           status: grp.status,
-          documentUrl: grp.linkedShipments.length === 1 ? grp.linkedShipments[0].cteUrl : null,
+          countsInPeriodReceivable: cls.countsInPeriodReceivable,
+          countsInPeriodReceived: cls.countsInPeriodReceived,
+          countsInAccumulatedOverdue: cls.countsInAccumulatedOverdue,
+          documentUrl: cteDocs[0]?.cteUrl || null,
+          cteDocs,
           details: grp.linkedShipments.length > 0
             ? `${grp.linkedShipments.length} de ${grp.ctes.length} CT-es na Planilha`
             : (grp.ctes.length > 0 ? `${grp.ctes.length} CT-e(s) no relatório Atua` : undefined),
@@ -894,17 +1141,16 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
     if (activeSection === 'all' || activeSection === 'cte') {
       const atuaExcelCutoffYmd = getAuthoritativeAtuaExcelCutoffDate(invoicesMap);
-      filteredCtes.forEach(cte => {
+      filteredCtesBase.forEach(({ item: cte, cls }) => {
         // Na visão consolidada "Todos", evita somar/duplicar CT-es que já estão agrupados em um título pai 1:N
         // ou embarques finalizados dentro do corte já coberto pelo Relatório Analítico de Títulos do Atua
         if (activeSection === 'all') {
           const normCtes = extractNormalizedCtes(cte.cteNumber);
-          const shipObj = (shipments || []).find(s => s.id === cte.shipmentId);
           const coveredByCutoff = Boolean(
             atuaExcelCutoffYmd &&
-            shipObj?.status === ShipmentStatus.Finalizado &&
-            cte.emissionDate &&
-            cte.emissionDate <= atuaExcelCutoffYmd
+            cte.shipmentStatus === ShipmentStatus.Finalizado &&
+            cte.sDate &&
+            cte.sDate <= atuaExcelCutoffYmd
           );
           const isCovered =
             coveredByCutoff ||
@@ -934,7 +1180,13 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           dueDate: normalizeDateToYmd(inv?.dueDate) || cte.dueDate,
           receivableAmount: cte.receivableAmount,
           status: cte.status,
+          countsInPeriodReceivable: cls.countsInPeriodReceivable,
+          countsInPeriodReceived: cls.countsInPeriodReceived,
+          countsInAccumulatedOverdue: cls.countsInAccumulatedOverdue,
           documentUrl: cte.cteUrl,
+          cteDocs: cte.cteUrl
+            ? [{ shipmentId: cte.shipmentId, cteNumber: cte.cteNumber, cteUrl: cte.cteUrl }]
+            : [],
           details: `${cte.tonnage.toLocaleString('pt-BR')} ton`,
           invoice: inv,
           originalItem: cte,
@@ -943,7 +1195,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
 
     if (activeSection === 'all' || activeSection === 'manual') {
-      filteredManuals.forEach(man => {
+      filteredManualsBase.forEach(({ item: man, cls }) => {
         const inv = invoicesMap[man.id] || (man.documentNumber?.startsWith('FAT-') ? {
           id: `inv_man_${man.id}`,
           transactionId: man.id,
@@ -966,6 +1218,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
           dueDate: normalizeDateToYmd(inv?.dueDate) || man.dueDate,
           receivableAmount: man.receivableAmount,
           status: man.status,
+          countsInPeriodReceivable: cls.countsInPeriodReceivable,
+          countsInPeriodReceived: cls.countsInPeriodReceived,
+          countsInAccumulatedOverdue: cls.countsInAccumulatedOverdue,
+          cteDocs: [],
           invoice: invoicesMap[man.id] || inv,
           originalItem: man,
         });
@@ -973,28 +1229,83 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
     }
 
     return list.sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
-  }, [activeSection, filteredAtuaGroups, filteredCtes, filteredManuals, coveredByAtuaGroup, invoicesMap]);
+  }, [activeSection, filteredAtuaGroupsBase, filteredCtesBase, filteredManualsBase, coveredByAtuaGroup, invoicesMap]);
 
-  // KPIs
+  // Lista exibida na tabela (aplica o filtro de status selecionado nos cards ou dropdown)
+  const consolidatedList = useMemo(() => {
+    if (statusFilter === 'all') return consolidatedListBase;
+    if (statusFilter === 'Aberto') return consolidatedListBase.filter(i => i.countsInPeriodReceivable);
+    if (statusFilter === 'Pendente') return consolidatedListBase.filter(i => i.status === 'Pendente' && i.countsInPeriodReceivable);
+    if (statusFilter === 'Recebido') return consolidatedListBase.filter(i => i.countsInPeriodReceived);
+    if (statusFilter === 'Atrasado') return consolidatedListBase.filter(i => i.countsInAccumulatedOverdue);
+    return consolidatedListBase.filter(i => i.status === statusFilter);
+  }, [consolidatedListBase, statusFilter]);
+
+  // KPIs — 100% sincronizados com os cards do cabeçalho global (A RECEBER, RECEBIDO e VENCIDOS)
   const kpiPending = useMemo(() => {
-    return consolidatedList.filter(i => i.status === 'Pendente').reduce((acc, i) => acc + i.receivableAmount, 0);
-  }, [consolidatedList]);
+    return Number(
+      consolidatedListBase
+        .filter(i => i.countsInPeriodReceivable)
+        .reduce((acc, i) => acc + i.receivableAmount, 0)
+        .toFixed(2)
+    );
+  }, [consolidatedListBase]);
 
   const kpiReceived = useMemo(() => {
-    return consolidatedList.filter(i => i.status === 'Recebido').reduce((acc, i) => acc + i.receivableAmount, 0);
-  }, [consolidatedList]);
+    return Number(
+      consolidatedListBase
+        .filter(i => i.countsInPeriodReceived)
+        .reduce((acc, i) => acc + i.receivableAmount, 0)
+        .toFixed(2)
+    );
+  }, [consolidatedListBase]);
+
+  const kpiOverdueItems = useMemo(() => {
+    return consolidatedListBase.filter(i => i.countsInAccumulatedOverdue);
+  }, [consolidatedListBase]);
 
   const kpiOverdue = useMemo(() => {
-    return consolidatedList.filter(i => i.status === 'Atrasado').reduce((acc, i) => acc + i.receivableAmount, 0);
-  }, [consolidatedList]);
+    return Number(
+      kpiOverdueItems.reduce((acc, i) => acc + i.receivableAmount, 0).toFixed(2)
+    );
+  }, [kpiOverdueItems]);
+
+  const kpiOverdueCount = kpiOverdueItems.length;
 
   const kpiTotal = useMemo(() => {
-    return consolidatedList.reduce((acc, i) => acc + i.receivableAmount, 0);
-  }, [consolidatedList]);
+    return Number((kpiPending + kpiReceived).toFixed(2));
+  }, [kpiPending, kpiReceived]);
 
-  const subtotalAtuaGroups = useMemo(() => filteredAtuaGroups.reduce((acc, i) => acc + i.receivableAmount, 0), [filteredAtuaGroups]);
-  const subtotalCtes = useMemo(() => filteredCtes.reduce((acc, i) => acc + i.receivableAmount, 0), [filteredCtes]);
-  const subtotalManuals = useMemo(() => filteredManuals.reduce((acc, i) => acc + i.receivableAmount, 0), [filteredManuals]);
+  const subtotalAtuaGroups = useMemo(
+    () =>
+      Number(
+        consolidatedListBase
+          .filter(i => i.kind === 'atua_group' && (i.countsInPeriodReceivable || i.countsInPeriodReceived))
+          .reduce((acc, i) => acc + i.receivableAmount, 0)
+          .toFixed(2)
+      ),
+    [consolidatedListBase]
+  );
+  const subtotalCtes = useMemo(
+    () =>
+      Number(
+        consolidatedListBase
+          .filter(i => i.kind === 'cte' && (i.countsInPeriodReceivable || i.countsInPeriodReceived))
+          .reduce((acc, i) => acc + i.receivableAmount, 0)
+          .toFixed(2)
+      ),
+    [consolidatedListBase]
+  );
+  const subtotalManuals = useMemo(
+    () =>
+      Number(
+        consolidatedListBase
+          .filter(i => i.kind === 'manual' && (i.countsInPeriodReceivable || i.countsInPeriodReceived))
+          .reduce((acc, i) => acc + i.receivableAmount, 0)
+          .toFixed(2)
+      ),
+    [consolidatedListBase]
+  );
 
   // Submit Lançamento Manual
   const handleSubmitManual = (e: React.FormEvent) => {
@@ -1522,6 +1833,17 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         });
       }
 
+      recordFinancialAuditLog({
+        module: 'receivables',
+        action: existingInv ? (pendingFaturaFile || pendingBoletoFile ? 'attachment' : 'update') : 'create',
+        user: currentUser,
+        entityLabel: newInvoice.invoiceNumber,
+        fieldName: pendingFaturaFile || pendingBoletoFile ? 'Anexo / Cobrança' : 'Fatura / Boleto',
+        previousValue: existingInv ? `${existingInv.invoiceNumber} • ${formatBrlAudit(existingInv.amount)} • Venc. ${existingInv.dueDate}` : undefined,
+        newValue: `${newInvoice.invoiceNumber} • ${formatBrlAudit(newInvoice.amount)} • Venc. ${newInvoice.dueDate}`,
+        description: `${existingInv ? 'Atualizou' : 'Vinculou'} cobrança ${newInvoice.invoiceNumber} (${newInvoice.clientName || invoiceTargetItem.clientName}) — ${formatBrlAudit(newInvoice.amount)} • Modalidade: ${newInvoice.billingModality || newInvoice.paymentMethod}${pendingFaturaFile ? ` • PDF Fatura: ${finalFaturaName}` : ''}${pendingBoletoFile ? ` • PDF Boleto: ${finalBoletoName}` : ''}.`,
+      });
+
       if (formFaturaFileUrl.startsWith('blob:')) URL.revokeObjectURL(formFaturaFileUrl);
       if (formBoletoFileUrl.startsWith('blob:')) URL.revokeObjectURL(formBoletoFileUrl);
       setPendingFaturaFile(null);
@@ -1571,6 +1893,16 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         setCloudSyncError(`Erro ao remover fatura na nuvem: ${res.error || 'tente novamente'}`);
       }
     }
+
+    recordFinancialAuditLog({
+      module: 'receivables',
+      action: 'delete',
+      user: currentUser,
+      entityLabel: item.invoice?.invoiceNumber || item.docNumber,
+      fieldName: 'Fatura / Boleto',
+      previousValue: formatBrlAudit(item.invoice?.amount || item.receivableAmount),
+      description: `Removeu vínculo da fatura/boleto "${item.invoice?.invoiceNumber || item.docNumber}" (${item.clientName} • ${formatBrlAudit(item.invoice?.amount || item.receivableAmount)}).`,
+    });
   };
 
   // Exportar CSV
@@ -1697,6 +2029,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-end xl:self-auto">
+          <FinancialAuditLogButton module="receivables" users={users} />
+
           <button
             type="button"
             onClick={() => setIsAtuaImportModalOpen(true)}
@@ -1719,15 +2053,15 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
 
       {/* 2. CARDS DE KPIS INTERATIVOS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total a Receber */}
+        {/* Total a Receber (Em Aberto: A Vencer + Vencidos do período — igual ao card A RECEBER do cabeçalho) */}
         <div
-          onClick={() => setStatusFilter(prev => prev === 'Pendente' ? 'all' : 'Pendente')}
+          onClick={() => setStatusFilter(prev => prev === 'Aberto' ? 'all' : 'Aberto')}
           className={`bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
-            statusFilter === 'Pendente'
+            statusFilter === 'Aberto'
               ? 'border-sky-500 ring-2 ring-sky-500/30 shadow-md'
               : 'border-slate-200 dark:border-slate-700 shadow-sm'
           }`}
-          title="Clique para filtrar apenas títulos pendentes"
+          title="Clique para filtrar todos os títulos a receber em aberto do período"
         >
           <div>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -1738,7 +2072,7 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
               {formatBrl(kpiPending)}
             </div>
             <span className="text-[11px] text-slate-400 mt-0.5 block">
-              {statusFilter === 'Pendente' ? 'Filtro ativo (clique p/ limpar)' : 'Clique para filtrar pendentes'}
+              {statusFilter === 'Aberto' ? 'Filtro ativo (clique p/ limpar)' : 'Clique para filtrar em aberto'}
             </span>
           </div>
           <div className="p-3.5 bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-400 rounded-2xl">
@@ -1791,8 +2125,8 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
             <div className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1.5 tracking-tight">
               {formatBrl(kpiOverdue)}
             </div>
-            <span className="text-[11px] text-slate-400 mt-0.5 block">
-              {statusFilter === 'Atrasado' ? 'Filtro ativo (clique p/ limpar)' : 'Clique para filtrar vencidos'}
+            <span className="text-[11px] font-bold text-rose-500/90 dark:text-rose-300/90 mt-0.5 block">
+              {kpiOverdueCount} {kpiOverdueCount === 1 ? 'título' : 'títulos'} • {statusFilter === 'Atrasado' ? 'Filtro ativo (clique p/ limpar)' : 'Clique para filtrar vencidos'}
             </span>
           </div>
           <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-2xl">
@@ -1914,9 +2248,10 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                 className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none cursor-pointer"
               >
                 <option value="all">Todos os Status</option>
-                <option value="Pendente">🟡 Pendente</option>
+                <option value="Aberto">🔵 A Receber (Em Aberto)</option>
+                <option value="Pendente">🟡 A Vencer (Pendente)</option>
                 <option value="Recebido">🟢 Recebido</option>
-                <option value="Atrasado">🔴 Atrasado</option>
+                <option value="Atrasado">🔴 Vencido / Atrasado</option>
               </select>
             </div>
 
@@ -2244,9 +2579,55 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
                         )}
                       </td>
 
-                      {/* 8. Documento Anexado */}
+                      {/* 8. Documento Anexado (CT-e do embarque — suporta 1:1 e múltiplos CT-es em faturas 1:N) */}
                       <td className="py-3 px-4 text-center whitespace-nowrap">
-                        {item.documentUrl ? (
+                        {item.cteDocs.length === 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => openDocumentInNewTab(item.cteDocs[0].cteUrl, `CT-e ${item.cteDocs[0].cteNumber}`)}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:hover:bg-sky-900/60 dark:text-sky-300 rounded-lg text-[11px] font-bold border border-sky-200 dark:border-sky-800/60 transition-colors cursor-pointer"
+                            title={`Abrir o PDF do CT-e ${item.cteDocs[0].cteNumber} (Embarque ${item.cteDocs[0].shipmentId})`}
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Ver CT-e</span>
+                            <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                          </button>
+                        ) : item.cteDocs.length > 1 ? (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenCteDocsRowId(prev => (prev === item.id ? null : item.id))
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:hover:bg-sky-900/60 dark:text-sky-300 rounded-lg text-[11px] font-bold border border-sky-200 dark:border-sky-800/60 transition-colors cursor-pointer"
+                              title={`Clique para listar e abrir os ${item.cteDocs.length} CT-es anexados nos embarques desta fatura`}
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Ver CT-es ({item.cteDocs.length})</span>
+                              {openCteDocsRowId === item.id ? (
+                                <ChevronUp className="w-3 h-3 opacity-80" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3 opacity-80" />
+                              )}
+                            </button>
+                            {openCteDocsRowId === item.id && (
+                              <div className="flex flex-wrap justify-center gap-1 max-w-[210px] pt-0.5 whitespace-normal">
+                                {item.cteDocs.map(doc => (
+                                  <button
+                                    key={`${doc.shipmentId}_${doc.cteNumber}`}
+                                    type="button"
+                                    onClick={() => openDocumentInNewTab(doc.cteUrl, `CT-e ${doc.cteNumber}`)}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono text-[10px] font-bold cursor-pointer transition-colors"
+                                    title={`Abrir PDF do CT-e ${doc.cteNumber} (Embarque ${doc.shipmentId})`}
+                                  >
+                                    <span>{doc.cteNumber}</span>
+                                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : item.documentUrl ? (
                           <button
                             type="button"
                             onClick={() => {

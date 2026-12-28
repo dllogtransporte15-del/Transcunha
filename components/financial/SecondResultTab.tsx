@@ -9,6 +9,7 @@ import {
   parseDateToYmd,
   toLocalYmd,
   getShipmentCte,
+  getShipmentCteCount,
   isCteApplicableForStatus,
   isStayForShipment,
   StandardPeriodFilter,
@@ -54,6 +55,8 @@ import {
 } from 'lucide-react';
 import FinancialFieldBreakdownModal, { type FinancialBreakdownEntry } from './FinancialFieldBreakdownModal';
 import { generateExecutiveResultSectionsPdf } from '../../utils/financialBreakdownPdfGenerator';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
 
 type ExtendedPeriodFilter = StandardPeriodFilter;
 
@@ -65,6 +68,7 @@ interface SecondResultTabProps {
   users?: User[];
   branches?: Branch[];
   stays?: StayRecord[];
+  currentUser?: User | null;
   onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => Promise<void> | void;
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
@@ -80,6 +84,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
   users = [],
   branches = [],
   stays = [],
+  currentUser = null,
   onUpdateShipmentData,
   sharedPeriodFilter,
   sharedCustomStartDate,
@@ -136,6 +141,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
   const saveEditingLabel = (key: string) => {
     const trimmed = editingLabelValue.trim();
+    const prevVal = customLabels[key] || key;
     const next = { ...customLabels };
     if (trimmed) {
       next[key] = trimmed;
@@ -150,6 +156,16 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
     };
     setPersistedConfig(updatedCfg);
     saveSecondResultConfig(updatedCfg);
+    recordFinancialAuditLog({
+      module: 'result-2',
+      action: 'update',
+      user: currentUser,
+      entityLabel: key,
+      fieldName: 'Rótulo de Card',
+      previousValue: prevVal,
+      newValue: trimmed || '(padrão)',
+      description: `Renomeou rótulo do card "${key}" no 2º Resultado: "${prevVal}" → "${trimmed || 'padrão'}".`,
+    });
   };
 
   const renderEditableLabel = (key: string, defaultLabel: string, className = '') => {
@@ -332,6 +348,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
     let comissaoCliente = 0;
     let comissaoVendedorExplicit = 0;
     let loadedVehiclesCount = 0;
+    let ctesCount = 0;
 
     const breakdowns: Record<string, FinancialBreakdownEntry[]> = {};
     const pushBreakdown = (key: string, s: Shipment, cargo: Cargo | undefined, value: number, note?: string) => {
@@ -390,6 +407,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       const effectiveToll = tollPaidSeparately ? 0 : safeToll;
 
       loadedVehiclesCount += 1;
+      ctesCount += getShipmentCteCount(s);
       pedagioTotal += effectiveToll;
       pushBreakdown('pedagio', s, cargo, effectiveToll);
 
@@ -690,6 +708,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
     return {
       loadedVehiclesCount,
+      ctesCount,
       faturamentoBruto,
       debitoPisCofins,
       creditoPisCofinsPeriodo,
@@ -757,6 +776,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
   const handleSaveSeguroAmbiental = async () => {
     setIsSavingConfig(true);
     try {
+      const prevVal = persistedConfig.seguroAmbientalByMonth?.[monthKey] ?? persistedConfig.defaultSeguroAmbiental ?? 630;
       const parsed = Math.max(0, Number(String(editingSeguroAmbiental).replace(',', '.')) || 0);
       const next: SecondResultPersistedConfig = {
         ...persistedConfig,
@@ -767,6 +787,16 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       };
       setPersistedConfig(next);
       await saveSecondResultConfig(next);
+      recordFinancialAuditLog({
+        module: 'result-2',
+        action: 'update',
+        user: currentUser,
+        entityLabel: `Competência ${monthKey}`,
+        fieldName: 'Seguro Ambiental',
+        previousValue: formatBrlAudit(prevVal),
+        newValue: formatBrlAudit(parsed),
+        description: `Alterou Seguro Ambiental da competência ${monthKey} de ${formatBrlAudit(prevVal)} para ${formatBrlAudit(parsed)}.`,
+      });
       setSaveFeedback(`Seguro Ambiental (${monthKey}) salvo!`);
       setTimeout(() => setSaveFeedback(null), 3000);
     } finally {
@@ -777,6 +807,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
   const handleSavePisCarryover = async () => {
     setIsSavingConfig(true);
     try {
+      const prevVal = persistedConfig.pisCofinsCreditCarryoverByMonth?.[monthKey] ?? 0;
       const next: SecondResultPersistedConfig = {
         ...persistedConfig,
         pisCofinsCreditCarryoverByMonth: {
@@ -786,6 +817,16 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
       };
       setPersistedConfig(next);
       await saveSecondResultConfig(next);
+      recordFinancialAuditLog({
+        module: 'result-2',
+        action: 'update',
+        user: currentUser,
+        entityLabel: `Competência ${monthKey}`,
+        fieldName: 'Sobra Crédito PIS/COFINS',
+        previousValue: formatBrlAudit(prevVal),
+        newValue: formatBrlAudit(calc.sobraCreditoProximoMes),
+        description: `Gravou sobra de crédito PIS/COFINS de ${monthKey} (${formatBrlAudit(calc.sobraCreditoProximoMes)}) para o próximo mês.`,
+      });
       setSaveFeedback(`Sobra de crédito PIS/COFINS de ${monthKey} gravada para o próximo mês!`);
       setTimeout(() => setSaveFeedback(null), 3500);
     } finally {
@@ -800,9 +841,12 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         <div className="absolute -top-20 -right-20 w-72 h-72 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <span className="text-xs uppercase font-bold tracking-widest text-indigo-300">
-              Cascata em 2 Etapas • Impostos + Despesas Operacionais Reais
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs uppercase font-bold tracking-widest text-indigo-300">
+                Cascata em 2 Etapas • Impostos + Despesas Operacionais Reais
+              </span>
+              <FinancialAuditLogButton module="result-2" users={users} variant="header" />
+            </div>
             <h2 className="text-2xl font-black mt-1">2º Resultado Financeiro</h2>
             <p className="text-sm text-slate-300 mt-1 max-w-2xl">
               Etapa 1 apura o <strong>Lucro Bruto Depois dos Impostos</strong> (PIS/COFINS com crédito acumulado, encargos, adiantamento/saldo líquidos e ICMS com 20% de desconto). Etapa 2 deduz seguros desvinculados e despesas operacionais reais.
@@ -821,7 +865,7 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                 {formatCurrency(calc.lucroOperacionalBrutoReal)}
               </span>
               <span className="text-xs text-white/75 block mt-0.5">
-                Margem: {calc.margemOperacionalRealPercent.toFixed(2)}% • {calc.loadedVehiclesCount} veículos
+                Margem: {calc.margemOperacionalRealPercent.toFixed(2)}% • {calc.ctesCount} CT-es{calc.ctesCount !== calc.loadedVehiclesCount ? ` (${calc.loadedVehiclesCount} viagens)` : ''}
               </span>
             </div>
             <button
@@ -832,14 +876,14 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                 generateExecutiveResultSectionsPdf({
                   moduleLabel: 'Transcunha • 2º Resultado Financeiro',
                   title: '2º Resultado Financeiro — Apuração em 2 Etapas',
-                  subtitle: `${calc.loadedVehiclesCount} veículos carregados`,
+                  subtitle: `${calc.ctesCount} CT-es (${calc.loadedVehiclesCount} viagens)`,
                   periodLabel: pLabel,
                   fileNamePrefix: '2_resultado_financeiro',
                   kpis: [
                     {
                       label: 'Faturamento Bruto',
                       value: formatCurrency(calc.faturamentoBruto),
-                      sub: `${calc.loadedVehiclesCount} veículos no período`,
+                      sub: `${calc.ctesCount} CT-es (${calc.loadedVehiclesCount} viagens)`,
                     },
                     {
                       label: 'Lucro Pós-Impostos (1ª Etapa)',

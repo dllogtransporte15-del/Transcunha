@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { Shipment, Cargo, Client, ClientBranchCnpj, ShipmentStatus, User, Product, Owner, Vehicle, Branch } from '../../types';
 import { isDemoUser } from '../../auth';
-import { getShipmentCte, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
+import { getShipmentCte, getShipmentCteCount, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
 import { calculateRoadDistanceKm } from '../../utils/distance';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
@@ -73,6 +73,8 @@ import { ControlFiscalModal } from './ControlFiscalModal';
 import { getFiscalDocuments, getFiscalKpisSummary, subscribeToFiscalControl } from '../../services/fiscalControlService';
 import { computeFinancialParityReport } from '../../utils/financialParityChecker';
 import { FinancialParityBanner } from './FinancialParityBanner';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog } from '../../services/financialAuditLogService';
 import {
   fetchRemoteReceivablesState,
   saveRemoteReceivablesState,
@@ -84,6 +86,8 @@ import {
   resolveReceivableControlStatus,
   findReceivableEntry,
   findReceivableRecord,
+  createReceivablesLookupIndex,
+  findReceivableRecordIndexed,
   isGroupedAtuaReceivable,
   extractNormalizedCtes,
   normalizeInvoiceLookupKey,
@@ -102,6 +106,23 @@ import {
   extractDataFromBoletoFile,
 } from '../../utils/invoiceExtractionService';
 
+export interface OverduePriorYearTitle {
+  id: string;
+  invoiceNumber: string;
+  clientName: string;
+  dueDate: string;
+  amount: number;
+  ctes: string[];
+}
+
+export interface SharedOverdueSummary {
+  amount: number;
+  count: number;
+  priorYearsAmount: number;
+  priorYearsCount: number;
+  priorYearsTitles: OverduePriorYearTitle[];
+}
+
 interface ControlShipmentsTabProps {
   items: ShipmentControlItem[];
   shipments?: Shipment[];
@@ -116,6 +137,9 @@ interface ControlShipmentsTabProps {
   stays?: StayRecord[];
   onUpdateShipmentData?: (shipmentId: string, data: Partial<Shipment>, options?: { silent?: boolean }) => Promise<void> | void;
   onNavigateToFiscal?: () => void;
+  onNavigateToReceivables?: () => void;
+  sharedReceivablesState?: ReceivablesCloudState;
+  sharedOverdueSummary?: SharedOverdueSummary;
   sharedPeriodFilter?: StandardPeriodFilter;
   sharedCustomStartDate?: string;
   sharedCustomEndDate?: string;
@@ -683,6 +707,8 @@ export const SPREADSHEET_COLUMNS: SpreadsheetColDef[] = [
   { key: 'valorQuebraCiot', label: 'VALOR QUEBRA / DESC', category: 'Fechamento, CIOT, Quebra & Valor Total', categoryColor: 'bg-rose-700', type: 'currency', width: 'min-w-[90px] max-w-[100px]', align: 'right' },
 ];
 
+const ROWS_PAGE_SIZE = 20;
+
 export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({ 
   items = [], 
   shipments = [], 
@@ -697,6 +723,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   stays = [],
   onUpdateShipmentData,
   onNavigateToFiscal,
+  onNavigateToReceivables,
+  sharedReceivablesState,
+  sharedOverdueSummary,
   sharedPeriodFilter,
   sharedCustomStartDate,
   sharedCustomEndDate,
@@ -901,9 +930,16 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     return norm === 'cancelado' || norm.includes('cancel');
   }, []);
 
-  // Total de embarques ativos com CT-e emitido (excluindo cancelados)
+  // Total de embarques ativos com CT-e emitido e total real de CT-es ativos (considerando embarques multi-CT-e como FEL-818 e FEL-810)
   const totalComCte = useMemo(() => {
     return shipments.filter(s => !isShipmentCancelled(s) && hasCteAttached(s)).length;
+  }, [shipments, isShipmentCancelled]);
+
+  const totalCtesEmitidos = useMemo(() => {
+    return shipments.reduce((sum, s) => {
+      if (isShipmentCancelled(s) || !hasCteAttached(s)) return sum;
+      return sum + Math.max(1, getShipmentCteCount(s));
+    }, 0);
   }, [shipments, isShipmentCancelled]);
 
   // Filtragem dos embarques da planilha (exclui cancelados por padrão para nunca poluir a controladoria ativa)
@@ -931,7 +967,45 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   }, [shipments, onlyWithCte, statusFilter, isShipmentCancelled]);
 
   // Estado sincronizado em tempo real com Contas a Receber (Faturas, Boletos, Vencimentos e Baixas)
-  const [receivablesState, setReceivablesState] = useState<ReceivablesCloudState>(() => getLocalReceivablesState());
+  const [receivablesState, setReceivablesState] = useState<ReceivablesCloudState>(() => {
+    if (
+      sharedReceivablesState &&
+      (Object.keys(sharedReceivablesState.invoicesMap || {}).length > 0 ||
+        Object.keys(sharedReceivablesState.statusOverrides || {}).length > 0)
+    ) {
+      return sharedReceivablesState;
+    }
+    return getLocalReceivablesState();
+  });
+
+  // Mantém o estado local imediatamente alinhado quando o FinancialPage recebe os recebíveis da nuvem
+  useEffect(() => {
+    if (!sharedReceivablesState) return;
+    const incomingInvCount = Object.keys(sharedReceivablesState.invoicesMap || {}).length;
+    const incomingStCount = Object.keys(sharedReceivablesState.statusOverrides || {}).length;
+    if (incomingInvCount > 0 || incomingStCount > 0) {
+      setReceivablesState(prev => (prev === sharedReceivablesState ? prev : sharedReceivablesState));
+    }
+  }, [sharedReceivablesState]);
+
+  // Paginação progressiva de 20 em 20 linhas na renderização (filtros e totais sempre operam sobre 100% do período)
+  const [visibleRowsCount, setVisibleRowsCount] = useState<number>(ROWS_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleRowsCount(ROWS_PAGE_SIZE);
+    setSelectedCell(null);
+  }, [
+    periodFilter,
+    customStartDate,
+    customEndDate,
+    dateFilterBasis,
+    searchTerm,
+    statusFilter,
+    saldoFilter,
+    columnFilters,
+    onlyWithCte,
+    sortConfig,
+  ]);
   const [editingFaturaRowId, setEditingFaturaRowId] = useState<string | null>(null);
   const [editingFaturaValue, setEditingFaturaValue] = useState<string>('');
   const [savingFaturaRowId, setSavingFaturaRowId] = useState<string | null>(null);
@@ -1051,6 +1125,16 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       }
 
       setNotification({ type: 'success', message: `Nº da Fatura do CT-e ${row.cteHoras} atualizado para ${formatted}.` });
+      recordFinancialAuditLog({
+        module: 'control-shipments',
+        action: 'update',
+        user: currentUser,
+        entityLabel: `CT-e ${row.cteHoras} (#${row.id})`,
+        fieldName: 'Nº da Fatura',
+        previousValue: row.numeroFatura || '-',
+        newValue: formatted,
+        description: `Alterou Nº da Fatura do embarque #${row.id} (CT-e ${row.cteHoras} • ${row.clienteTomadorPagador}) de "${row.numeroFatura || '-'}" para "${formatted}".`,
+      });
       setTimeout(() => setNotification(null), 3500);
       setEditingFaturaRowId(null);
     } finally {
@@ -1215,6 +1299,16 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     }
 
     const fatLabel = matchedEntry.record.invoiceNumber ? ` (${matchedEntry.record.invoiceNumber})` : '';
+    recordFinancialAuditLog({
+      module: 'control-shipments',
+      action: 'update',
+      user: currentUser,
+      entityLabel: matchedEntry.record.invoiceNumber || `CT-e ${row.cteHoras}`,
+      fieldName: 'Forma de Pagamento',
+      previousValue: row.formaPagamento || '-',
+      newValue: upperMethod,
+      description: `Alterou Forma de Pagamento do CT-e ${row.cteHoras}${fatLabel} (${row.clienteTomadorPagador}) de "${row.formaPagamento || '-'}" para "${upperMethod}".`,
+    });
     setNotification({
       type: 'success',
       message: `Forma de pagamento alterada para ${upperMethod}${fatLabel}.`,
@@ -1284,7 +1378,50 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
   const userMap = useMemo(() => new Map(users.map(u => [u.id, u.name])), [users]);
   const fullUserMap = useMemo(() => new Map(users.map(u => [u.id, u])), [users]);
 
-  // Função para resolver o Nome do Proprietário do Veículo
+  // Índices O(1) para resolução instantânea do Proprietário do Veículo (evita O(N²) em períodos longos como "Ano")
+  const ownerLookupIndexes = useMemo(() => {
+    const ownerByDoc = new Map<string, string>();
+    const ownerById = new Map<string, string>();
+    for (const o of effectiveOwners || []) {
+      const name = (o.name || '').trim().toUpperCase();
+      if (!name) continue;
+      if (o.id) ownerById.set(o.id, name);
+      const oDoc = (o.cpfCnpj || (o as any).cpf_cnpj || (o as any).document || '').replace(/\D/g, '');
+      if (oDoc && !ownerByDoc.has(oDoc)) ownerByDoc.set(oDoc, name);
+    }
+
+    const vehicleOwnerByPlate = new Map<string, string>();
+    for (const v of effectiveVehicles || []) {
+      const vPlate = (v.plate || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      if (!vPlate || vehicleOwnerByPlate.has(vPlate)) continue;
+      const directOwner = (v as any).ownerName;
+      if (directOwner && typeof directOwner === 'string' && directOwner.trim()) {
+        vehicleOwnerByPlate.set(vPlate, directOwner.trim().toUpperCase());
+      } else if (v.ownerId && ownerById.has(v.ownerId)) {
+        vehicleOwnerByPlate.set(vPlate, ownerById.get(v.ownerId)!);
+      }
+    }
+
+    const shipmentOwnerByDoc = new Map<string, string>();
+    const shipmentOwnerByPlate = new Map<string, string>();
+    for (const other of shipments || []) {
+      const rawName = other.ownerName || (other.documents as any)?.owner_name || (other.documents as any)?.ownerName;
+      if (!rawName || typeof rawName !== 'string' || !rawName.trim()) continue;
+      const cleanName = rawName.trim().toUpperCase();
+      const otherDoc = (other.anttOwnerIdentifier || other.pixKey || '').replace(/\D/g, '');
+      if (otherDoc && !shipmentOwnerByDoc.has(otherDoc)) {
+        shipmentOwnerByDoc.set(otherDoc, cleanName);
+      }
+      const otherPlate = (other.horsePlate || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      if (otherPlate && !shipmentOwnerByPlate.has(otherPlate)) {
+        shipmentOwnerByPlate.set(otherPlate, cleanName);
+      }
+    }
+
+    return { ownerByDoc, vehicleOwnerByPlate, shipmentOwnerByDoc, shipmentOwnerByPlate };
+  }, [effectiveOwners, effectiveVehicles, shipments]);
+
+  // Função O(1) para resolver o Nome do Proprietário do Veículo
   const resolveOwnerName = useCallback((s: Shipment): string => {
     // 1. ownerName direto no embarque
     if (s.ownerName && s.ownerName.trim()) {
@@ -1305,65 +1442,29 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       return docOwner.trim().toUpperCase();
     }
 
-    // Identificador (CNPJ/CPF do proprietário da ANTT ou Chave PIX)
     const identifierClean = (s.anttOwnerIdentifier || s.pixKey || '').replace(/\D/g, '');
 
-    // 3. Busca na lista de Proprietários cadastrados (Owner) por documento
-    if (identifierClean && effectiveOwners && effectiveOwners.length > 0) {
-      const matched = effectiveOwners.find(o => {
-        const oDoc = (o.cpfCnpj || (o as any).cpf_cnpj || (o as any).document || '').replace(/\D/g, '');
-        return oDoc && oDoc === identifierClean;
-      });
-      if (matched && matched.name && matched.name.trim()) {
-        return matched.name.trim().toUpperCase();
-      }
+    // 3. Busca O(1) nos Proprietários cadastrados por documento
+    if (identifierClean) {
+      const fromOwner = ownerLookupIndexes.ownerByDoc.get(identifierClean);
+      if (fromOwner) return fromOwner;
     }
 
-    // 4. Busca no veículo cadastrado pela placa
+    // 4. Busca O(1) no veículo cadastrado pela placa
     const horsePlateClean = (s.horsePlate || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-    if (horsePlateClean && effectiveVehicles && effectiveVehicles.length > 0) {
-      const vMatched = effectiveVehicles.find(v => {
-        const vPlate = (v.plate || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-        return vPlate && vPlate === horsePlateClean;
-      });
-      if (vMatched) {
-        if ((vMatched as any).ownerName && typeof (vMatched as any).ownerName === 'string' && (vMatched as any).ownerName.trim()) {
-          return (vMatched as any).ownerName.trim().toUpperCase();
-        }
-        if (vMatched.ownerId && effectiveOwners && effectiveOwners.length > 0) {
-          const oById = effectiveOwners.find(o => o.id === vMatched.ownerId);
-          if (oById && oById.name && oById.name.trim()) {
-            return oById.name.trim().toUpperCase();
-          }
-        }
-      }
+    if (horsePlateClean) {
+      const fromVehicle = ownerLookupIndexes.vehicleOwnerByPlate.get(horsePlateClean);
+      if (fromVehicle) return fromVehicle;
     }
 
-    // 5. Busca cruzada em outros embarques com o mesmo CNPJ/CPF ou placa que tenham o nome preenchido
-    if (shipments && shipments.length > 0) {
-      if (identifierClean) {
-        const otherWithSameDoc = shipments.find(other => {
-          const otherDoc = (other.anttOwnerIdentifier || other.pixKey || '').replace(/\D/g, '');
-          const otherName = other.ownerName || (other.documents as any)?.owner_name || (other.documents as any)?.ownerName;
-          return otherDoc === identifierClean && otherName && typeof otherName === 'string' && otherName.trim();
-        });
-        if (otherWithSameDoc) {
-          const name = otherWithSameDoc.ownerName || (otherWithSameDoc.documents as any)?.owner_name || (otherWithSameDoc.documents as any)?.ownerName;
-          if (name && typeof name === 'string' && name.trim()) return name.trim().toUpperCase();
-        }
-      }
-
-      if (horsePlateClean) {
-        const otherWithSamePlate = shipments.find(other => {
-          const otherPlate = (other.horsePlate || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-          const otherName = other.ownerName || (other.documents as any)?.owner_name || (other.documents as any)?.ownerName;
-          return otherPlate === horsePlateClean && otherName && typeof otherName === 'string' && otherName.trim();
-        });
-        if (otherWithSamePlate) {
-          const name = otherWithSamePlate.ownerName || (otherWithSamePlate.documents as any)?.owner_name || (otherWithSamePlate.documents as any)?.ownerName;
-          if (name && typeof name === 'string' && name.trim()) return name.trim().toUpperCase();
-        }
-      }
+    // 5. Busca cruzada O(1) em outros embarques com o mesmo CNPJ/CPF ou placa
+    if (identifierClean) {
+      const fromShipDoc = ownerLookupIndexes.shipmentOwnerByDoc.get(identifierClean);
+      if (fromShipDoc) return fromShipDoc;
+    }
+    if (horsePlateClean) {
+      const fromShipPlate = ownerLookupIndexes.shipmentOwnerByPlate.get(horsePlateClean);
+      if (fromShipPlate) return fromShipPlate;
     }
 
     // 6. Se for autônomo (TAC / PF) ou motorista proprietário
@@ -1372,7 +1473,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     }
 
     return '-';
-  }, [effectiveOwners, effectiveVehicles, shipments]);
+  }, [ownerLookupIndexes]);
 
   // Função para resolver o Tomador / Cliente e Filial informada na carga
   const resolveTomadorClientName = useCallback((s: Shipment, cargo?: Cargo, clientObj?: Client): string => {
@@ -1463,7 +1564,14 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     return 'CLIENTE GERAL';
   }, []);
 
+  // Índice O(1) do mapa de Contas a Receber para mapear 1.200+ embarques em milissegundos
+  const receivablesLookupIndex = useMemo(
+    () => createReceivablesLookupIndex(receivablesState.invoicesMap),
+    [receivablesState.invoicesMap]
+  );
+
   const mappedRows = useMemo<TranscunhaSpreadsheetRow[]>(() => {
+    const todayYmd = getLocalTodayYmd();
     return shipmentsFiltered.map((s, index) => {
       const cargo = s.cargoId ? cargoMap.get(s.cargoId) : undefined;
       const clientObj = cargo?.clientId ? clientObjMap.get(cargo.clientId) : undefined;
@@ -1568,7 +1676,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const kmFormatado = distKm > 0 ? `${distKm} km` : (cidadeOrigem !== '-' && cidadeDestino !== '-' ? `${cidadeOrigem} → ${cidadeDestino}` : '-');
 
       // Sincronização em tempo real com Contas a Receber (Fatura, Boleto, Vencimento e Baixa — suporta 1:1 e 1:N Atua com validação estrita de cliente e filial)
-      const recRecord = findReceivableRecord(receivablesState.invoicesMap, s.id, realCte, {
+      const recRecord = findReceivableRecordIndexed(receivablesLookupIndex, s.id, realCte, {
         clientName,
         clientCnpj: clientObj?.cnpj,
         expectedAmount: freteBruto,
@@ -1577,7 +1685,6 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const resolvedRecDocs = resolveReceivableDocs(recRecord);
       const recStatusOverride = resolveReceivableStatusOverride(receivablesState.statusOverrides, recRecord, s.id);
       const recPaymentDateRaw = resolveReceivablePaymentDate(receivablesState.paymentDates, recRecord, s.id);
-      const todayYmd = getLocalTodayYmd();
 
       const isJaFaturado = resolvedRecDocs.hasAnyBillingDoc;
       const normalizedDueYmd = normalizeDateToYmd(recRecord?.dueDate);
@@ -1984,6 +2091,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
         // Metadata para atalhos diretos aos documentos
         shipmentId: s.id,
+        cteCount: getShipmentCteCount(s),
         cteFileUrl: getShipmentCteFileUrl(s),
         ticketDescargaUrl: getShipmentDischargeTicketUrl(s),
         ordemCarregamentoUrl: getShipmentTmsOrderUrl(s),
@@ -1999,7 +2107,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         receivableModality: isJaFaturado ? resolvedRecDocs.modality : null,
       };
     });
-  }, [shipmentsFiltered, cargoMap, clientMap, clientObjMap, userMap, fullUserMap, users, clientPaymentMethodOverrides, receivablesState, productMap, resolveTomadorClientName, branches]);
+  }, [shipmentsFiltered, cargoMap, clientMap, clientObjMap, userMap, fullUserMap, users, clientPaymentMethodOverrides, receivablesState, receivablesLookupIndex, productMap, resolveTomadorClientName, resolveOwnerName, branches, stays]);
 
   // Limites temporais calculados para filtro de período padronizado
   const dateRangeBounds = useMemo(() => {
@@ -2126,12 +2234,22 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       const hasSpecificCteFilter = Boolean(columnFilters['cteHoras'] && columnFilters['cteHoras'].length > 0);
       const hasSpecificIdFilter = Boolean(columnFilters['idEmbarqueSistema'] && columnFilters['idEmbarqueSistema'].length > 0);
       const hasSpecificFaturaFilter = Boolean(columnFilters['numeroFatura'] && columnFilters['numeroFatura'].length > 0);
+      const hasSpecificOverdueFilter = Boolean(
+        columnFilters['statusRecebimento'] &&
+        columnFilters['statusRecebimento'].length > 0 &&
+        columnFilters['statusRecebimento'].every(v => normalize(v) === 'vencido')
+      );
 
       // 2. Filtro de Período Temporal Inteligente
       // Se o usuário selecionou explicitamente CT-es, IDs ou Faturas específicas nas colunas,
       // não deve ser descartado pelo filtro temporal da toolbar (permite conferir soma total de faturas agrupadas entre meses).
+      // Se filtrou especificamente por VENCIDO, inclui também embarques vencidos ainda em aberto de períodos/anos anteriores (<= fim do período).
       if (!hasSpecificCteFilter && !hasSpecificIdFilter && !hasSpecificFaturaFilter) {
-        if (dateRangeBounds.start !== null || dateRangeBounds.end !== null) {
+        if (hasSpecificOverdueFilter) {
+          if (dateRangeBounds.end !== null) {
+            if (!isRowInPeriod(row, { start: null, end: dateRangeBounds.end }, dateFilterBasis)) return false;
+          }
+        } else if (dateRangeBounds.start !== null || dateRangeBounds.end !== null) {
           if (!isRowInPeriod(row, dateRangeBounds, dateFilterBasis)) return false;
         }
       }
@@ -2361,29 +2479,196 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     return result;
   }, [mappedRows, searchTerm, dateRangeBounds, dateFilterBasis, isRowInPeriod, statusFilter, saldoFilter, columnFilters, sortConfig]);
 
-  // Contagem de embarques com CT-e dentro do filtro ativo do período
-  const filteredWithCteCount = useMemo(() => {
-    return filteredRows.filter(r => r.cte && r.cte !== '-' && r.cteHoras && r.cteHoras !== '-').length;
+  // Fatia paginada para renderização instantânea (20 em 20 linhas), enquanto filtros, ordenação, totais e exportação usam 100% de filteredRows
+  const visibleRows = useMemo(
+    () => filteredRows.slice(0, visibleRowsCount),
+    [filteredRows, visibleRowsCount]
+  );
+  const remainingRowsCount = Math.max(0, filteredRows.length - visibleRows.length);
+  const hasMoreRows = remainingRowsCount > 0;
+  const nextBatchSize = Math.min(ROWS_PAGE_SIZE, remainingRowsCount);
+
+  const handleLoadMoreRows = useCallback(() => {
+    setVisibleRowsCount(prev => Math.min(filteredRows.length, prev + ROWS_PAGE_SIZE));
+  }, [filteredRows.length]);
+
+  const handleShowAllRows = useCallback(() => {
+    setVisibleRowsCount(filteredRows.length);
+  }, [filteredRows.length]);
+
+  const handleCollapseRows = useCallback(() => {
+    setVisibleRowsCount(ROWS_PAGE_SIZE);
+    setSelectedCell(prev => (prev && prev.rowIdx >= ROWS_PAGE_SIZE ? null : prev));
+    if (tableContainerRef.current) {
+      tableContainerRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  // Contagem de embarques com CT-e e Totais/KPIs calculados em passagem única sobre 100% de filteredRows do período
+  const filteredTotals = useMemo(() => {
+    let withCteCount = 0;
+    let ctesCount = 0;
+    let freteEmpresa = 0;
+    let freteMotorista = 0;
+    let pagoPorFora = 0;
+    let tonnage = 0;
+    let pedagio = 0;
+    let icms = 0;
+    let debitoPisCofins = 0;
+    let creditoPisCofins = 0;
+    let patronal = 0;
+    let inssSestSenat = 0;
+    let valorTaxaCiot = 0;
+    let custoFinanceiro = 0;
+    let valorNf = 0;
+    let adiantamentos = 0;
+    let saldos = 0;
+
+    for (const r of filteredRows) {
+      const hasRowCte = Boolean(r.cte && r.cte !== '-' && r.cteHoras && r.cteHoras !== '-');
+      if (hasRowCte) {
+        withCteCount++;
+        ctesCount += (r.cteCount && r.cteCount > 0 ? r.cteCount : 1);
+      }
+      freteEmpresa += r.freteBrutoEmpresa || 0;
+      freteMotorista += r.valorFreteMotorista || 0;
+      pagoPorFora += r.valorPagoPorFora || 0;
+      tonnage += r.peso || 0;
+      pedagio += r.pedagio || 0;
+      icms += r.icms || 0;
+      debitoPisCofins += r.debitoPisCofins || 0;
+      creditoPisCofins += r.creditoPisCofins || 0;
+      patronal += r.patronal4 || 0;
+      inssSestSenat += r.inssSestSenat || 0;
+      valorTaxaCiot += r.valorTaxaCiot || 0;
+      custoFinanceiro += r.custoFinanceiro || 0;
+      valorNf += r.valorNf || 0;
+      adiantamentos += r.valorAdiantamento || 0;
+      saldos += r.saldo || 0;
+    }
+
+    return {
+      withCteCount,
+      ctesCount,
+      freteEmpresa,
+      freteMotorista,
+      pagoPorFora,
+      tonnage,
+      pedagio,
+      icms,
+      debitoPisCofins,
+      creditoPisCofins,
+      patronal,
+      inssSestSenat,
+      valorTaxaCiot,
+      custoFinanceiro,
+      valorNf,
+      adiantamentos,
+      saldos,
+    };
   }, [filteredRows]);
 
-  // Totais e KPIs
-  const totalFreteEmpresa = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.freteBrutoEmpresa || 0), 0), [filteredRows]);
-  const totalFreteMotorista = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.valorFreteMotorista || 0), 0), [filteredRows]);
-  const totalPagoPorFora = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.valorPagoPorFora || 0), 0), [filteredRows]);
+  const filteredWithCteCount = filteredTotals.withCteCount;
+  const filteredCtesCount = filteredTotals.ctesCount;
+  const totalFreteEmpresa = filteredTotals.freteEmpresa;
+  const totalFreteMotorista = filteredTotals.freteMotorista;
+  const totalPagoPorFora = filteredTotals.pagoPorFora;
   const margemBruta = totalFreteEmpresa - (totalFreteMotorista + totalPagoPorFora);
   const margemPercent = totalFreteEmpresa > 0 ? (margemBruta / totalFreteEmpresa) * 100 : 0;
-  const totalTonnage = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.peso || 0), 0), [filteredRows]);
-  const totalPedagio = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.pedagio || 0), 0), [filteredRows]);
-  const totalIcms = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.icms || 0), 0), [filteredRows]);
-  const totalDebitoPisCofins = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.debitoPisCofins || 0), 0), [filteredRows]);
-  const totalCreditoPisCofins = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.creditoPisCofins || 0), 0), [filteredRows]);
-  const totalPatronal = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.patronal4 || 0), 0), [filteredRows]);
-  const totalInssSestSenat = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.inssSestSenat || 0), 0), [filteredRows]);
-  const totalValorTaxaCiot = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.valorTaxaCiot || 0), 0), [filteredRows]);
-  const totalCustoFinanceiro = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.custoFinanceiro || 0), 0), [filteredRows]);
-  const totalValorNf = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.valorNf || 0), 0), [filteredRows]);
-  const totalAdiantamentos = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.valorAdiantamento || 0), 0), [filteredRows]);
-  const totalSaldos = useMemo(() => filteredRows.reduce((acc, r) => acc + (r.saldo || 0), 0), [filteredRows]);
+  const totalTonnage = filteredTotals.tonnage;
+  const totalPedagio = filteredTotals.pedagio;
+  const totalIcms = filteredTotals.icms;
+  const totalDebitoPisCofins = filteredTotals.debitoPisCofins;
+  const totalCreditoPisCofins = filteredTotals.creditoPisCofins;
+  const totalPatronal = filteredTotals.patronal;
+  const totalInssSestSenat = filteredTotals.inssSestSenat;
+  const totalValorTaxaCiot = filteredTotals.valorTaxaCiot;
+  const totalCustoFinanceiro = filteredTotals.custoFinanceiro;
+  const totalValorNf = filteredTotals.valorNf;
+  const totalAdiantamentos = filteredTotals.adiantamentos;
+  const totalSaldos = filteredTotals.saldos;
+
+  // Card Vencidos acumulado: inclui SEMPRE títulos vencidos de anos anteriores ainda em aberto (sincronizado com o cabeçalho do Financeiro)
+  const effectiveOverdueSummary = useMemo<SharedOverdueSummary>(() => {
+    if (sharedOverdueSummary) return sharedOverdueSummary;
+
+    const range = getStandardPeriodRange(periodFilter, customStartDate, customEndDate);
+    const todayYmd = getLocalTodayYmd();
+    const invMap = receivablesState.invoicesMap || {};
+    const statusMap = receivablesState.statusOverrides || {};
+    const counted = new Set<string>();
+    let amount = 0;
+    let count = 0;
+    let priorYearsAmount = 0;
+    let priorYearsCount = 0;
+    const priorYearsTitles: OverduePriorYearTitle[] = [];
+
+    for (const [k, rec] of Object.entries(invMap)) {
+      if (!rec || !isGroupedAtuaReceivable(rec)) continue;
+      const grpId = rec.id || k;
+      if (counted.has(grpId)) continue;
+      counted.add(grpId);
+
+      const override = resolveReceivableStatusOverride(statusMap, rec);
+      const ctrlStatus = resolveReceivableControlStatus({
+        invoice: rec,
+        statusOverride: override,
+        todayYmd,
+      });
+      if (ctrlStatus !== 'VENCIDO') continue;
+
+      const dueYmd = normalizeDateToYmd(rec.dueDate) || normalizeDateToYmd(rec.issueDate) || '';
+      const issueYmd = normalizeDateToYmd(rec.issueDate) || '';
+      if (range.endDate && dueYmd && dueYmd > range.endDate) continue;
+
+      const amt = Number(rec.balanceAmount && rec.balanceAmount > 0 ? rec.balanceAmount : rec.amount) || 0;
+      if (amt <= 0) continue;
+
+      amount += amt;
+      count += 1;
+
+      if (range.startDate && dueYmd && dueYmd < range.startDate && (!issueYmd || issueYmd < range.startDate)) {
+        priorYearsAmount += amt;
+        priorYearsCount += 1;
+        priorYearsTitles.push({
+          id: grpId,
+          invoiceNumber: rec.invoiceNumber || grpId,
+          clientName: rec.clientName || 'Cliente',
+          dueDate: dueYmd,
+          amount: Number(amt.toFixed(2)),
+          ctes: getReceivableRecordCtes(rec),
+        });
+      }
+    }
+
+    return {
+      amount: Number(amount.toFixed(2)),
+      count,
+      priorYearsAmount: Number(priorYearsAmount.toFixed(2)),
+      priorYearsCount,
+      priorYearsTitles: priorYearsTitles.sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+    };
+  }, [sharedOverdueSummary, receivablesState, periodFilter, customStartDate, customEndDate]);
+
+  const isOverdueFilterActive = Boolean(
+    columnFilters['statusRecebimento'] &&
+    columnFilters['statusRecebimento'].length === 1 &&
+    normalize(columnFilters['statusRecebimento'][0]) === 'vencido'
+  );
+
+  const handleToggleOverdueFilter = useCallback(() => {
+    setColumnFilters(prev => {
+      const curr = prev['statusRecebimento'];
+      const alreadyOnlyOverdue =
+        curr && curr.length === 1 && normalize(curr[0]) === 'vencido';
+      if (alreadyOnlyOverdue) {
+        const next = { ...prev };
+        delete next['statusRecebimento'];
+        return next;
+      }
+      return { ...prev, statusRecebimento: ['VENCIDO'] };
+    });
+  }, []);
 
   const activeColumnFiltersCount = useMemo(() => {
     let count = Object.values(columnFilters).filter(v => v !== undefined && v !== null && v.length > 0).length;
@@ -2467,7 +2752,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     if (!navigationKeys.includes(e.key)) return;
 
     if (!selectedCell) {
-      if (filteredRows.length > 0 && ['ArrowDown', 'ArrowRight', 'Tab', 'Enter'].includes(e.key)) {
+      if (visibleRows.length > 0 && ['ArrowDown', 'ArrowRight', 'Tab', 'Enter'].includes(e.key)) {
         e.preventDefault();
         setSelectedCell({ rowIdx: 0, colIdx: 0 });
       }
@@ -2478,7 +2763,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
     setSelectedCell(prev => {
       if (!prev) return { rowIdx: 0, colIdx: 0 };
       let { rowIdx, colIdx } = prev;
-      const maxRow = filteredRows.length - 1;
+      const maxRow = Math.max(0, visibleRows.length - 1);
       const maxCol = SPREADSHEET_COLUMNS.length - 1;
 
       switch (e.key) {
@@ -2520,7 +2805,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
       }
       return { rowIdx, colIdx };
     });
-  }, [selectedCell, filteredRows.length]);
+  }, [selectedCell, visibleRows.length]);
 
   // Efeito para scrollIntoView automático da célula selecionada
   useEffect(() => {
@@ -2653,7 +2938,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 </th>
                 {SPREADSHEET_COLUMNS.map(col => {
                   let totalDisplay = '';
-                  if (col.key === 'cteHoras') totalDisplay = `${filteredRows.length} VIAGENS`;
+                  if (col.key === 'cteHoras') totalDisplay = filteredCtesCount > 0 ? `${filteredCtesCount} CT-ES` : `${filteredRows.length} VIAGENS`;
                   else if (col.key === 'pedagio') totalDisplay = formatCurrency(totalPedagio);
                   else if (col.key === 'peso') totalDisplay = `${totalTonnage.toFixed(2)} t`;
                   else if (col.key === 'freteBrutoEmpresa') totalDisplay = formatCurrency(totalFreteEmpresa);
@@ -2680,6 +2965,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                   return (
                     <th
                       key={`top-total-${col.key}`}
+                      title={col.key === 'cteHoras' ? `${filteredCtesCount} CT-es ativos emitidos em ${filteredRows.length} viagens` : undefined}
                       className={`px-2 py-2 border-r ${isDark ? 'border-slate-800' : 'border-black/30'} font-black ${stickyClass} ${textAlignClass} ${totalDisplay ? (isDark ? 'bg-slate-900 text-amber-300 font-bold' : 'bg-[#001c38] text-amber-300 font-black') : (isDark ? 'text-slate-600' : 'text-slate-400')}`}
                     >
                       {totalDisplay || '-'}
@@ -3025,7 +3311,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row, idx) => {
+                <>
+                {visibleRows.map((row, idx) => {
                   const rowBg = isDark
                     ? (idx % 2 === 0 ? 'bg-slate-900' : 'bg-slate-900/60')
                     : (idx % 2 === 0 ? 'bg-[#00a8e5]' : 'bg-[#009ee0]');
@@ -3475,13 +3762,13 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
                       // Coluna Especial: CIOT (Código CIOT da Carta Frete / ANTT)
                       if (col.key === 'ciot') {
-                        const sOrig = shipments.find(s => s.id === row.id);
+                        const sOrig = shipmentByIdMap.get(row.id);
                         const ciotDocNumber = sOrig ? getShipmentCiotNumber(sOrig) : (typeof raw === 'string' && raw !== '-' ? raw : '-');
                         const finalCiot = (ciotDocNumber && ciotDocNumber !== '-') ? ciotDocNumber : (typeof raw === 'string' && raw !== '-' ? raw : '-');
                         const hasCiotCode = finalCiot && finalCiot !== '-';
 
                         const isShipmentPf = (sOrig?.driverFreightType === 'PF' || sOrig?.anttModality === 'TAC');
-                        const origCargo = sOrig ? cargos.find(c => c.id === sOrig.cargoId) : undefined;
+                        const origCargo = sOrig?.cargoId ? cargoMap.get(sOrig.cargoId) : undefined;
                         const freteMot = sOrig?.driverFreightValue || 0;
                         const tollV = isDriverFreightPlusToll(origCargo, isShipmentPf ? 'PF' : 'PJ', sOrig) ? 0 : (sOrig?.tollValue || 0);
                         const tacDed = isShipmentPf ? calculateTacTaxDeductions(freteMot, tollV) : null;
@@ -3524,7 +3811,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                           ? (valNum % 1 === 0 ? valNum.toLocaleString('pt-BR') : valNum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
                           : String(raw || '-');
 
-                        const sOrig = shipments.find(s => s.id === row.id);
+                        const sOrig = shipmentByIdMap.get(row.id);
                         const matchedCargo = sOrig?.cargoId ? cargoMap.get(sOrig.cargoId) : undefined;
                         const totalLancado = matchedCargo ? Number(matchedCargo.totalVolume ?? (matchedCargo as any).scheduledVolume ?? 0) : valNum;
                         const carregado = matchedCargo ? Number(matchedCargo.loadedVolume || 0) : 0;
@@ -3651,7 +3938,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                       // Coluna Especial: ANTT / PIX (Exibe Nome do Proprietário com Doc/PIX em tooltip)
                       if (col.key === 'anttContratoPix') {
                         const ownerVal = String(raw || '-');
-                        const sOrig = shipments.find(s => s.id === row.id);
+                        const sOrig = shipmentByIdMap.get(row.id);
                         const docVal = sOrig?.anttOwnerIdentifier || sOrig?.pixKey || '';
                         return (
                           <td 
@@ -3671,7 +3958,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                       // Coluna Especial: HORA/DATA LIBER. ADIANT (Atalho para abrir Comprovante de Adiantamento)
                       if (col.key === 'horaDataLiberacaoAdiantamento') {
                         const dhVal = String(raw || '-');
-                        const sOrig = shipments.find(s => s.id === row.id);
+                        const sOrig = shipmentByIdMap.get(row.id);
                         const advanceUrl = row.advanceProofUrl || (sOrig ? getShipmentAdvanceProofUrl(sOrig) : null);
                         const hasDoc = Boolean(advanceUrl);
 
@@ -3770,7 +4057,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
                       // Coluna Especial: TICKET DE DESCARGA (link direto para abrir foto/comprovante de descarga)
                       if (col.key === 'ticketDescarga') {
-                        const sOrig = shipments.find(s => s.id === row.id);
+                        const sOrig = shipmentByIdMap.get(row.id);
                         const ticketUrl = row.ticketDescargaUrl || (sOrig ? getShipmentDischargeTicketUrl(sOrig) : null);
                         const hasDoc = Boolean(ticketUrl);
                         const ticketVal = String(raw || 'NÃO').toUpperCase();
@@ -3869,7 +4156,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
                       // Coluna Especial: SALDO RESTANTE (Atalho para abrir Comprovante de Pagamento de Saldo)
                       if (col.key === 'saldo') {
-                        const sOrig = shipments.find(s => s.id === row.id);
+                        const sOrig = shipmentByIdMap.get(row.id);
                         const balanceUrl = row.balanceProofUrl || (sOrig ? getShipmentBalanceProofUrl(sOrig) : null);
                         const hasDoc = Boolean(balanceUrl);
                         const numVal = typeof raw === 'number' ? raw : 0;
@@ -3991,15 +4278,26 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                 onClick={(e) => e.stopPropagation()}
                                 onChange={(e) => {
                                   const nextUf = e.target.value as 'MG' | 'SP' | 'GO' | 'PR';
-                                  const opt = BILLING_BRANCH_OPTIONS.find(o => o.uf === nextUf);
+                                  const opt = Object.values(BILLING_BRANCH_OPTIONS).find(o => o.uf === nextUf);
                                   if (!opt) return;
+                                  const optCnpjDigits = opt.cnpj.replace(/\D/g, '');
                                   const nextDocs = {
                                     ...(shipmentObj.documents || {}),
-                                    cte_issuer_cnpj: opt.cnpjDigits,
-                                    issuer_cnpj: opt.cnpjDigits,
-                                    emitente_cnpj: opt.cnpjDigits,
+                                    cte_issuer_cnpj: optCnpjDigits,
+                                    issuer_cnpj: optCnpjDigits,
+                                    emitente_cnpj: optCnpjDigits,
                                   };
                                   onUpdateShipmentData(shipmentObj.id, { documents: nextDocs }, { silent: true });
+                                  recordFinancialAuditLog({
+                                    module: 'control-shipments',
+                                    action: 'update',
+                                    user: currentUser,
+                                    entityLabel: `CT-e ${row.cteHoras} (#${row.id})`,
+                                    fieldName: 'Filial / CNPJ Emissor',
+                                    previousValue: currentUf,
+                                    newValue: `${nextUf} (${opt.cnpj})`,
+                                    description: `Alterou CNPJ Emissor / Filial do embarque #${row.id} (CT-e ${row.cteHoras}) de ${currentUf} para ${nextUf} (${opt.cnpj}).`,
+                                  });
                                 }}
                                 title="Alterar CNPJ Emissor / Filial Faturadora (sincroniza automaticamente com 1º e 2º Resultado)"
                                 className={`text-[8.5px] font-black uppercase px-1.5 py-0.2 rounded mt-0.5 shadow-xs border cursor-pointer outline-none ${badgeStyle}`}
@@ -4032,6 +4330,16 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                                 icms_guia_antecipada: nextVal,
                               };
                               onUpdateShipmentData(shipmentObj.id, { documents: nextDocs }, { silent: true });
+                              recordFinancialAuditLog({
+                                module: 'control-shipments',
+                                action: 'update',
+                                user: currentUser,
+                                entityLabel: `CT-e ${row.cteHoras} (#${row.id})`,
+                                fieldName: 'Guia ICMS',
+                                previousValue: isAntecipada ? 'Guia Antecipada' : 'Apuração Filial',
+                                newValue: nextVal ? 'Guia Antecipada' : 'Apuração Filial',
+                                description: `Alternou Guia ICMS do embarque #${row.id} (CT-e ${row.cteHoras}) para ${nextVal ? 'Guia Antecipada' : 'Apuração Filial'}.`,
+                              });
                             }}
                             title="Clique para alternar entre Guia Antecipada e Apuração Filial (sincroniza com 1º e 2º Resultado)"
                             className={`px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase border transition-all cursor-pointer ${
@@ -4208,19 +4516,56 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                     })}
                   </tr>
                 );
-              })
+              })}
+              {hasMoreRows && (
+                <tr className={isDark ? 'bg-slate-950/80' : 'bg-[#002b52]/95'}>
+                  <td
+                    colSpan={SPREADSHEET_COLUMNS.length + 1}
+                    className={`py-2.5 px-3 font-sans border-t ${isDark ? 'border-slate-800' : 'border-black/40'}`}
+                  >
+                    <div className="sticky left-3 inline-flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleLoadMoreRows}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer shadow-sm active:scale-95 ${
+                          isDark
+                            ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/30'
+                            : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 border border-black/30'
+                        }`}
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                        <span>Exibir mais (+{nextBatchSize})</span>
+                      </button>
+                      <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-200'}`}>
+                        Exibindo <strong className={isDark ? 'text-white' : 'text-yellow-300'}>{visibleRows.length}</strong> de{' '}
+                        <strong className={isDark ? 'text-white' : 'text-yellow-300'}>{filteredRows.length}</strong> embarques • Restam {remainingRowsCount}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              </>
             )}
           </tbody>
         </table>
       </div>
 
-      {/* Rodapé Informativo (Rolagem contínua sem quebra de página) */}
+      {/* Rodapé com Paginação Progressiva (20 em 20) — Filtros e Totais operam sobre 100% do período */}
       <div className={`${isDark ? 'bg-slate-950 border-slate-800 text-slate-400' : 'bg-[#002b52] border-t-2 border-black text-white'} px-4 py-2 flex flex-wrap items-center justify-between gap-3 shrink-0 select-none text-xs`}>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className={isDark ? 'text-slate-400' : 'text-slate-100 font-bold'}>
-            Mostrando todos os <span className={`font-black ${isDark ? 'text-white' : 'text-yellow-300'}`}>{filteredRows.length}</span> embarques
+            {hasMoreRows ? (
+              <>
+                Exibindo <span className={`font-black ${isDark ? 'text-white' : 'text-yellow-300'}`}>{visibleRows.length}</span> de{' '}
+                <span className={`font-black ${isDark ? 'text-white' : 'text-yellow-300'}`}>{filteredRows.length}</span> embarques
+              </>
+            ) : (
+              <>
+                Exibindo todos os <span className={`font-black ${isDark ? 'text-white' : 'text-yellow-300'}`}>{filteredRows.length}</span> embarques
+              </>
+            )}
             {filteredRows.length !== mappedRows.length && (
-              <span className={isDark ? 'text-slate-500 font-normal' : 'text-slate-300 font-normal'}> (de {mappedRows.length} no total)</span>
+              <span className={isDark ? 'text-slate-500 font-normal' : 'text-slate-300 font-normal'}> (de {mappedRows.length} no histórico)</span>
             )}
           </span>
           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
@@ -4234,11 +4579,63 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
             {periodFilter === 'personalizado' && '⚙️ Personalizado'}
             {periodFilter === 'todos' && '🌐 Todos'}
           </span>
+          <span
+            className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-200'}`}
+            title="Os filtros globais, filtros por coluna, ordenação, KPIs, totais e exportação consideram 100% dos embarques do período selecionado."
+          >
+            <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            Filtros e totais consultam 100% do período
+          </span>
         </div>
 
-        <div className={`text-[11px] font-medium flex items-center gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-200'}`}>
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-          Rolagem contínua • Sem quebra de página
+        <div className="flex items-center gap-2">
+          {hasMoreRows ? (
+            <>
+              <button
+                type="button"
+                onClick={handleLoadMoreRows}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer shadow-xs active:scale-95 ${
+                  isDark
+                    ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/25'
+                    : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 border border-black/30'
+                }`}
+                title={`Carregar mais ${nextBatchSize} linhas na tabela`}
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+                <span>Exibir mais (+{nextBatchSize})</span>
+              </button>
+              {remainingRowsCount > ROWS_PAGE_SIZE && (
+                <button
+                  type="button"
+                  onClick={handleShowAllRows}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
+                    isDark
+                      ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                      : 'bg-white/10 hover:bg-white/20 text-white border-white/30'
+                  }`}
+                  title={`Exibir todos os ${filteredRows.length} embarques do período de uma vez`}
+                >
+                  <span>Exibir todos ({filteredRows.length})</span>
+                </button>
+              )}
+            </>
+          ) : (
+            filteredRows.length > ROWS_PAGE_SIZE && (
+              <button
+                type="button"
+                onClick={handleCollapseRows}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
+                  isDark
+                    ? 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                    : 'bg-white/10 hover:bg-white/20 text-white border-white/30'
+                }`}
+                title="Voltar a exibir apenas as primeiras 20 linhas"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+                <span>Recolher para {ROWS_PAGE_SIZE}</span>
+              </button>
+            )
+          )}
         </div>
       </div>
     </div>
@@ -4277,8 +4674,13 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
                   Controladoria & Planilha de Embarques
                 </h2>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
-                  {mappedRows.length} {onlyWithCte ? 'Embarques com CT-e' : 'Embarques Mapeados'}
+                <span
+                  className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold"
+                  title={onlyWithCte ? `${totalCtesEmitidos} CT-es ativos emitidos em ${mappedRows.length} embarques (inclui viagens com múltiplos CT-es)` : `${mappedRows.length} embarques mapeados`}
+                >
+                  {onlyWithCte
+                    ? `${totalCtesEmitidos} CT-es${totalCtesEmitidos !== mappedRows.length ? ` (${mappedRows.length} viag.)` : ''}`
+                    : `${mappedRows.length} Embarques Mapeados`}
                 </span>
 
                 {/* BOTÃO DA CONTROLADORIA FISCAL */}
@@ -4296,6 +4698,8 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                     </span>
                   )}
                 </button>
+
+                <FinancialAuditLogButton module="control-shipments" users={users} />
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Integração nativa com 61 colunas sincronizadas em tempo real com as tabelas de embarques e fretes.
@@ -4408,12 +4812,17 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
         </div>
 
         {/* LINHA 2: CARDS DE KPIS */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 bg-slate-50 dark:bg-slate-950/70 p-2 sm:p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2 bg-slate-50 dark:bg-slate-950/70 p-2 sm:p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
           <div className="px-2.5 py-1 border-r border-slate-200 dark:border-slate-800/80">
             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">Frete Bruto Empresa</span>
             <div className="flex items-baseline gap-1.5 mt-0.5">
               <span className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{formatCurrency(totalFreteEmpresa)}</span>
-              <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">({filteredRows.length} viag. • {totalTonnage.toFixed(0)}t)</span>
+              <span
+                className="text-[10px] text-slate-500 dark:text-slate-400 truncate"
+                title={`${filteredCtesCount} CT-es ativos em ${filteredRows.length} viagens • ${totalTonnage.toFixed(2)} t`}
+              >
+                ({filteredCtesCount > 0 ? `${filteredCtesCount} CT-es${filteredCtesCount !== filteredRows.length ? ` • ${filteredRows.length} viag.` : ''}` : `${filteredRows.length} viag.`} • {totalTonnage.toFixed(0)}t)
+              </span>
             </div>
           </div>
 
@@ -4435,14 +4844,88 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
             </div>
           </div>
 
-          <div className="px-2.5 py-1">
+          <div className="px-2.5 py-1 border-r border-slate-200 dark:border-slate-800/80">
             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">Acertos Motoristas</span>
-            <div className="flex items-center justify-between text-xs font-mono font-bold mt-0.5">
-              <span className="text-blue-600 dark:text-blue-400" title="Adiantamentos">Ad: {formatCurrency(totalAdiantamentos)}</span>
-              <span className="text-indigo-600 dark:text-indigo-400" title="Saldos">Sld: {formatCurrency(totalSaldos)}</span>
+            <div className="flex items-center justify-between text-xs font-mono font-bold mt-0.5 gap-1">
+              <span className="text-blue-600 dark:text-blue-400 truncate" title="Adiantamentos">Ad: {formatCurrency(totalAdiantamentos)}</span>
+              <span className="text-indigo-600 dark:text-indigo-400 truncate" title="Saldos">Sld: {formatCurrency(totalSaldos)}</span>
             </div>
           </div>
+
+          {/* CARD VENCIDOS ACUMULADO (SEMPRE INCLUI TÍTULOS VENCIDOS DE ANOS ANTERIORES EM ABERTO) */}
+          <button
+            type="button"
+            onClick={handleToggleOverdueFilter}
+            className={`px-2.5 py-1 rounded-lg text-left transition-all cursor-pointer ${
+              isOverdueFilterActive
+                ? 'bg-rose-500/15 ring-1 ring-rose-500/60'
+                : 'hover:bg-rose-500/10'
+            }`}
+            title={
+              effectiveOverdueSummary.priorYearsCount > 0
+                ? `Títulos vencidos em aberto acumulados (inclui ${effectiveOverdueSummary.priorYearsCount} título(s) de anos anteriores totalizando ${formatCurrency(effectiveOverdueSummary.priorYearsAmount)}): ${effectiveOverdueSummary.priorYearsTitles.map(t => `${t.invoiceNumber} (${formatDatePtBr(t.dueDate)}) ${formatCurrency(t.amount)}`).join(' | ')}. Clique para filtrar VENCIDO na planilha.`
+                : 'Títulos vencidos em aberto acumulados até o período selecionado. Clique para filtrar VENCIDO na planilha.'
+            }
+          >
+            <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 uppercase tracking-wider flex items-center gap-1">
+              <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+              <span>Vencidos</span>
+              {isOverdueFilterActive && (
+                <span className="ml-auto px-1.5 py-0 rounded bg-rose-500 text-white text-[9px] font-black">
+                  FILTRO ATIVO
+                </span>
+              )}
+            </span>
+            <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
+              <span className="text-sm sm:text-base font-black text-rose-600 dark:text-rose-400">
+                {formatCurrency(effectiveOverdueSummary.amount)}
+              </span>
+              <span className="text-[10px] font-bold text-rose-500/90 dark:text-rose-300/90 whitespace-nowrap">
+                {effectiveOverdueSummary.count} {effectiveOverdueSummary.count === 1 ? 'título' : 'títulos'}
+                {effectiveOverdueSummary.priorYearsCount > 0 && (
+                  <span className="text-rose-400/90 font-semibold">
+                    {' '}• +{effectiveOverdueSummary.priorYearsCount} ano ant.
+                  </span>
+                )}
+              </span>
+            </div>
+          </button>
         </div>
+
+        {/* DETALHAMENTO DOS TÍTULOS VENCIDOS DE ANOS ANTERIORES EM ABERTO (QUANDO FILTRO VENCIDO ATIVO) */}
+        {isOverdueFilterActive && effectiveOverdueSummary.priorYearsTitles.length > 0 && (
+          <div className="px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-rose-700 dark:text-rose-200">
+              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+              <span className="font-bold">
+                Vencidos de anos anteriores ainda em aberto ({effectiveOverdueSummary.priorYearsCount} {effectiveOverdueSummary.priorYearsCount === 1 ? 'título' : 'títulos'} • {formatCurrency(effectiveOverdueSummary.priorYearsAmount)}):
+              </span>
+              {effectiveOverdueSummary.priorYearsTitles.map(t => (
+                <span
+                  key={t.id}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-500/15 border border-rose-500/30 font-mono text-[11px] font-bold text-rose-800 dark:text-rose-100"
+                >
+                  <span>{t.invoiceNumber}</span>
+                  <span className="opacity-70">•</span>
+                  <span>Venc. {formatDatePtBr(t.dueDate)}</span>
+                  <span className="opacity-70">•</span>
+                  <span className="font-sans truncate max-w-[180px]" title={t.clientName}>{t.clientName}</span>
+                  <span className="opacity-70">•</span>
+                  <span>{formatCurrency(t.amount)}</span>
+                </span>
+              ))}
+            </div>
+            {onNavigateToReceivables && (
+              <button
+                type="button"
+                onClick={onNavigateToReceivables}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+              >
+                Abrir em Contas a Receber →
+              </button>
+            )}
+          </div>
+        )}
 
         {/* LINHA 3: BARRA DE FILTROS & PERÍODOS */}
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800/60">
@@ -4477,9 +4960,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                     ? 'bg-blue-500 text-white shadow-sm' 
                     : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                 }`}
-                title={`${filteredWithCteCount} com CT-e no período/filtros atuais (${totalComCte} no total geral)`}
+                title={`${filteredCtesCount} CT-es ativos (${filteredWithCteCount} viagens) no período/filtros atuais • ${totalCtesEmitidos} CT-es (${totalComCte} viagens) no total geral`}
               >
-                {filteredWithCteCount} / {totalComCte}
+                {filteredCtesCount} / {totalCtesEmitidos}
               </span>
             </button>
 
@@ -4649,7 +5132,9 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
                 <span className="font-bold text-sm">Controladoria & Planilha de Embarques (Tela Cheia)</span>
-                <span className={`text-xs ${isSheetDark ? 'text-slate-400' : 'text-slate-500'}`}>({filteredRows.length} embarques)</span>
+                <span className={`text-xs ${isSheetDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  {hasMoreRows ? `(Exibindo ${visibleRows.length} de ${filteredRows.length} embarques)` : `(${filteredRows.length} embarques)`}
+                </span>
                 <span className={`ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                   isSheetDark 
                     ? 'bg-slate-800 border-slate-700 text-slate-300' 
@@ -4659,6 +5144,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <FinancialAuditLogButton module="control-shipments" users={users} variant="compact" />
                 {/* BOTÃO CONTROLADORIA FISCAL (TELA CHEIA) */}
                 <button
                   type="button"

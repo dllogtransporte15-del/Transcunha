@@ -531,8 +531,8 @@ const AtuaReconciliationPage: React.FC<AtuaReconciliationPageProps> = ({
     }
   });
 
-  // Histórico persistente de Fechamentos de Conciliação
-  const SUPABASE_ATUA_CLOSURES_ID = 893;
+  // Histórico persistente de Fechamentos de Conciliação (ID isolado 899 — sem colidir com RegistrationHistory 893)
+  const SUPABASE_ATUA_CLOSURES_ID = 899;
   const [closureHistory, setClosureHistory] = useState<ReconciliationClosureRecord[]>(() => {
     try {
       const saved = localStorage.getItem('atua_reconciliation_closures_v1');

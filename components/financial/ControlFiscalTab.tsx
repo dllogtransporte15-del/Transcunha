@@ -26,6 +26,8 @@ import {
 import { extractDataFromInvoiceFile, extractDataFromBoletoFile } from '../../utils/invoiceExtractionService';
 import { DocumentPreviewModal } from '../DocumentPreviewModal';
 import { FiscalHomologationModal } from './FiscalHomologationModal';
+import { FinancialAuditLogButton } from './FinancialAuditLogModal';
+import { recordFinancialAuditLog } from '../../services/financialAuditLogService';
 import { useToast } from '../../hooks/useToast';
 import { supabase } from '../../supabase';
 import { isDemoUser } from '../../auth';
@@ -33,6 +35,7 @@ import { isDemoUser } from '../../auth';
 interface ControlFiscalTabProps {
   branches?: Branch[];
   clients?: Client[];
+  users?: User[];
   currentUser?: User | null;
   isModal?: boolean;
   onClose?: () => void;
@@ -50,6 +53,7 @@ const readFileAsDataUrl = (fileOrBlob: File | Blob): Promise<string> => {
 export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
   branches = [],
   clients = [],
+  users = [],
   currentUser,
   isModal = false,
   onClose
@@ -500,6 +504,16 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
       };
 
       await saveFiscalDocument(docPayload, { id: currentUser?.id, name: currentUser?.name });
+      recordFinancialAuditLog({
+        module: 'control-fiscal',
+        action: editingDoc ? (selectedNewFiles.length > 0 ? 'attachment' : 'update') : 'create',
+        user: currentUser,
+        entityLabel: docPayload.title,
+        fieldName: typeName,
+        previousValue: editingDoc ? `Validade: ${editingDoc.expirationDate} • ${editingDoc.branchName || ''}` : undefined,
+        newValue: `Validade: ${docPayload.expirationDate} • ${branchName}`,
+        description: `${editingDoc ? 'Atualizou' : 'Cadastrou'} documento fiscal "${docPayload.title}" (${typeName} • ${branchName}) — Validade: ${docPayload.expirationDate}${selectedNewFiles.length > 0 ? ` • +${selectedNewFiles.length} anexo(s)` : ''}.`,
+      });
       showToast(editingDoc ? 'Documento fiscal atualizado com sucesso!' : 'Novo documento fiscal registrado com sucesso!', 'success');
       handleCloseDocModal();
       reloadData();
@@ -516,6 +530,15 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
     if (window.confirm(`Tem certeza que deseja excluir o documento "${title}"?`)) {
       try {
         await deleteFiscalDocument(docId);
+        recordFinancialAuditLog({
+          module: 'control-fiscal',
+          action: 'delete',
+          user: currentUser,
+          entityLabel: title,
+          fieldName: 'Documento Fiscal',
+          previousValue: title,
+          description: `Excluiu o documento fiscal "${title}".`,
+        });
         showToast('Documento fiscal excluído com sucesso.', 'info');
         reloadData();
         setLastSyncTime(new Date());
@@ -545,9 +568,20 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
     }
     setIsSavingInlineTitle(true);
     try {
+      const prevTitle = documents.find(d => d.id === docId)?.title || docId;
       await updateFiscalDocumentTitle(docId, trimmed, {
         id: currentUser?.id,
         name: currentUser?.name
+      });
+      recordFinancialAuditLog({
+        module: 'control-fiscal',
+        action: 'update',
+        user: currentUser,
+        entityLabel: trimmed,
+        fieldName: 'Título do Documento',
+        previousValue: prevTitle,
+        newValue: trimmed,
+        description: `Renomeou documento fiscal de "${prevTitle}" para "${trimmed}".`,
       });
       showToast('✓ Título do documento atualizado com sucesso!', 'success');
       setEditingTitleDocId(null);
@@ -600,6 +634,16 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
 
     try {
       await saveFiscalDocumentType(typePayload);
+      recordFinancialAuditLog({
+        module: 'control-fiscal',
+        action: editingTypeId ? 'update' : 'create',
+        user: currentUser,
+        entityLabel: typePayload.name,
+        fieldName: 'Tipo de Documento',
+        previousValue: existingType?.name,
+        newValue: typePayload.name,
+        description: `${editingTypeId ? 'Atualizou' : 'Cadastrou'} tipo de documento fiscal "${typePayload.name}" (${newTypeCategory}).`,
+      });
       showToast(editingTypeId ? `✓ Tipo "${newTypeName}" atualizado com sucesso!` : `✓ Tipo "${newTypeName}" cadastrado com sucesso!`, 'success');
       setEditingTypeId(null);
       setNewTypeName('');
@@ -617,6 +661,15 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
     if (window.confirm(`Deseja remover o tipo de documento "${typeName}"?`)) {
       try {
         await deleteFiscalDocumentType(typeId);
+        recordFinancialAuditLog({
+          module: 'control-fiscal',
+          action: 'delete',
+          user: currentUser,
+          entityLabel: typeName,
+          fieldName: 'Tipo de Documento',
+          previousValue: typeName,
+          description: `Removeu o tipo de documento fiscal "${typeName}".`,
+        });
         showToast('Tipo de documento removido.', 'info');
         reloadData();
         setLastSyncTime(new Date());
@@ -734,6 +787,7 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <FinancialAuditLogButton module="control-fiscal" users={users} variant="header" />
             <button
               type="button"
               onClick={handleManualSync}

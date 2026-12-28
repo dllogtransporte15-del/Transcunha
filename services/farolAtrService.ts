@@ -21,7 +21,7 @@ export interface FarolAtrSaveResult {
 
 const TABLE = 'farol_atr_bases';
 const LATEST_ID = 'latest';
-const FALLBACK_PROFILE_PERM_ID = 894;
+const FALLBACK_PROFILE_PERM_ID = 898;
 const LOCAL_FALLBACK_KEY = 'transcunha_farol_atr_base_v1';
 // Cada pedaço fica pequeno o suficiente para gravar bem abaixo do statement_timeout do Supabase.
 const CHUNK_CHARS = 350_000;

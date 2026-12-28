@@ -93,6 +93,7 @@ export interface TranscunhaSpreadsheetRow {
 
   // Metadata para atalhos e links diretos
   shipmentId?: string;
+  cteCount?: number;
   cteFileUrl?: string | null;
   ticketDescargaUrl?: string | null;
   ordemCarregamentoUrl?: string | null;
