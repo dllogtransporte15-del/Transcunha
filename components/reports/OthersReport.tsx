@@ -27,6 +27,7 @@ import autoTable from 'jspdf-autotable';
 import MultiSelectDropdown from '../MultiSelectDropdown';
 import { getShipmentCte, getShipmentEffectiveDate, isCteApplicableForStatus, isStayForShipment, hasCteAttached, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { addPdfLogo } from '../../utils/pdfGenerator';
 import type { StayRecord } from '../../utils/toolStorage';
@@ -460,10 +461,20 @@ export const OthersReport: React.FC<OthersReportProps> = ({
       <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAgenciador ? '' : 'lg:grid-cols-4'} gap-3.5`}>
         {/* Card 1: Total Crédito de Imposto - Oculto para Agenciador */}
         {!isAgenciador && (
-          <div className="p-4 bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-blue-500/10 dark:from-blue-950/40 dark:to-indigo-950/30 rounded-2xl border border-blue-200/80 dark:border-blue-800/60 shadow-sm flex flex-col justify-between">
+          <div className="relative p-4 bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-blue-500/10 dark:from-blue-950/40 dark:to-indigo-950/30 rounded-2xl border border-blue-200/80 dark:border-blue-800/60 shadow-sm flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Crédito de Imposto Gerado"
+              formula="Σ Crédito PIS/COFINS Gerado nos Embarques Filtrados"
+              placement="top-left"
+              items={[
+                { label: `Período (${kpis.countCredit} emb.)`, value: formatCurrency(kpis.totalCredit), sign: '=', highlight: 'cyan' },
+                { label: `Acumulado Geral (${allTimeCountCredit} emb.)`, value: formatCurrency(allTimeTotalCredit), sign: 'info', highlight: 'indigo' },
+              ]}
+              description="Soma dos créditos fiscais (PIS/COFINS) gerados nas operações elegíveis no período filtrado e no acumulado histórico."
+            />
             <div className="flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 block mb-0.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 block mb-0.5 pl-6">
                   Crédito de Imposto Gerado
                 </span>
                 <div className="text-xl sm:text-2xl font-black font-mono text-blue-950 dark:text-blue-100">
@@ -491,10 +502,20 @@ export const OthersReport: React.FC<OthersReportProps> = ({
         )}
 
         {/* Card 2: Total Custos Adicionais / Prejuízos */}
-        <div className="p-4 bg-gradient-to-br from-rose-500/10 via-amber-500/5 to-rose-500/10 dark:from-rose-950/40 dark:to-amber-950/30 rounded-2xl border border-rose-200/80 dark:border-rose-800/60 shadow-sm flex flex-col justify-between">
+        <div className="relative p-4 bg-gradient-to-br from-rose-500/10 via-amber-500/5 to-rose-500/10 dark:from-rose-950/40 dark:to-amber-950/30 rounded-2xl border border-rose-200/80 dark:border-rose-800/60 shadow-sm flex flex-col justify-between">
+          <CalcInfoTooltip
+            title="Custos Extras / Prejuízos"
+            formula="Σ max(Custo Adicional Registrado, |Lucro Líquido Negativo|)"
+            placement="top-left"
+            items={[
+              { label: `Período (${kpis.countCost} ocorr.)`, value: formatCurrency(kpis.totalCost), sign: '=', highlight: 'rose' },
+              { label: `Acumulado Geral (${allTimeCountCost} ocorr.)`, value: formatCurrency(allTimeTotalCost), sign: 'info', highlight: 'amber' },
+            ]}
+            description="Soma de avarias, transbordos, multas e embarques com prejuízo operacional líquido dentro dos filtros selecionados."
+          />
           <div className="flex items-center justify-between">
             <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 block mb-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 block mb-0.5 pl-6">
                 Custos Extras / Prejuízos
               </span>
               <div className="text-xl sm:text-2xl font-black font-mono text-rose-950 dark:text-rose-100">
@@ -522,10 +543,21 @@ export const OthersReport: React.FC<OthersReportProps> = ({
 
         {/* Card 3: Média de Crédito por Frete - Oculto para Agenciador */}
         {!isAgenciador && (
-          <div className="p-4 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex flex-col justify-between">
+          <div className="relative p-4 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Média de Crédito por Frete"
+              formula="Crédito de Imposto Gerado ÷ Qtd. de Embarques Geradores"
+              placement="top-left"
+              items={[
+                { label: 'Total Crédito no Período', value: formatCurrency(kpis.totalCredit), sign: 'info', highlight: 'cyan' },
+                { label: 'Embarques Geradores', value: `${kpis.countCredit}`, sign: 'info', highlight: 'slate' },
+                { label: 'Média por Frete', value: formatCurrency(kpis.avgCredit), sign: '=', highlight: 'indigo' },
+              ]}
+              description="Valor médio de crédito tributário apurado em cada embarque elegível do período."
+            />
             <div className="flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-0.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-0.5 pl-6">
                   Média Crédito / Frete
                 </span>
                 <div className="text-xl sm:text-2xl font-black font-mono text-gray-900 dark:text-white">
@@ -553,10 +585,21 @@ export const OthersReport: React.FC<OthersReportProps> = ({
         )}
 
         {/* Card 4: Média de Custo por Ocorrência */}
-        <div className="p-4 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex flex-col justify-between">
+        <div className="relative p-4 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex flex-col justify-between">
+          <CalcInfoTooltip
+            title="Média de Prejuízo por Ocorrência"
+            formula="Custos Extras / Prejuízos ÷ Qtd. de Ocorrências Registradas"
+            placement="top-left"
+            items={[
+              { label: 'Total Prejuízos (Período)', value: formatCurrency(kpis.totalCost), sign: 'info', highlight: 'rose' },
+              { label: 'Ocorrências no Período', value: `${kpis.countCost}`, sign: 'info', highlight: 'slate' },
+              { label: 'Média por Ocorrência', value: formatCurrency(kpis.avgCost), sign: '=', highlight: 'amber' },
+            ]}
+            description="Impacto financeiro médio de cada ocorrência de avaria, multa, transbordo ou frete negativo no período."
+          />
           <div className="flex items-center justify-between">
             <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-0.5 pl-6">
                 Média Prejuízo / Ocorrência
               </span>
               <div className="text-xl sm:text-2xl font-black font-mono text-gray-900 dark:text-white">

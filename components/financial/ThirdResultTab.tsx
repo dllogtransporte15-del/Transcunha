@@ -5,6 +5,7 @@ import type { Shipment, Cargo, FinancialTransaction, User } from '../../types';
 import { ShipmentStatus } from '../../types';
 import { getStandardPeriodRange, getShipmentEffectiveDate, parseDateToYmd, StandardPeriodFilter, toLocalYmd } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { FinancialAuditLogButton } from './FinancialAuditLogModal';
 import { Target, TrendingUp, BarChart3, ArrowUpRight, ArrowDownLeft, ShieldCheck, CalendarClock } from 'lucide-react';
 
@@ -112,8 +113,20 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
               Resultado Líquido Final da empresa após receitas e despesas financeiras, margens estratégicas de lucro e projeções de fluxo de caixa futuro.
             </p>
           </div>
-          <div className="text-right bg-white/10 backdrop-blur-md px-5 py-3.5 rounded-2xl border border-white/10 shrink-0">
-            <span className="text-xs text-emerald-200 font-semibold block">Margem Líquida</span>
+          <div className="relative text-right bg-white/10 backdrop-blur-md px-5 py-3.5 rounded-2xl border border-white/10 shrink-0">
+            <CalcInfoTooltip
+              title="Margem Líquida (3º Resultado)"
+              formula="(Resultado Líquido ÷ Receita Bruta Total) × 100"
+              placement="top-left"
+              tone="dark"
+              items={[
+                { label: 'Resultado Líquido', value: formatCurrency(currentResult.netResult), sign: 'info', highlight: 'emerald' },
+                { label: 'Receita Bruta Total', value: formatCurrency(currentResult.totalGrossRevenue), sign: 'info', highlight: 'cyan' },
+                { label: 'Margem Líquida', value: `${currentResult.netMarginPercent.toFixed(1)}%`, sign: '=', highlight: 'emerald' },
+              ]}
+              description="Percentual do faturamento bruto que se converte em lucro líquido final após deduções operacionais, administrativas e financeiras."
+            />
+            <span className="text-xs text-emerald-200 font-semibold block pl-6">Margem Líquida</span>
             <span className="text-3xl font-black text-emerald-300">{currentResult.netMarginPercent.toFixed(1)}%</span>
             <span className="text-xs text-white/70 block mt-0.5">{formatCurrency(currentResult.netResult)}</span>
           </div>
@@ -134,8 +147,18 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
 
       {/* Top Strategic KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-teal-500">
-          <span className="text-xs font-semibold text-slate-400 uppercase">EBITDA Gerencial</span>
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-teal-500">
+          <CalcInfoTooltip
+            title="EBITDA Gerencial"
+            formula="Resultado Operacional (2º Resultado) antes de Juros e Desp. Financeiras"
+            placement="top-right"
+            items={[
+              { label: 'Receita Bruta', value: formatCurrency(currentResult.totalGrossRevenue), sign: '+', highlight: 'cyan' },
+              { label: 'EBITDA Gerencial', value: formatCurrency(currentResult.ebitda), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Mede a geração pura de caixa operacional da transportadora antes dos impactos bancários, tarifas e juros."
+          />
+          <span className="text-xs font-semibold text-slate-400 uppercase pr-6 block">EBITDA Gerencial</span>
           <div className="text-2xl font-extrabold text-teal-600 dark:text-teal-400 mt-1">
             {formatCurrency(currentResult.ebitda)}
           </div>
@@ -144,8 +167,23 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
           </span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-rose-500">
-          <span className="text-xs font-semibold text-slate-400 uppercase">Despesas Financeiras / Juros</span>
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-rose-500">
+          <CalcInfoTooltip
+            title="Despesas Financeiras / Juros"
+            formula="Σ Tarifas Bancárias + Juros + IOF + Taxas de Antecipação"
+            placement="top-right"
+            items={[
+              { label: 'Despesas Financeiras', value: formatCurrency(currentResult.financialExpenses), sign: '=', highlight: 'rose' },
+              {
+                label: '% sobre Receita Bruta',
+                value: `${currentResult.totalGrossRevenue > 0 ? ((currentResult.financialExpenses / currentResult.totalGrossRevenue) * 100).toFixed(2) : '0.00'}%`,
+                sign: 'info',
+                highlight: 'amber',
+              },
+            ]}
+            description="Lançamentos financeiros classificados como despesas bancárias, juros, IOF e custos de antecipação dentro do período filtrado (exclui cancelados)."
+          />
+          <span className="text-xs font-semibold text-slate-400 uppercase pr-6 block">Despesas Financeiras / Juros</span>
           <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1">
             {formatCurrency(currentResult.financialExpenses)}
           </div>
@@ -154,8 +192,20 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
           </span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-emerald-500">
-          <span className="text-xs font-semibold text-slate-400 uppercase">3º Resultado (Líquido)</span>
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 border-l-4 border-l-emerald-500">
+          <CalcInfoTooltip
+            title="3º Resultado (Líquido Final)"
+            formula="2º Resultado (Operacional) + Receitas Financeiras − Despesas Financeiras"
+            placement="top-right"
+            items={[
+              { label: '2º Resultado (Operacional)', value: formatCurrency(currentResult.operatingResult), sign: '+', highlight: 'indigo' },
+              { label: 'Receitas Financeiras', value: formatCurrency(currentResult.financialIncomes), sign: '+', highlight: 'emerald' },
+              { label: 'Despesas Financeiras', value: formatCurrency(currentResult.financialExpenses), sign: '-', highlight: 'rose' },
+              { label: 'Resultado Líquido Final', value: formatCurrency(currentResult.netResult), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Lucro líquido efetivo consolidado após todas as deduções operacionais, fiscais, administrativas e financeiras do período."
+          />
+          <span className="text-xs font-semibold text-slate-400 uppercase pr-6 block">3º Resultado (Líquido)</span>
           <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
             {formatCurrency(currentResult.netResult)}
           </div>
@@ -164,8 +214,24 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
           </span>
         </div>
 
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-          <span className="text-xs font-semibold text-slate-400 uppercase">Projeção Caixa (30 dias)</span>
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+          <CalcInfoTooltip
+            title="Projeção de Caixa (30 Dias)"
+            formula="Recebimentos Previstos (30d) − Pagamentos Previstos (30d)"
+            placement="top-right"
+            items={[
+              { label: 'Recebimentos Previstos (30d)', value: formatCurrency(currentResult.projectedReceivables30d), sign: '+', highlight: 'emerald' },
+              { label: 'Pagamentos Previstos (30d)', value: formatCurrency(currentResult.projectedPayables30d), sign: '-', highlight: 'rose' },
+              {
+                label: 'Saldo Líquido Previsto',
+                value: formatCurrency(currentResult.projectedCashFlow30d),
+                sign: '=',
+                highlight: currentResult.projectedCashFlow30d >= 0 ? 'cyan' : 'rose',
+              },
+            ]}
+            description="Diferença entre recebíveis e pagáveis em aberto programados para vencer nos próximos 30 dias."
+          />
+          <span className="text-xs font-semibold text-slate-400 uppercase pr-6 block">Projeção Caixa (30 dias)</span>
           <div className={`text-2xl font-extrabold mt-1 ${currentResult.projectedCashFlow30d >= 0 ? 'text-blue-600 dark:text-blue-400' : 'text-rose-600 dark:text-rose-400'}`}>
             {formatCurrency(currentResult.projectedCashFlow30d)}
           </div>
@@ -274,22 +340,52 @@ export const ThirdResultTab: React.FC<ThirdResultTabProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-          <div className="p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-700">
-            <span className="text-xs font-semibold text-slate-500 uppercase">Recebimentos Previstos (30d)</span>
+          <div className="relative p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <CalcInfoTooltip
+              title="Recebimentos Previstos (30d)"
+              formula="Σ Transações a Receber Pendentes (próximos 30 dias)"
+              placement="top-right"
+              items={[{ label: 'Previsto (30d)', value: formatCurrency(currentResult.projectedReceivables30d), sign: '=', highlight: 'emerald' }]}
+              description="Total de entradas financeiras pendentes com vencimento previsto na janela de 30 dias."
+            />
+            <span className="text-xs font-semibold text-slate-500 uppercase pr-6 block">Recebimentos Previstos (30d)</span>
             <div className="text-xl font-bold text-emerald-600 mt-1">
               {formatCurrency(currentResult.projectedReceivables30d)}
             </div>
           </div>
 
-          <div className="p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-700">
-            <span className="text-xs font-semibold text-slate-500 uppercase">Pagamentos Previstos (30d)</span>
+          <div className="relative p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <CalcInfoTooltip
+              title="Pagamentos Previstos (30d)"
+              formula="Σ Transações a Pagar Pendentes (próximos 30 dias)"
+              placement="top-right"
+              items={[{ label: 'Previsto (30d)', value: formatCurrency(currentResult.projectedPayables30d), sign: '=', highlight: 'rose' }]}
+              description="Total de obrigações e despesas pendentes com vencimento previsto na janela de 30 dias."
+            />
+            <span className="text-xs font-semibold text-slate-500 uppercase pr-6 block">Pagamentos Previstos (30d)</span>
             <div className="text-xl font-bold text-rose-600 mt-1">
               {formatCurrency(currentResult.projectedPayables30d)}
             </div>
           </div>
 
-          <div className="p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-700">
-            <span className="text-xs font-semibold text-slate-500 uppercase">Saldo Líquido Previsto (30d)</span>
+          <div className="relative p-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <CalcInfoTooltip
+              title="Saldo Líquido Previsto (30d)"
+              formula="Recebimentos Previstos (30d) − Pagamentos Previstos (30d)"
+              placement="top-right"
+              items={[
+                { label: 'Recebimentos (30d)', value: formatCurrency(currentResult.projectedReceivables30d), sign: '+', highlight: 'emerald' },
+                { label: 'Pagamentos (30d)', value: formatCurrency(currentResult.projectedPayables30d), sign: '-', highlight: 'rose' },
+                {
+                  label: 'Saldo Previsto',
+                  value: formatCurrency(currentResult.projectedCashFlow30d),
+                  sign: '=',
+                  highlight: currentResult.projectedCashFlow30d >= 0 ? 'cyan' : 'rose',
+                },
+              ]}
+              description="Saldo projetado de geração ou consumo de caixa operacional para os próximos 30 dias."
+            />
+            <span className="text-xs font-semibold text-slate-500 uppercase pr-6 block">Saldo Líquido Previsto (30d)</span>
             <div className={`text-xl font-bold mt-1 ${currentResult.projectedCashFlow30d >= 0 ? 'text-blue-600' : 'text-rose-600'}`}>
               {formatCurrency(currentResult.projectedCashFlow30d)}
             </div>

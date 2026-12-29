@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import type {
   FinancialTransaction,
   Shipment,
@@ -20,6 +21,7 @@ import { isDeveloperUser, isDemoUser } from '../../auth';
 import { isShipment100PercentAdvance, getShipmentPixAdvanceAndBalance } from '../../utils/freightCalculation';
 import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import {
   Landmark,
   Truck,
@@ -75,7 +77,8 @@ import {
   RotateCcw,
   Loader2,
   Lock,
-  Zap
+  Zap,
+  MapPin
 } from 'lucide-react';
 import { openDocumentInNewTab } from '../../utils/documentViewer';
 import {
@@ -95,6 +98,9 @@ import { parseHoleriteFile, type ParsedHoleriteData } from '../../utils/holerite
 import { TaxInvoiceImportModal, type TaxImportItem } from './TaxInvoiceImportModal';
 import { TaxInstallmentDetailsModal } from './TaxInstallmentDetailsModal';
 import { TaxManualModal } from './TaxManualModal';
+import { TaxDeduplicationModal } from './TaxDeduplicationModal';
+import { findDuplicateTaxGroups } from '../../utils/taxDeduplication';
+import { BRAZILIAN_TAX_UFS, detectTaxUfFromFields } from '../../utils/taxInvoiceParser';
 import { taxTransactionService, type TaxInstallmentApplyResult } from '../../services/taxTransactionService';
 import { FinancialAuditLogButton } from './FinancialAuditLogModal';
 import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
@@ -509,19 +515,26 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     }
   }, [initialSection]);
 
-  // Paginação leve (15 em 15 quando sem filtro ativo; exibe todos os resultados quando filtrado)
-  const [visibleRowsCount, setVisibleRowsCount] = useState<number>(15);
-  useEffect(() => {
-    setVisibleRowsCount(15);
-  }, [activeSection]);
+  // Paginação leve (20 linhas iniciais + botão "Ver mais", mantendo busca e KPIs sobre 100% dos registros filtrados)
+  const PAYABLES_PAGE_SIZE = 20;
+  const [visibleRowsCount, setVisibleRowsCount] = useState<number>(PAYABLES_PAGE_SIZE);
 
   // Filtros Gerais
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedLeaderFilter, setSelectedLeaderFilter] = useState<string>('all');
   const [selectedTaxTypeFilter, setSelectedTaxTypeFilter] = useState<'all' | TaxType>('all');
+  const [selectedTaxUfFilter, setSelectedTaxUfFilter] = useState<string>('all');
   const [selectedCompetenceFilter, setSelectedCompetenceFilter] = useState<string>('all');
   const [selectedInstallmentFilter, setSelectedInstallmentFilter] = useState<string>('all');
+  const [selectedTaxDocFilter, setSelectedTaxDocFilter] = useState<'all' | 'with_boleto' | 'without_boleto' | 'with_receipt' | 'without_receipt' | 'with_barcode' | 'without_barcode'>('all');
+  const [selectedTaxOfxFilter, setSelectedTaxOfxFilter] = useState<'all' | 'reconciled' | 'unreconciled'>('all');
+  const [selectedTaxBeneficiaryFilter, setSelectedTaxBeneficiaryFilter] = useState<string>('all');
+  const [taxMinAmountFilter, setTaxMinAmountFilter] = useState<string>('');
+  const [taxMaxAmountFilter, setTaxMaxAmountFilter] = useState<string>('');
+  const [installmentsSearchTerm, setInstallmentsSearchTerm] = useState<string>('');
+  const [installmentsCategoryFilter, setInstallmentsCategoryFilter] = useState<'all' | 'ICMS' | 'FEDERAL'>('all');
+  const [installmentsOriginPdfFilter, setInstallmentsOriginPdfFilter] = useState<'all' | 'with_pdf' | 'without_pdf'>('all');
   const [taxInstallments, setTaxInstallments] = useState<TaxInstallment[]>(() =>
     isDemoUser(currentUser) ? [] : taxTransactionService.getLocalTaxInstallments()
   );
@@ -537,6 +550,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   const [isTaxDeleteModalOpen, setIsTaxDeleteModalOpen] = useState(false);
   const [taxToDelete, setTaxToDelete] = useState<any | null>(null);
   const [isDeletingTax, setIsDeletingTax] = useState(false);
+  const [isTaxDedupModalOpen, setIsTaxDedupModalOpen] = useState(false);
   const [isSyncingTaxes, setIsSyncingTaxes] = useState(false);
   const [isTaxTypeDropdownOpen, setIsTaxTypeDropdownOpen] = useState(false);
   const taxTypeDropdownRef = useRef<HTMLDivElement>(null);
@@ -594,7 +608,13 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   const handleViewInstallmentGuides = useCallback(
     (instId: string) => {
       setSelectedTaxTypeFilter('all');
+      setSelectedTaxUfFilter('all');
       setSelectedCompetenceFilter('all');
+      setSelectedTaxDocFilter('all');
+      setSelectedTaxOfxFilter('all');
+      setSelectedTaxBeneficiaryFilter('all');
+      setTaxMinAmountFilter('');
+      setTaxMaxAmountFilter('');
       setStatusFilter('all');
       setSearchTerm('');
       setPeriodPreset('todos');
@@ -607,6 +627,20 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [onSharedPeriodFilterChange]
   );
+
+  const handleClearAllTaxFilters = useCallback(() => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setSelectedTaxTypeFilter('all');
+    setSelectedTaxUfFilter('all');
+    setSelectedCompetenceFilter('all');
+    setSelectedInstallmentFilter('all');
+    setSelectedTaxDocFilter('all');
+    setSelectedTaxOfxFilter('all');
+    setSelectedTaxBeneficiaryFilter('all');
+    setTaxMinAmountFilter('');
+    setTaxMaxAmountFilter('');
+  }, []);
 
   // Filtro de Período (sincronizado com o filtro global do Financeiro)
   const [localPeriodPreset, setLocalPeriodPreset] = useState<StandardPeriodFilter>(sharedPeriodFilter ?? 'todos');
@@ -628,6 +662,28 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     setLocalCustomEndDate(val);
     onSharedCustomEndDateChange?.(val);
   };
+
+  // Reseta a paginação para 20 linhas sempre que a sub-aba, período ou filtros mudam
+  useEffect(() => {
+    setVisibleRowsCount(PAYABLES_PAGE_SIZE);
+  }, [
+    activeSection,
+    periodPreset,
+    customStartDate,
+    customEndDate,
+    searchTerm,
+    statusFilter,
+    selectedLeaderFilter,
+    selectedTaxTypeFilter,
+    selectedTaxUfFilter,
+    selectedCompetenceFilter,
+    selectedInstallmentFilter,
+    selectedTaxDocFilter,
+    selectedTaxOfxFilter,
+    selectedTaxBeneficiaryFilter,
+    taxMinAmountFilter,
+    taxMaxAmountFilter,
+  ]);
 
   // Modal de Baixa de Pagamento e Anexação de Comprovante
   const [settlingItem, setSettlingItem] = useState<SettlingAccountItem | null>(null);
@@ -1799,10 +1855,17 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     return (transactions || [])
       .filter(t => t.type === 'payable' && t.status !== FinancialTransactionStatus.Cancelado && !isLegacyMockPayableTx(t) && isTaxTx(t))
       .map(t => {
-        const isPaid = t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl);
+        const isParcelado = t.status === FinancialTransactionStatus.Parcelado;
+        const isPaid = !isParcelado && (t.status === FinancialTransactionStatus.Pago || Boolean(t.receiptFileUrl));
         const dueYmd = normalizePayableYmd(t.dueDate);
-        const isOverdue = !isPaid && (t.status === FinancialTransactionStatus.Atrasado || (Boolean(dueYmd) && dueYmd < todayStr));
-        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' = isPaid ? 'Pago' : isOverdue ? 'Atrasado' : 'Pendente';
+        const isOverdue = !isParcelado && !isPaid && (t.status === FinancialTransactionStatus.Atrasado || (Boolean(dueYmd) && dueYmd < todayStr));
+        const displayStatus: 'Pendente' | 'Pago' | 'Atrasado' | 'Parcelado' = isParcelado
+          ? 'Parcelado'
+          : isPaid
+          ? 'Pago'
+          : isOverdue
+          ? 'Atrasado'
+          : 'Pendente';
         const periodRefDate = normalizePayableYmd(
           isPaid
             ? (t.paymentDate || t.dueDate || t.createdAt)
@@ -1854,6 +1917,32 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           }
         }
 
+        let resolvedTaxUf = detectTaxUfFromFields({
+          taxUf: t.taxUf,
+          description: t.description,
+          beneficiary: t.supplierOrClientName,
+          notes: t.notes,
+          documentNumber: t.documentNumber,
+          attachmentName: t.attachmentName || t.attachments?.[0]?.name,
+        });
+
+        // Fallback via cadastro de filiais caso a guia cite o CNPJ de uma filial específica
+        if (!resolvedTaxUf && branches && branches.length > 0) {
+          const textForCnpj = `${t.supplierOrClientCpfCnpj || ''} ${t.notes || ''} ${t.description || ''}`.replace(/\D/g, '');
+          if (textForCnpj.length >= 14) {
+            const matchedBranch = branches.find(b => {
+              const bCnpj = String((b as any).cnpj || '').replace(/\D/g, '');
+              return bCnpj.length === 14 && textForCnpj.includes(bCnpj);
+            });
+            if (matchedBranch) {
+              resolvedTaxUf = detectTaxUfFromFields({
+                taxUf: (matchedBranch as any).state || (matchedBranch as any).uf,
+                description: `${matchedBranch.name || ''} ${(matchedBranch as any).city || ''}`,
+              });
+            }
+          }
+        }
+
         return {
           id: t.id,
           description: t.description,
@@ -1870,6 +1959,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           documentNumber: t.documentNumber,
           taxType: detectedTaxType,
           taxTypeName: detectedTaxTypeName,
+          taxUf: resolvedTaxUf || '',
           taxCode: t.taxCode,
           taxPeriod: resolvedTaxPeriod,
           taxPrincipalAmount: t.taxPrincipalAmount,
@@ -1898,6 +1988,12 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           installmentCategory:
             t.installmentCategory ||
             (t.installmentId ? taxInstallmentsById.get(t.installmentId)?.category : undefined),
+          settledByInstallmentId: t.settledByInstallmentId,
+          settledByInstallmentProtocol:
+            t.settledByInstallmentProtocol ||
+            (t.settledByInstallmentId
+              ? taxInstallmentsById.get(t.settledByInstallmentId)?.protocolNumber
+              : undefined),
           dedupKey: t.dedupKey,
           createdAt: t.createdAt,
           originalItem: t,
@@ -1905,7 +2001,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       })
       .filter(item => item.payableAmount > 0)
       .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
-  }, [transactions, todayStr, isTaxTx, taxInstallmentsById]);
+  }, [transactions, todayStr, isTaxTx, taxInstallmentsById, branches]);
+
+  // Detecção automática de guias tributárias duplicadas para o utilitário "Desfragmentar Duplicados"
+  const taxDeduplicationSummary = useMemo(() => {
+    return findDuplicateTaxGroups(
+      taxPayables.map(t => t.originalItem).filter(Boolean),
+      todayStr
+    );
+  }, [taxPayables, todayStr]);
 
   // Alternar status de Nota Fiscal (Dar Baixa rápida ou Reabrir)
   const handleToggleInvoiceStatus = async (invoiceId: string, currentStatus: string) => {
@@ -1971,7 +2075,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     dueDate: string;
     totalAmount: number;
     payableAmount: number;
-    status: 'Pendente' | 'Pago' | 'Atrasado' | InvoicePaymentStatus;
+    status: 'Pendente' | 'Pago' | 'Atrasado' | 'Parcelado' | InvoicePaymentStatus;
     paymentDate?: string;
     paymentMethod?: FinancialInvoice['paymentMethod'];
     paymentDetails?: string;
@@ -1979,6 +2083,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     receiptName?: string | null;
     originalItem: any;
   }) => {
+    if (item.status === 'Parcelado') {
+      showToast('Esta guia foi baixada/agregada a um parcelamento ativo. Para alterá-la, use o botão Editar.', 'info');
+      return;
+    }
     const orig = item.originalItem;
     setSettlingItem({
       id: orig.id,
@@ -2352,14 +2460,116 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     });
   }, [taxPayables]);
 
+  // UFs detectadas/cadastradas em Guias de Impostos (com contagem por UF)
+  const taxUfStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    let semUfCount = 0;
+    taxPayables.forEach(t => {
+      const uf = (t.taxUf || '').trim().toUpperCase();
+      if (uf) {
+        counts.set(uf, (counts.get(uf) || 0) + 1);
+      } else {
+        semUfCount++;
+      }
+    });
+    const presentUfs = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([uf, count]) => ({ uf, count }));
+    return { counts, presentUfs, semUfCount };
+  }, [taxPayables]);
+
+  // Órgãos / Favorecidos disponíveis em Impostos & Tributos
+  const availableTaxBeneficiaries = useMemo(() => {
+    const counts = new Map<string, number>();
+    taxPayables.forEach(t => {
+      const name = (t.beneficiaryName || '').trim();
+      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [taxPayables]);
+
+  // Contagem de filtros ativos exclusivos de Impostos & Tributos
+  const activeTaxFiltersCount = useMemo(() => {
+    let n = 0;
+    if (searchTerm.trim()) n++;
+    if (statusFilter !== 'all') n++;
+    if (selectedTaxTypeFilter !== 'all') n++;
+    if (selectedTaxUfFilter !== 'all') n++;
+    if (selectedCompetenceFilter !== 'all') n++;
+    if (selectedInstallmentFilter !== 'all') n++;
+    if (selectedTaxDocFilter !== 'all') n++;
+    if (selectedTaxOfxFilter !== 'all') n++;
+    if (selectedTaxBeneficiaryFilter !== 'all') n++;
+    if (taxMinAmountFilter.trim()) n++;
+    if (taxMaxAmountFilter.trim()) n++;
+    return n;
+  }, [
+    searchTerm,
+    statusFilter,
+    selectedTaxTypeFilter,
+    selectedTaxUfFilter,
+    selectedCompetenceFilter,
+    selectedInstallmentFilter,
+    selectedTaxDocFilter,
+    selectedTaxOfxFilter,
+    selectedTaxBeneficiaryFilter,
+    taxMinAmountFilter,
+    taxMaxAmountFilter,
+  ]);
+
   // Filtragem: Guias de Impostos e Tributos
   const filteredTaxes = useMemo(() => {
+    const minVal = taxMinAmountFilter.trim() ? parseBrazilianCurrency(taxMinAmountFilter) : 0;
+    const maxVal = taxMaxAmountFilter.trim() ? parseBrazilianCurrency(taxMaxAmountFilter) : 0;
+
     return taxPayables.filter(item => {
       if (selectedTaxTypeFilter !== 'all' && item.taxType !== selectedTaxTypeFilter) {
         return false;
       }
 
+      if (selectedTaxUfFilter !== 'all') {
+        const itemUf = (item.taxUf || '').trim().toUpperCase();
+        if (selectedTaxUfFilter === 'SEM_UF') {
+          if (itemUf !== '') return false;
+        } else if (itemUf !== selectedTaxUfFilter) {
+          return false;
+        }
+      }
+
       if (selectedCompetenceFilter !== 'all' && (item.taxPeriod || '').trim() !== selectedCompetenceFilter) {
+        return false;
+      }
+
+      if (selectedTaxBeneficiaryFilter !== 'all' && (item.beneficiaryName || '').trim() !== selectedTaxBeneficiaryFilter) {
+        return false;
+      }
+
+      if (selectedTaxDocFilter !== 'all') {
+        const hasBoleto = Boolean(
+          (Array.isArray(item.attachments) && item.attachments.length > 0) || item.attachmentUrl
+        );
+        const hasReceipt = Boolean(item.receiptFileUrl);
+        const hasBarcode = Boolean(item.barcode && item.barcode.trim());
+        if (selectedTaxDocFilter === 'with_boleto' && !hasBoleto) return false;
+        if (selectedTaxDocFilter === 'without_boleto' && hasBoleto) return false;
+        if (selectedTaxDocFilter === 'with_receipt' && !hasReceipt) return false;
+        if (selectedTaxDocFilter === 'without_receipt' && hasReceipt) return false;
+        if (selectedTaxDocFilter === 'with_barcode' && !hasBarcode) return false;
+        if (selectedTaxDocFilter === 'without_barcode' && hasBarcode) return false;
+      }
+
+      if (selectedTaxOfxFilter !== 'all') {
+        const isRec = Boolean(item.originalItem?.isReconciled);
+        if (selectedTaxOfxFilter === 'reconciled' && !isRec) return false;
+        if (selectedTaxOfxFilter === 'unreconciled' && isRec) return false;
+      }
+
+      if (taxMinAmountFilter.trim() && minVal > 0 && item.payableAmount < minVal) {
+        return false;
+      }
+      if (taxMaxAmountFilter.trim() && maxVal > 0 && item.payableAmount > maxVal) {
         return false;
       }
 
@@ -2392,11 +2602,13 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           item.description.toLowerCase().includes(s) ||
           item.beneficiaryName.toLowerCase().includes(s) ||
           item.category.toLowerCase().includes(s) ||
+          (item.taxUf && item.taxUf.toLowerCase().includes(s)) ||
           (item.documentNumber && item.documentNumber.toLowerCase().includes(s)) ||
           (item.taxCode && item.taxCode.toLowerCase().includes(s)) ||
           (item.taxPeriod && item.taxPeriod.toLowerCase().includes(s)) ||
           (item.barcode && item.barcode.toLowerCase().includes(s)) ||
           (item.installmentProtocol && item.installmentProtocol.toLowerCase().includes(s)) ||
+          (item.settledByInstallmentProtocol && item.settledByInstallmentProtocol.toLowerCase().includes(s)) ||
           (parcLabel && parcLabel.includes(s)) ||
           (item.notes && item.notes.toLowerCase().includes(s));
         if (!match) return false;
@@ -2412,7 +2624,73 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
       return true;
     });
-  }, [taxPayables, selectedTaxTypeFilter, selectedCompetenceFilter, selectedInstallmentFilter, selectedInstallmentObj, searchTerm, statusFilter, periodPreset, customStartDate, customEndDate, currentMonthPrefix, lastMonthPrefix]);
+  }, [
+    taxPayables,
+    selectedTaxTypeFilter,
+    selectedTaxUfFilter,
+    selectedCompetenceFilter,
+    selectedTaxBeneficiaryFilter,
+    selectedTaxDocFilter,
+    selectedTaxOfxFilter,
+    taxMinAmountFilter,
+    taxMaxAmountFilter,
+    selectedInstallmentFilter,
+    selectedInstallmentObj,
+    searchTerm,
+    statusFilter,
+    periodPreset,
+    customStartDate,
+    customEndDate,
+    currentMonthPrefix,
+    lastMonthPrefix,
+  ]);
+
+  // Filtragem da aba Parcelamentos Ativos
+  const filteredTaxInstallments = useMemo(() => {
+    return taxInstallments.filter(inst => {
+      if (installmentsCategoryFilter !== 'all' && inst.category !== installmentsCategoryFilter) {
+        return false;
+      }
+      const pdfCount = Array.isArray(inst.originAttachments) ? inst.originAttachments.length : 0;
+      if (installmentsOriginPdfFilter === 'with_pdf' && pdfCount === 0) return false;
+      if (installmentsOriginPdfFilter === 'without_pdf' && pdfCount > 0) return false;
+      if (selectedTaxUfFilter !== 'all') {
+        const instUfs = new Set<string>();
+        const directUf = detectTaxUfFromFields({
+          description: inst.title,
+          notes: inst.notes,
+        });
+        if (directUf) instUfs.add(directUf);
+        taxPayables
+          .filter(t => t.installmentId === inst.id && t.taxUf)
+          .forEach(t => instUfs.add(t.taxUf));
+        if (selectedTaxUfFilter === 'SEM_UF') {
+          if (instUfs.size > 0) return false;
+        } else if (!instUfs.has(selectedTaxUfFilter)) {
+          return false;
+        }
+      }
+      if (installmentsSearchTerm.trim()) {
+        const q = installmentsSearchTerm.trim().toLowerCase();
+        const hit =
+          inst.protocolNumber.toLowerCase().includes(q) ||
+          (inst.shortCode || '').toLowerCase().includes(q) ||
+          inst.title.toLowerCase().includes(q) ||
+          inst.category.toLowerCase().includes(q) ||
+          (inst.cnpj || '').toLowerCase().includes(q) ||
+          (inst.taxesIncluded || []).join(' ').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [
+    taxInstallments,
+    taxPayables,
+    installmentsCategoryFilter,
+    installmentsOriginPdfFilter,
+    selectedTaxUfFilter,
+    installmentsSearchTerm,
+  ]);
 
   // Métricas em TEMPO REAL por acordo de parcelamento (abate automaticamente baixas, comprovantes, OFX, edições SELIC e reaberturas)
   const liveInstallmentsMap = useMemo(() => {
@@ -2426,6 +2704,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         liveOriginalAmount: number;
         liveInterestAmount: number;
         liveRemainingBalance: number;
+        liveOriginalInstallmentAmount: number;
         liveMonthlyForecast: number;
         liveAbatedTotal: number;
         newlyPaidCount: number;
@@ -2503,16 +2782,28 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         ? 0
         : Math.max(0, Number((Number(inst.remainingBalance || 0) - newlyPaidTotal + reopenedTotal).toFixed(2)));
 
-      // Previsão Mensal (Atualizada): usa a próxima parcela em aberto do mês atual/futuro (reflete edições SELIC em tempo real)
+      // Previsão Mensal (Atualizada) & Parcela Original (sem juros/multa):
+      // Prioriza a próxima parcela em aberto (reflete edições SELIC ou PDFs lidos via OCR em tempo real)
+      const nextCurrentOrFuture =
+        openTxs.find(t => String(t.dueDate || '').slice(0, 7) >= currentMonthPrefix) ||
+        openTxs[0];
+
       let liveMonthlyForecast = 0;
       if (!isFullyPaid) {
-        const nextCurrentOrFuture =
-          openTxs.find(t => String(t.dueDate || '').slice(0, 7) >= currentMonthPrefix) ||
-          openTxs[0];
         liveMonthlyForecast = nextCurrentOrFuture
           ? Number(nextCurrentOrFuture.payableAmount || 0)
           : Number(inst.monthlyForecastAmount || 0);
       }
+
+      const liveOriginalInstallmentAmount = Number(
+        (
+          (nextCurrentOrFuture && nextCurrentOrFuture.taxPrincipalAmount && nextCurrentOrFuture.taxPrincipalAmount > 0
+            ? nextCurrentOrFuture.taxPrincipalAmount
+            : inst.originalInstallmentAmount) ||
+          linked.find(t => t.taxPrincipalAmount && t.taxPrincipalAmount > 0)?.taxPrincipalAmount ||
+          0
+        ).toFixed(2)
+      );
 
       map.set(inst.id, {
         livePaidCount: Math.min(inst.totalInstallments || livePaidCount, livePaidCount),
@@ -2522,6 +2813,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         liveOriginalAmount,
         liveInterestAmount,
         liveRemainingBalance,
+        liveOriginalInstallmentAmount,
         liveMonthlyForecast: Number(liveMonthlyForecast.toFixed(2)),
         liveAbatedTotal: Number((newlyPaidTotal - reopenedTotal).toFixed(2)),
         newlyPaidCount,
@@ -3225,7 +3517,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       entryDate?: string;
       totalAmount: number;
       payableAmount: number;
-      status: 'Pendente' | 'Pago' | 'Atrasado' | InvoicePaymentStatus;
+      status: 'Pendente' | 'Pago' | 'Atrasado' | 'Parcelado' | InvoicePaymentStatus;
       documentUrl?: string | null;
       documentAttachments?: Array<{ id: string; name: string; url: string; size?: number; type?: string }>;
       boletoUrl?: string | null;
@@ -3235,12 +3527,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
       details?: string;
       pixKey?: string;
       bankAccount?: string;
+      taxUf?: string;
       taxPeriod?: string;
       installmentId?: string;
       installmentNumber?: number;
       installmentTotal?: number;
       installmentProtocol?: string;
       installmentCategory?: 'ICMS' | 'FEDERAL';
+      settledByInstallmentId?: string;
+      settledByInstallmentProtocol?: string;
       isReconciled?: boolean;
       reconciledAt?: string;
       originalItem: any;
@@ -3396,12 +3691,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           details: tax.taxCode ? `Cód: ${tax.taxCode}${tax.taxPeriod ? ` • PA: ${tax.taxPeriod}` : ''}` : tax.notes,
           pixKey: tax.barcode,
           bankAccount: tax.bankAccount,
+          taxUf: tax.taxUf || '',
           taxPeriod: tax.taxPeriod,
           installmentId: tax.installmentId,
           installmentNumber: tax.installmentNumber,
           installmentTotal: tax.installmentTotal,
           installmentProtocol: tax.installmentProtocol,
           installmentCategory: tax.installmentCategory,
+          settledByInstallmentId: tax.settledByInstallmentId,
+          settledByInstallmentProtocol: tax.settledByInstallmentProtocol,
           isReconciled: Boolean(tax.originalItem?.isReconciled),
           reconciledAt: tax.originalItem?.reconciledAt,
           originalItem: tax.originalItem || tax,
@@ -3432,6 +3730,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     let otherPaid = 0;
 
     consolidatedList.forEach(item => {
+      if (item.status === 'Parcelado') return;
       const bank = (item.bankAccount || item.originalItem?.bankAccount || (item.originalItem?.paymentMethod === 'Boleto' ? 'Sicredi' : 'Outro')).toLowerCase();
       const isPaid = item.status === 'Pago';
       const val = item.payableAmount;
@@ -3545,6 +3844,8 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
     });
 
     taxPayables.forEach(tax => {
+      // Guias marcadas como PARCELADA (agregadas a acordo em Parcelamentos Ativos) não entram em A Pagar / Atrasado / Pago para evitar duplicidade
+      if (tax.status === 'Parcelado') return;
       if (matchesPeriod(tax.periodRefDate || tax.dueDate)) {
         const amt = tax.payableAmount !== undefined ? tax.payableAmount : tax.totalAmount;
         const isPaid = tax.status === 'Pago';
@@ -3637,7 +3938,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   const subtotalCte = useMemo(() => filteredCtePayables.reduce((acc, i) => acc + i.payableAmount, 0), [filteredCtePayables]);
   const subtotalManuals = useMemo(() => filteredManuals.reduce((acc, i) => acc + i.payableAmount, 0), [filteredManuals]);
   const subtotalLeaders = useMemo(() => filteredLeaderPayables.reduce((acc, i) => acc + i.payableAmount, 0), [filteredLeaderPayables]);
-  const subtotalTaxes = useMemo(() => filteredTaxes.reduce((acc, i) => acc + i.payableAmount, 0), [filteredTaxes]);
+  const subtotalTaxes = useMemo(
+    () => filteredTaxes.filter(t => t.status !== 'Parcelado').reduce((acc, i) => acc + i.payableAmount, 0),
+    [filteredTaxes]
+  );
 
   // KPIs Específicos da Folha de Pagamento
   const kpiPayrollGross = useMemo(() => leadersSummary.reduce((acc, l) => acc + (l.grossTotal || l.totalDue), 0), [leadersSummary]);
@@ -4029,6 +4333,11 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           console.warn('[handleImportTaxes] Erro ao enviar anexo da guia:', uploadErr);
         }
 
+        const linkedInst = item.installmentId
+          ? taxInstallmentsById.get(item.installmentId)
+          : undefined;
+        const effectiveOrigAmount = item.originalAmount || item.principalAmount;
+
         const newTx: Omit<FinancialTransaction, 'id' | 'createdAt'> = {
           type: 'payable',
           description: item.description,
@@ -4041,13 +4350,22 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           supplierOrClientName: item.beneficiary || 'Órgão Arrecadador / Fisco',
           attachmentUrl: uploadedUrl || undefined,
           attachmentName: item.file.name,
+          attachments: uploadedUrl
+            ? [{ id: `bol_${Date.now()}_${item.id}`, name: item.file.name, url: uploadedUrl, size: item.file.size, type: item.file.type, uploadedAt: new Date().toISOString() }]
+            : undefined,
           taxType: item.taxType,
+          taxUf: item.taxUf,
           taxCode: item.taxCode,
           taxPeriod: item.period,
-          taxPrincipalAmount: item.principalAmount,
+          taxPrincipalAmount: effectiveOrigAmount,
           taxFineAmount: item.fineAmount,
           taxInterestAmount: item.interestAmount,
           barcode: item.barcode,
+          installmentId: linkedInst?.id,
+          installmentNumber: item.installmentNumber,
+          installmentTotal: linkedInst?.totalInstallments,
+          installmentProtocol: linkedInst?.protocolNumber || item.installmentProtocol,
+          installmentCategory: linkedInst?.category,
           notes: `[Imposto] ${item.taxTypeName}${item.taxCode ? ` | Cód: ${item.taxCode}` : ''}${item.period ? ` | PA: ${item.period}` : ''}${item.notes ? ` | ${item.notes}` : ''}`,
         };
 
@@ -4056,6 +4374,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
       // Salva lote completo atomicamente na nuvem Supabase e dispara broadcast em tempo real para todos os operadores
       const savedItems = await taxTransactionService.saveTaxTransactionsBatch(newTxs, currentUser);
+
+      // Se alguma guia PDF importada estiver vinculada a um parcelamento com Valor Original extraído, sincroniza `originalInstallmentAmount` no Supabase
+      for (const item of importedItems) {
+        const effOrig = item.originalAmount || item.principalAmount;
+        if (item.installmentId && effOrig && effOrig > 0) {
+          const syncedInsts = await taxTransactionService.syncInstallmentOriginalAmountFromGuide({
+            installmentId: item.installmentId,
+            originalAmount: effOrig,
+            updatedMonthlyAmount: item.totalAmount,
+          });
+          setTaxInstallments(syncedInsts);
+        }
+      }
 
       // Atualiza também via callback pai se fornecido
       if (onAddTransaction) {
@@ -4101,30 +4432,121 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
   };
 
   // Salvar Guia Tributária (Criação ou Edição) com persistência na nuvem e Realtime
-  const handleSaveTaxManual = async (taxData: Partial<FinancialTransaction>, file?: File) => {
+  const handleSaveTaxManual = async (
+    taxData: Partial<FinancialTransaction>,
+    file?: File,
+    options?: { linkAttachmentsToInstallmentId?: string }
+  ) => {
     try {
+      let savedOrUpdated: FinancialTransaction | null = null;
+      const prevStatus = editingTaxTransaction?.status;
+
       if (editingTaxTransaction && editingTaxTransaction.id) {
         // Edição
         showToast('Atualizando guia tributária na nuvem...', 'info');
-        await taxTransactionService.updateTaxTransaction(editingTaxTransaction.id, taxData);
+        savedOrUpdated = await taxTransactionService.updateTaxTransaction(editingTaxTransaction.id, taxData);
         if (onUpdateTransaction) {
           onUpdateTransaction(editingTaxTransaction.id, taxData);
         }
-        showToast('Guia de imposto atualizada com sucesso para todos os usuários!', 'success');
+        if (editingTaxTransaction.installmentId && taxData.taxPrincipalAmount && taxData.taxPrincipalAmount > 0) {
+          const syncedInsts = await taxTransactionService.syncInstallmentOriginalAmountFromGuide({
+            installmentId: editingTaxTransaction.installmentId,
+            originalAmount: taxData.taxPrincipalAmount,
+          });
+          setTaxInstallments(syncedInsts);
+        }
       } else {
         // Criação
         showToast('Salvando nova guia tributária na nuvem...', 'info');
-        const saved = await taxTransactionService.saveTaxTransaction(taxData as any, currentUser);
+        savedOrUpdated = await taxTransactionService.saveTaxTransaction(taxData as any, currentUser);
         if (onAddTransaction) {
-          onAddTransaction(saved);
+          onAddTransaction(savedOrUpdated);
         }
-        showToast('Guia de imposto lançada com sucesso com sincronização em tempo real!', 'success');
       }
+
+      // Se a guia foi marcada como PARCELADA e o operador optou por vincular os PDFs dela nos Anexos de Origem do acordo
+      let linkedOriginPdfMsg = '';
+      const targetInstId = options?.linkAttachmentsToInstallmentId;
+      if (targetInstId && taxData.status === FinancialTransactionStatus.Parcelado) {
+        const attsToLink =
+          Array.isArray(taxData.attachments) && taxData.attachments.length > 0
+            ? taxData.attachments
+            : taxData.attachmentUrl
+            ? [{ name: taxData.attachmentName || 'Guia_Original.pdf', url: taxData.attachmentUrl }]
+            : [];
+        if (attsToLink.length > 0) {
+          const linkRes = await taxTransactionService.linkExistingGuideAttachmentsToInstallment({
+            installmentId: targetInstId,
+            attachments: attsToLink,
+            guideDescription: taxData.description,
+            guideAmount: taxData.amount,
+            guidePeriod: taxData.taxPeriod,
+            currentUser,
+          });
+          if (linkRes.success) {
+            setTaxInstallments(linkRes.installments);
+            if (linkRes.addedCount > 0) {
+              linkedOriginPdfMsg = ` + ${linkRes.addedCount} PDF(s) vinculado(s) aos Anexos de Origem do acordo`;
+            }
+          }
+        }
+      }
+
+      if (taxData.status === FinancialTransactionStatus.Parcelado && prevStatus !== FinancialTransactionStatus.Parcelado) {
+        recordFinancialAuditLog({
+          module: 'payables',
+          action: 'update',
+          user: currentUser,
+          entityLabel: taxData.description || editingTaxTransaction?.description || 'Guia Tributária',
+          fieldName: 'Status da Guia',
+          previousValue: prevStatus || '-',
+          newValue: `Parcelado${taxData.settledByInstallmentProtocol ? ` (${taxData.settledByInstallmentProtocol})` : ''}`,
+          description: `Marcou a guia "${taxData.description || editingTaxTransaction?.description}" (${formatBrlAudit(taxData.amount || 0)}) como PARCELADA / agregada a acordo${taxData.settledByInstallmentProtocol ? ` (protocolo ${taxData.settledByInstallmentProtocol})` : ''}, removendo-a de Contas em Atraso e A Pagar.${linkedOriginPdfMsg}`,
+        });
+      }
+
+      showToast(
+        editingTaxTransaction
+          ? `Guia de imposto atualizada com sucesso${linkedOriginPdfMsg}!`
+          : `Guia de imposto lançada com sucesso${linkedOriginPdfMsg}!`,
+        'success'
+      );
     } catch (err: any) {
       console.error('[handleSaveTaxManual] Erro:', err);
       showToast(`Erro ao salvar guia: ${err?.message || 'Tente novamente.'}`, 'error');
       throw err;
     }
+  };
+
+  // Exclusão em lote de guias duplicadas confirmadas no modal "Desfragmentar Duplicados"
+  const handleConfirmDeleteTaxDuplicates = async (ids: string[]) => {
+    if (!ids || ids.length === 0) return;
+    const removedTxs = transactions.filter(t => ids.includes(t.id));
+    const removedTotal = removedTxs.reduce((acc, t) => acc + Number(t.amount || 0), 0);
+
+    const res = await taxTransactionService.deleteTaxTransactionsBatch(ids);
+    if (!res.success && res.deletedCount === 0) {
+      throw new Error(res.error || 'Não foi possível excluir os lançamentos duplicados.');
+    }
+
+    if (onDeleteTransaction) {
+      res.deletedIds.forEach(id => onDeleteTransaction(id));
+    }
+
+    recordFinancialAuditLog({
+      module: 'payables',
+      action: 'delete',
+      user: currentUser,
+      entityLabel: `Desfragmentação de Duplicados (${res.deletedCount} guia${res.deletedCount === 1 ? '' : 's'})`,
+      fieldName: 'Impostos & Tributos',
+      newValue: `-${formatBrlAudit(removedTotal)}`,
+      description: `Removeu ${res.deletedCount} guia(s) tributária(s) duplicada(s) no Supabase, eliminando ${formatBrlAudit(removedTotal)} em duplicidade.`,
+    });
+
+    showToast(
+      `Desfragmentação concluída: ${res.deletedCount} cópia(s) duplicada(s) removida(s) do Supabase (${formatBrl(removedTotal)} limpos)!`,
+      'success'
+    );
   };
 
   // Abertura do Modal de Confirmação de Exclusão
@@ -4468,9 +4890,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         /* KPIs Especializados para Folha de Pagamento */
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           {/* 1. Folha Bruta Total */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+          <div className="relative bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Folha Bruta"
+              formula="Σ Salários Fixos + Comissões / Ajuda de Custo dos Colaboradores"
+              placement="top-left"
+              items={[{ label: 'Folha Bruta Total', value: formatBrl(kpiPayrollGross), sign: '=', highlight: 'cyan' }]}
+              description="Soma de todos os vencimentos brutos (salários fixos, comissões de agência e adicionais) dos colaboradores ativos na competência selecionada."
+            />
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider pl-6">
                 Folha Bruta
               </span>
               <div className="p-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 rounded-lg">
@@ -4486,9 +4915,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           </div>
 
           {/* 2. Tributos CLT */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+          <div className="relative bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Tributos CLT Retidos"
+              formula="Σ Retenções de INSS + IRRF + Encargos Descontados em Folha"
+              placement="top-left"
+              items={[{ label: 'Total Tributos CLT', value: formatBrl(kpiPayrollTaxes), sign: '=', highlight: 'rose' }]}
+              description="Total de tributos e encargos trabalhistas retidos sobre os vencimentos brutos dos colaboradores no mês filtrado."
+            />
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider pl-6">
                 Tributos CLT
               </span>
               <div className="p-1.5 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 rounded-lg">
@@ -4504,9 +4940,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           </div>
 
           {/* 3. Adiantamentos Concedidos */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+          <div className="relative bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Adiantamentos e Vales"
+              formula="Σ Vales + Parcelas de Adiantamento Salarial da Competência"
+              placement="top-left"
+              items={[{ label: 'Total Adiantamentos', value: formatBrl(kpiPayrollAdvances), sign: '=', highlight: 'amber' }]}
+              description="Soma dos vales salariais e antecipações programadas ou já quitadas para desconto na folha do mês."
+            />
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider pl-6">
                 Adiantamentos
               </span>
               <div className="p-1.5 bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 rounded-lg">
@@ -4522,9 +4965,21 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           </div>
 
           {/* 4. Folha Líquida Devida */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+          <div className="relative bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Líquido Devido"
+              formula="Folha Bruta − Tributos CLT − Adiantamentos / Vales"
+              placement="top-left"
+              items={[
+                { label: 'Folha Bruta', value: formatBrl(kpiPayrollGross), sign: '+', highlight: 'cyan' },
+                { label: 'Tributos CLT', value: formatBrl(kpiPayrollTaxes), sign: '-', highlight: 'rose' },
+                { label: 'Adiantamentos / Vales', value: formatBrl(kpiPayrollAdvances), sign: '-', highlight: 'amber' },
+                { label: 'Líquido Devido', value: formatBrl(kpiPayrollNetDue), sign: '=', highlight: 'indigo' },
+              ]}
+              description="Valor líquido efetivo devido aos colaboradores após abater encargos retidos e vales antecipados."
+            />
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider pl-6">
                 Líquido Devido
               </span>
               <div className="p-1.5 bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 rounded-lg">
@@ -4540,9 +4995,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           </div>
 
           {/* 5. Total Já Liquidado */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+          <div className="relative bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Total Já Pago (Folha)"
+              formula="Σ Baixas de Folha e Vales com Comprovante / Pagos"
+              placement="top-left"
+              items={[{ label: 'Total Liquidado', value: formatBrl(kpiPayrollPaid), sign: '=', highlight: 'emerald' }]}
+              description="Valor total já efetivamente transferido/pago aos colaboradores na competência selecionada."
+            />
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider pl-6">
                 Total Já Pago
               </span>
               <div className="p-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-lg">
@@ -4558,9 +5020,20 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           </div>
 
           {/* 6. Saldo em Aberto */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+          <div className="relative bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between">
+            <CalcInfoTooltip
+              title="Saldo a Pagar (Folha)"
+              formula="max(0, Líquido Devido − Pagamentos Regulares Efetuados)"
+              placement="top-left"
+              items={[
+                { label: 'Líquido Devido', value: formatBrl(kpiPayrollNetDue), sign: '+', highlight: 'indigo' },
+                { label: 'Total Já Pago', value: formatBrl(kpiPayrollPaid), sign: '-', highlight: 'emerald' },
+                { label: 'Saldo em Aberto', value: formatBrl(kpiPayrollPending), sign: '=', highlight: 'amber' },
+              ]}
+              description="Saldo remanescente da folha ainda pendente de quitação para os colaboradores na competência."
+            />
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider pl-6">
                 Saldo a Pagar
               </span>
               <div className="p-1.5 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 rounded-lg">
@@ -4722,7 +5195,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
             {/* Faixa Executiva dos 4 KPIs em Tempo Real (Sempre Visível!) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 px-5 py-4 bg-slate-950/35">
-              <div>
+              <div className="relative pr-6">
+                <CalcInfoTooltip
+                  title="Valor Originário (Parcelamentos)"
+                  formula="Σ Valor Principal / Originário dos Acordos Filtrados"
+                  placement="top-right"
+                  tone="dark"
+                  items={[
+                    { label: 'Acordos Considerados', value: `${installmentsConsolidatedSummary.count} acordo(s)`, sign: 'info', highlight: 'indigo' },
+                    { label: 'Parcelas Restantes', value: `${installmentsConsolidatedSummary.openParcels} parc.`, sign: 'info', highlight: 'slate' },
+                    { label: 'Valor Originário Total', value: formatBrl(installmentsConsolidatedSummary.originalAmount), sign: '=', highlight: 'cyan' },
+                  ]}
+                  description="Soma do valor base (principal sem juros/multa) de todos os parcelamentos ativos (Federal e/ou ICMS) conforme o filtro selecionado acima."
+                />
                 <span className="text-[10.5px] uppercase font-bold tracking-wider text-indigo-200/80 block">
                   Valor Originário (Saldo Consol.)
                 </span>
@@ -4734,7 +5219,17 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                 </span>
               </div>
 
-              <div>
+              <div className="relative pr-6">
+                <CalcInfoTooltip
+                  title="Total de Juros (Parcelamentos)"
+                  formula="Σ Juros / Encargos Consolidados dos Acordos"
+                  placement="top-right"
+                  tone="dark"
+                  items={[
+                    { label: 'Juros & Encargos', value: formatBrl(installmentsConsolidatedSummary.interestAmount), sign: '=', highlight: 'amber' },
+                  ]}
+                  description="Soma de todos os juros, multas e encargos SELIC incidentes sobre o principal nos acordos de parcelamento."
+                />
                 <span className="text-[10.5px] uppercase font-bold tracking-wider text-amber-200/85 block">
                   Total de Juros
                 </span>
@@ -4746,7 +5241,27 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                 </span>
               </div>
 
-              <div>
+              <div className="relative pr-6">
+                <CalcInfoTooltip
+                  title="Saldo Devedor Total"
+                  formula="Saldo Consolidado dos Acordos − Baixas Realizadas ao Vivo"
+                  placement="top-right"
+                  tone="dark"
+                  items={[
+                    { label: 'Valor Originário', value: formatBrl(installmentsConsolidatedSummary.originalAmount), sign: '+', highlight: 'cyan' },
+                    { label: 'Total de Juros', value: formatBrl(installmentsConsolidatedSummary.interestAmount), sign: '+', highlight: 'amber' },
+                    ...(installmentsConsolidatedSummary.abatedTotal !== 0
+                      ? [{
+                          label: installmentsConsolidatedSummary.abatedTotal > 0 ? 'Baixas ao Vivo' : 'Reaberturas ao Vivo',
+                          value: formatBrl(Math.abs(installmentsConsolidatedSummary.abatedTotal)),
+                          sign: (installmentsConsolidatedSummary.abatedTotal > 0 ? '-' : '+') as '-' | '+',
+                          highlight: (installmentsConsolidatedSummary.abatedTotal > 0 ? 'emerald' : 'amber') as 'emerald' | 'amber',
+                        }]
+                      : []),
+                    { label: 'Saldo Devedor Atual', value: formatBrl(installmentsConsolidatedSummary.remainingBalance), sign: '=', highlight: 'rose' },
+                  ]}
+                  description="Passivo tributário atualizado em tempo real: cada parcela quitada (com comprovante ou conciliação OFX) abate instantaneamente este saldo."
+                />
                 <span className="text-[10.5px] uppercase font-bold tracking-wider text-rose-200/85 block">
                   Saldo Devedor Total
                 </span>
@@ -4768,7 +5283,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                 )}
               </div>
 
-              <div>
+              <div className="relative pr-6">
+                <CalcInfoTooltip
+                  title="Previsão Mensal (Parcelamentos)"
+                  formula="Previsão Mensal ICMS + Previsão Mensal Federal (Acordos Ativos)"
+                  placement="top-right"
+                  tone="dark"
+                  items={[
+                    { label: 'Parcelamentos ICMS', value: formatBrl(installmentsConsolidatedSummary.icmsMonthly), sign: '+', highlight: 'indigo' },
+                    { label: 'Parcelamentos Federais', value: formatBrl(installmentsConsolidatedSummary.federalMonthly), sign: '+', highlight: 'cyan' },
+                    { label: 'Desembolso Mensal Previsto', value: formatBrl(installmentsConsolidatedSummary.monthlyForecast), sign: '=', highlight: 'emerald' },
+                  ]}
+                  description="Comprometimento mensal estimado somando a próxima parcela atualizada de cada acordo ainda em andamento (acordos 100% quitados são desconsiderados)."
+                />
                 <span className="text-[10.5px] uppercase font-bold tracking-wider text-emerald-200/85 block">
                   Previsão Mensal (Atualizada)
                 </span>
@@ -4892,15 +5419,25 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             {/* 1. Total Impostos A Pagar */}
             <div
               onClick={() => setStatusFilter(prev => prev === 'Pendente' ? 'all' : 'Pendente')}
-              className={`p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
+              className={`relative p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
                 statusFilter === 'Pendente'
                   ? 'bg-purple-500/10 dark:bg-purple-950/40 border-purple-400 dark:border-purple-700 ring-2 ring-purple-500/30'
                   : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-purple-300 dark:hover:border-purple-800'
               }`}
               title="Filtrar guias pendentes"
             >
+              <CalcInfoTooltip
+                title="Impostos a Pagar"
+                formula="Σ Guias Tributárias Filtradas com Status = Pendente"
+                placement="top-left"
+                items={[
+                  { label: 'Guias Pendentes', value: `${filteredTaxes.filter(t => t.status === 'Pendente').length} guia(s)`, sign: 'info', highlight: 'indigo' },
+                  { label: 'Total a Recolher', value: formatBrl(filteredTaxes.filter(t => t.status === 'Pendente').reduce((acc, t) => acc + t.payableAmount, 0)), sign: '=', highlight: 'indigo' },
+                ]}
+                description="Soma todas as guias de impostos dentro dos filtros ativos (período, UF, órgão, protocolo) ainda dentro do prazo de vencimento e não quitadas."
+              />
               <div>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
                   <Clock className="w-3.5 h-3.5 text-purple-500" />
                   Impostos a Pagar
                 </span>
@@ -4919,15 +5456,25 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             {/* 2. Total Impostos Já Pagos */}
             <div
               onClick={() => setStatusFilter(prev => prev === 'Pago' ? 'all' : 'Pago')}
-              className={`p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
+              className={`relative p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
                 statusFilter === 'Pago'
                   ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 ring-2 ring-emerald-500/30'
                   : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-emerald-300 dark:hover:border-emerald-800'
               }`}
               title="Filtrar guias pagas"
             >
+              <CalcInfoTooltip
+                title="Tributos Já Pagos"
+                formula="Σ (Valor Pago ou Valor da Guia) onde Status = Pago"
+                placement="top-left"
+                items={[
+                  { label: 'Guias Quitadas', value: `${filteredTaxes.filter(t => t.status === 'Pago').length} guia(s)`, sign: 'info', highlight: 'emerald' },
+                  { label: 'Total Recolhido', value: formatBrl(filteredTaxes.filter(t => t.status === 'Pago').reduce((acc, t) => acc + (t.paidAmount || t.payableAmount), 0)), sign: '=', highlight: 'emerald' },
+                ]}
+                description="Considera o valor efetivamente pago (quando informado na baixa/OFX) ou o valor total da guia para todos os tributos quitados nos filtros ativos."
+              />
               <div>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                   Tributos Já Pagos
                 </span>
@@ -4946,15 +5493,25 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             {/* 3. Total Impostos Vencidos */}
             <div
               onClick={() => setStatusFilter(prev => prev === 'Atrasado' ? 'all' : 'Atrasado')}
-              className={`p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
+              className={`relative p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
                 statusFilter === 'Atrasado'
                   ? 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 ring-2 ring-rose-500/30'
                   : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-rose-300 dark:hover:border-rose-800'
               }`}
               title="Filtrar guias em atraso"
             >
+              <CalcInfoTooltip
+                title="Guias em Atraso"
+                formula="Σ Guias Tributárias Filtradas com Vencimento < Hoje e Não Pagas"
+                placement="top-left"
+                items={[
+                  { label: 'Guias Vencidas', value: `${filteredTaxes.filter(t => t.status === 'Atrasado').length} guia(s)`, sign: 'info', highlight: 'rose' },
+                  { label: 'Total Vencido', value: formatBrl(filteredTaxes.filter(t => t.status === 'Atrasado').reduce((acc, t) => acc + t.payableAmount, 0)), sign: '=', highlight: 'rose' },
+                ]}
+                description="Soma todas as guias fiscais filtradas cujo vencimento já expirou sem registro de quitação."
+              />
               <div>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
                   <AlertCircle className="w-3.5 h-3.5 text-rose-500" />
                   Guias em Atraso
                 </span>
@@ -4971,46 +5528,78 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             </div>
 
             {/* 4. Subdivisão por Tipo de Imposto */}
-            <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700/60 pb-1.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Resumo Tributário
-                </span>
-                <span className="text-xs font-black text-purple-600 dark:text-purple-400">
-                  {formatBrl(filteredTaxes.reduce((acc, t) => acc + t.payableAmount, 0))}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[11px] pt-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
-                    <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
-                    PIS/COFINS:
-                  </span>
-                  <strong className="text-blue-600 dark:text-blue-400 font-mono font-bold">{formatBrl(filteredTaxes.filter(t => t.taxType === 'PIS_COFINS').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
+            {(() => {
+              const activeFilteredTaxes = filteredTaxes.filter(t => t.status !== 'Parcelado');
+              const parceladoFilteredTaxes = filteredTaxes.filter(t => t.status === 'Parcelado');
+              const parceladoTotal = parceladoFilteredTaxes.reduce((acc, t) => acc + t.payableAmount, 0);
+              return (
+                <div className="relative bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
+                  <CalcInfoTooltip
+                    title="Resumo Tributário por Espécie"
+                    formula="PIS/COFINS + ICMS + CSLL/IRPJ + INSS/FGTS + Demais Tributos (exclui Parceladas)"
+                    placement="top-right"
+                    items={[
+                      { label: 'PIS / COFINS', value: formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'PIS_COFINS').reduce((acc, t) => acc + t.payableAmount, 0)), sign: '+', highlight: 'cyan' },
+                      { label: 'ICMS', value: formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'ICMS').reduce((acc, t) => acc + t.payableAmount, 0)), sign: '+', highlight: 'indigo' },
+                      { label: 'CSLL / IRPJ', value: formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'CSLL' || t.taxType === 'IRPJ').reduce((acc, t) => acc + t.payableAmount, 0)), sign: '+', highlight: 'amber' },
+                      { label: 'INSS / FGTS', value: formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'INSS' || t.taxType === 'FGTS').reduce((acc, t) => acc + t.payableAmount, 0)), sign: '+', highlight: 'rose' },
+                      ...(parceladoFilteredTaxes.length > 0
+                        ? [{ label: `Baixadas p/ Acordo (${parceladoFilteredTaxes.length}) — fora da soma`, value: formatBrl(parceladoTotal), sign: 'info' as const, highlight: 'slate' as const }]
+                        : []),
+                      { label: 'Total Ativo Filtrado', value: formatBrl(activeFilteredTaxes.reduce((acc, t) => acc + t.payableAmount, 0)), sign: '=', highlight: 'emerald' },
+                    ]}
+                    description="Soma consolidada das guias ativas (pagas, pendentes e vencidas) por categoria tributária. Guias marcadas como Parceladas são excluídas da soma para não duplicar o saldo dos Parcelamentos Ativos."
+                  />
+                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700/60 pb-1.5 pr-6">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Resumo Tributário
+                    </span>
+                    <span className="text-xs font-black text-purple-600 dark:text-purple-400">
+                      {formatBrl(activeFilteredTaxes.reduce((acc, t) => acc + t.payableAmount, 0))}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[11px] pt-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
+                        <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
+                        PIS/COFINS:
+                      </span>
+                      <strong className="text-blue-600 dark:text-blue-400 font-mono font-bold">{formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'PIS_COFINS').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
+                        <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0" />
+                        ICMS:
+                      </span>
+                      <strong className="text-purple-600 dark:text-purple-400 font-mono font-bold">{formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'ICMS').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
+                        <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                        CSLL/IRPJ:
+                      </span>
+                      <strong className="text-amber-600 dark:text-amber-400 font-mono font-bold">{formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'CSLL' || t.taxType === 'IRPJ').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                        INSS/FGTS:
+                      </span>
+                      <strong className="text-rose-600 dark:text-rose-400 font-mono font-bold">{formatBrl(activeFilteredTaxes.filter(t => t.taxType === 'INSS' || t.taxType === 'FGTS').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
+                    </div>
+                  </div>
+                  {parceladoFilteredTaxes.length > 0 && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-[10px] text-violet-600 dark:text-violet-400 font-semibold">
+                      <span className="flex items-center gap-1">
+                        <Layers className="w-3 h-3 shrink-0" />
+                        Parceladas ({parceladoFilteredTaxes.length}, no acordo):
+                      </span>
+                      <span className="font-mono font-bold">{formatBrl(parceladoTotal)}</span>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
-                    <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0" />
-                    ICMS:
-                  </span>
-                  <strong className="text-purple-600 dark:text-purple-400 font-mono font-bold">{formatBrl(filteredTaxes.filter(t => t.taxType === 'ICMS').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
-                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                    CSLL/IRPJ:
-                  </span>
-                  <strong className="text-amber-600 dark:text-amber-400 font-mono font-bold">{formatBrl(filteredTaxes.filter(t => t.taxType === 'CSLL' || t.taxType === 'IRPJ').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1 font-medium">
-                    <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-                    INSS/FGTS:
-                  </span>
-                  <strong className="text-rose-600 dark:text-rose-400 font-mono font-bold">{formatBrl(filteredTaxes.filter(t => t.taxType === 'INSS' || t.taxType === 'FGTS').reduce((acc, t) => acc + t.payableAmount, 0))}</strong>
-                </div>
-              </div>
-            </div>
+              );
+            })()}
           </div>
         </div>
       ) : (
@@ -5019,15 +5608,26 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           {/* Total a Pagar Pendente */}
           <div
             onClick={() => setStatusFilter(prev => prev === 'Pendente' ? 'all' : 'Pendente')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
+            className={`relative p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
               statusFilter === 'Pendente'
                 ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 ring-2 ring-amber-500/30'
                 : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-amber-300 dark:hover:border-amber-800'
             }`}
             title="Clique para filtrar apenas Contas Pendentes"
           >
+            <CalcInfoTooltip
+              title="A Pagar (Pendente)"
+              formula="Total Em Aberto = A Vencer (Pendente) + Contas em Atraso"
+              placement="top-left"
+              items={[
+                { label: 'Pendente (No Prazo)', value: formatBrl(kpiPending), sign: '+', highlight: 'amber' },
+                { label: 'Contas em Atraso', value: formatBrl(kpiOverdue), sign: '+', highlight: 'rose' },
+                { label: 'Total A Pagar (Cabeçalho)', value: formatBrl(kpiTotalOpenPayables), sign: '=', highlight: 'amber' },
+              ]}
+              description="Exibe os compromissos a vencer no prazo (NFs, Fretes/CT-e, Avulsos, Folha e Tributos). Somado às Contas em Atraso equivale exatamente ao card A Pagar do cabeçalho."
+            />
             <div>
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
                 <Clock className="w-3.5 h-3.5 text-amber-500" />
                 A Pagar (Pendente)
               </span>
@@ -5046,15 +5646,22 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           {/* Total Pago */}
           <div
             onClick={() => setStatusFilter(prev => prev === 'Pago' ? 'all' : 'Pago')}
-            className={`p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
+            className={`relative p-5 rounded-2xl border transition-all cursor-pointer shadow-sm flex items-center justify-between ${
               statusFilter === 'Pago'
                 ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 ring-2 ring-emerald-500/30'
                 : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-emerald-300 dark:hover:border-emerald-800'
             }`}
             title="Clique para filtrar apenas Contas Pagas (Liquidadas)"
           >
+            <CalcInfoTooltip
+              title="Total Liquidado (Pago)"
+              formula="Σ NFs Pagas + Fretes Pagos + Avulsos Pagos + Folha Paga + Tributos Pagos"
+              placement="top-left"
+              items={[{ label: 'Total Liquidado no Período', value: formatBrl(kpiPaid), sign: '=', highlight: 'emerald' }]}
+              description="Soma todas as saídas efetivamente quitadas dentro do período e filtros ativos (exclui lançamentos pendentes e cancelados)."
+            />
             <div>
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                 Total Liquidado (Pago)
               </span>
@@ -5080,9 +5687,21 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             }`}
             title="Clique para filtrar a tabela apenas pelas Contas em Atraso"
           >
+            <CalcInfoTooltip
+              title="Contas em Atraso"
+              formula="Σ Obrigações em Aberto com Vencimento < Hoje"
+              placement="top-left"
+              items={[
+                { label: `Principal Vencido (${overdueLateFees.count} tít.)`, value: formatBrl(kpiOverdue), sign: '=', highlight: 'rose' },
+                { label: 'Multas Destacadas', value: formatBrl(overdueLateFees.fine), sign: '+', highlight: 'amber' },
+                { label: 'Juros de Mora', value: formatBrl(overdueLateFees.interest), sign: '+', highlight: 'amber' },
+                { label: 'Total Encargos de Atraso', value: `+${formatBrl(overdueLateFees.total)}`, sign: 'info', highlight: 'rose' },
+              ]}
+              description="Soma das contas com vencimento ultrapassado ainda não quitadas (inclui NFs, Fretes, Avulsos, Folha e Impostos vencidos), destacando multas e juros apurados."
+            />
             <div>
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
                   <AlertCircle className="w-3.5 h-3.5 text-rose-500" />
                   Contas em Atraso
                 </span>
@@ -5135,8 +5754,22 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
           </div>
 
           {/* Composição das Contas */}
-          <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-            <div className="flex items-center justify-between">
+          <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+            <CalcInfoTooltip
+              title="Composição Atual de Saídas"
+              formula="Notas Fiscais + Fretes/CT-e + Avulsos + Folha + Impostos"
+              placement="top-right"
+              items={[
+                { label: 'Notas Fiscais', value: formatBrl(subtotalInvoices), sign: '+', highlight: 'emerald' },
+                { label: 'Fretes / Doc CT-e', value: formatBrl(subtotalCte), sign: '+', highlight: 'indigo' },
+                { label: 'Lançamentos Avulsos', value: formatBrl(subtotalManuals), sign: '+', highlight: 'cyan' },
+                { label: 'Folha de Pagamento', value: formatBrl(subtotalLeaders), sign: '+', highlight: 'amber' },
+                { label: 'Impostos & Tributos', value: formatBrl(subtotalTaxes), sign: '+', highlight: 'rose' },
+                { label: 'Total Consolidado', value: formatBrl(subtotalInvoices + subtotalCte + subtotalManuals + subtotalLeaders + subtotalTaxes), sign: '=', highlight: 'slate' },
+              ]}
+              description="Soma de todos os lançamentos a pagar (pendentes, vencidos e pagos) no período filtrado, segmentados por origem."
+            />
+            <div className="flex items-center justify-between pr-6">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 Composição Atual
               </span>
@@ -5233,8 +5866,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {/* Banco Sicredi */}
-            <div className="bg-white dark:bg-slate-800/90 p-3 rounded-xl border border-emerald-300 dark:border-emerald-700/80 shadow-xs">
-              <div className="flex items-center justify-between mb-1.5">
+            <div className="relative bg-white dark:bg-slate-800/90 p-3 rounded-xl border border-emerald-300 dark:border-emerald-700/80 shadow-xs">
+              <CalcInfoTooltip
+                title="Resumo Sicredi (Saídas)"
+                formula="Total Sicredi = A Pagar (Programado) + Pago (Liquidado)"
+                placement="top-right"
+                items={[
+                  { label: 'A Pagar (Programado)', value: formatBrl(bankingSummary.sicredi.planned), sign: '+', highlight: 'amber' },
+                  { label: 'Pago (Liquidado)', value: formatBrl(bankingSummary.sicredi.paid), sign: '+', highlight: 'emerald' },
+                  { label: 'Total Sicredi', value: formatBrl(bankingSummary.sicredi.total), sign: '=', highlight: 'cyan' },
+                ]}
+                description="Consolida os lançamentos a pagar e já quitados vinculados à conta Sicredi no período selecionado."
+              />
+              <div className="flex items-center justify-between mb-1.5 pr-6">
                 <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1">
                   🟢 Sicredi (Conta Matriz)
                 </span>
@@ -5253,8 +5897,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             </div>
 
             {/* Banco Itaú */}
-            <div className="bg-white dark:bg-slate-800/90 p-3 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
-              <div className="flex items-center justify-between mb-1.5">
+            <div className="relative bg-white dark:bg-slate-800/90 p-3 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
+              <CalcInfoTooltip
+                title="Resumo Itaú Unibanco (Saídas)"
+                formula="Total Itaú = A Pagar (Programado) + Pago (Liquidado)"
+                placement="top-right"
+                items={[
+                  { label: 'A Pagar (Programado)', value: formatBrl(bankingSummary.itau.planned), sign: '+', highlight: 'amber' },
+                  { label: 'Pago (Liquidado)', value: formatBrl(bankingSummary.itau.paid), sign: '+', highlight: 'emerald' },
+                  { label: 'Total Itaú', value: formatBrl(bankingSummary.itau.total), sign: '=', highlight: 'cyan' },
+                ]}
+                description="Consolida os lançamentos a pagar e já quitados vinculados à conta Itaú no período selecionado."
+              />
+              <div className="flex items-center justify-between mb-1.5 pr-6">
                 <span className="text-[10px] font-black uppercase tracking-wider text-orange-700 dark:text-orange-300">
                   Itaú Unibanco
                 </span>
@@ -5273,8 +5928,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             </div>
 
             {/* Outros Bancos */}
-            <div className="bg-white dark:bg-slate-800/90 p-3 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
-              <div className="flex items-center justify-between mb-1.5">
+            <div className="relative bg-white dark:bg-slate-800/90 p-3 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs">
+              <CalcInfoTooltip
+                title="Resumo Outras Contas / Caixas"
+                formula="Total Outras Contas = A Pagar + Pago (Liquidado)"
+                placement="top-right"
+                items={[
+                  { label: 'A Pagar (Programado)', value: formatBrl(bankingSummary.other.planned), sign: '+', highlight: 'amber' },
+                  { label: 'Pago (Liquidado)', value: formatBrl(bankingSummary.other.paid), sign: '+', highlight: 'emerald' },
+                  { label: 'Total Outras Contas', value: formatBrl(bankingSummary.other.total), sign: '=', highlight: 'slate' },
+                ]}
+                description="Consolida os lançamentos sem banco específico ou vinculados a outras instituições/caixas internos."
+              />
+              <div className="flex items-center justify-between mb-1.5 pr-6">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
                   Outras Contas / Caixas
                 </span>
@@ -5393,6 +6059,88 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             </button>
           </div>
 
+          {/* Filtros Rápidos da aba Parcelamentos Ativos (Busca • Categoria • UF • Anexos PDF) */}
+          {taxInstallments.length > 0 && (
+            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/40 flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[210px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={installmentsSearchTerm}
+                  onChange={e => setInstallmentsSearchTerm(e.target.value)}
+                  placeholder="Buscar protocolo, tributo ou CNPJ..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="inline-flex p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold">
+                {(
+                  [
+                    { id: 'all', label: `Todos (${taxInstallments.length})` },
+                    { id: 'ICMS', label: `ICMS (${taxInstallments.filter(i => i.category === 'ICMS').length})` },
+                    { id: 'FEDERAL', label: `Federal (${taxInstallments.filter(i => i.category === 'FEDERAL').length})` },
+                  ] as const
+                ).map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setInstallmentsCategoryFilter(cat.id)}
+                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                      installmentsCategoryFilter === cat.id
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-cyan-300 dark:border-cyan-800 bg-cyan-50/70 dark:bg-cyan-950/30 text-cyan-900 dark:text-cyan-200 text-xs">
+                <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">UF:</span>
+                <select
+                  value={selectedTaxUfFilter}
+                  onChange={e => setSelectedTaxUfFilter(e.target.value)}
+                  className="text-xs font-bold bg-transparent text-cyan-950 dark:text-cyan-100 outline-none cursor-pointer"
+                >
+                  <option value="all" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">Todas</option>
+                  <option value="SEM_UF" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">Federal / Sem UF</option>
+                  {BRAZILIAN_TAX_UFS.map(uf => (
+                    <option key={uf} value={uf} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                      {uf}{taxUfStats.counts.get(uf) ? ` (${taxUfStats.counts.get(uf)})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <select
+                value={installmentsOriginPdfFilter}
+                onChange={e => setInstallmentsOriginPdfFilter(e.target.value as any)}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none cursor-pointer"
+              >
+                <option value="all">Anexos Origem: Todos</option>
+                <option value="with_pdf">Com PDFs Anexados</option>
+                <option value="without_pdf">Sem PDFs Anexados</option>
+              </select>
+
+              {(installmentsSearchTerm || installmentsCategoryFilter !== 'all' || installmentsOriginPdfFilter !== 'all' || selectedTaxUfFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInstallmentsSearchTerm('');
+                    setInstallmentsCategoryFilter('all');
+                    setInstallmentsOriginPdfFilter('all');
+                    setSelectedTaxUfFilter('all');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border border-rose-200 dark:border-rose-800 cursor-pointer"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
+          )}
+
           {taxInstallments.length === 0 ? (
             <div className="py-12 px-6 text-center text-slate-400">
               <Layers className="w-10 h-10 mx-auto mb-2 opacity-35 text-indigo-500" />
@@ -5414,19 +6162,31 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                     <th className="py-3.5 px-4 text-right">Juros</th>
                     <th className="py-3.5 px-4 text-right">Total a Pagar</th>
                     <th className="py-3.5 px-4 text-right">Saldo Devedor</th>
-                    <th className="py-3.5 px-4 text-right">Parcela Mensal</th>
+                    <th className="py-3.5 px-4 text-right whitespace-nowrap">Parcela Original</th>
+                    <th className="py-3.5 px-4 text-right whitespace-nowrap">Parcela Mensal</th>
                     <th className="py-3.5 px-4 text-center">Anexos de Origem (PDFs)</th>
                     <th className="py-3.5 px-4 text-right">Guias</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
-                  {taxInstallments.map(inst => {
+                  {filteredTaxInstallments.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-10 text-center text-slate-400">
+                        Nenhum parcelamento encontrado para os filtros aplicados.
+                      </td>
+                    </tr>
+                  ) : filteredTaxInstallments.map(inst => {
                     const live = liveInstallmentsMap.get(inst.id);
                     const paidCount = live ? live.livePaidCount : inst.paidInstallments;
                     const liveOriginal = live ? live.liveOriginalAmount : inst.originalAmount;
                     const liveInterest = live ? live.liveInterestAmount : inst.interestAmount;
                     const liveBalance = live ? live.liveRemainingBalance : inst.remainingBalance;
+                    const liveOriginalInstallment = live ? live.liveOriginalInstallmentAmount : inst.originalInstallmentAmount;
                     const liveMonthly = live ? live.liveMonthlyForecast : inst.monthlyForecastAmount;
+                    const monthlyEncDelta =
+                      liveOriginalInstallment > 0 && liveMonthly > liveOriginalInstallment
+                        ? Number((liveMonthly - liveOriginalInstallment).toFixed(2))
+                        : 0;
                     const totalPayable =
                       inst.totalAmount && inst.totalAmount > 0
                         ? inst.totalAmount
@@ -5517,9 +6277,26 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                           {formatBrl(liveBalance)}
                         </td>
 
-                        {/* 7. Parcela Mensal (Atualizada) */}
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono font-black text-emerald-600 dark:text-emerald-400">
-                          {formatBrl(liveMonthly)}
+                        {/* 7. Parcela Original (sem juros/multa — conferência de guia) */}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <strong className="font-mono font-black text-cyan-700 dark:text-cyan-300 block">
+                            {formatBrl(liveOriginalInstallment)}
+                          </strong>
+                          <span className="text-[10px] text-slate-400 block">
+                            sem juros
+                          </span>
+                        </td>
+
+                        {/* 8. Parcela Mensal (Atualizada com juros/encargos a pagar) */}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <strong className="font-mono font-black text-emerald-600 dark:text-emerald-400 block">
+                            {formatBrl(liveMonthly)}
+                          </strong>
+                          {monthlyEncDelta > 0.01 && (
+                            <span className="text-[10px] font-mono text-amber-600 dark:text-amber-400 block">
+                              +{formatBrl(monthlyEncDelta)} enc.
+                            </span>
+                          )}
                         </td>
 
                         {/* 8. Botão Anexos de Origem (Múltiplos PDFs) */}
@@ -5699,8 +6476,8 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                           ? taxPayables.length
                           : taxPayables.filter(t => t.taxType === type).length;
                         const totalAmount = type === 'all'
-                          ? taxPayables.reduce((acc, t) => acc + (t.payableAmount || 0), 0)
-                          : taxPayables.filter(t => t.taxType === type).reduce((acc, t) => acc + (t.payableAmount || 0), 0);
+                          ? taxPayables.filter(t => t.status !== 'Parcelado').reduce((acc, t) => acc + (t.payableAmount || 0), 0)
+                          : taxPayables.filter(t => t.taxType === type && t.status !== 'Parcelado').reduce((acc, t) => acc + (t.payableAmount || 0), 0);
 
                         return (
                           <button
@@ -5747,6 +6524,43 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Filtro por UF (Estado) — na aba Impostos & Tributos */}
+            {activeSection === 'taxes' && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cyan-300 dark:border-cyan-800 bg-cyan-50/70 dark:bg-cyan-950/35 text-cyan-900 dark:text-cyan-200 shadow-xs">
+                <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0">UF:</span>
+                <select
+                  value={selectedTaxUfFilter}
+                  onChange={(e) => setSelectedTaxUfFilter(e.target.value)}
+                  className="text-xs font-bold bg-transparent text-cyan-950 dark:text-cyan-100 outline-none cursor-pointer"
+                  title="Filtrar guias por UF / Estado"
+                >
+                  <option value="all" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                    Todas as UFs ({taxPayables.length})
+                  </option>
+                  {taxUfStats.presentUfs.length > 0 && (
+                    <optgroup label="UFs com guias lançadas" className="bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300">
+                      {taxUfStats.presentUfs.map(({ uf, count }) => (
+                        <option key={`p_${uf}`} value={uf} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                          {uf} ({count} {count === 1 ? 'guia' : 'guias'})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <option value="SEM_UF" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                    Federal / Sem UF ({taxUfStats.semUfCount})
+                  </option>
+                  <optgroup label="Todos os Estados (Brasil)" className="bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300">
+                    {BRAZILIAN_TAX_UFS.map(uf => (
+                      <option key={uf} value={uf} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+                        {uf} ({taxUfStats.counts.get(uf) || 0})
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
               </div>
             )}
 
@@ -5843,6 +6657,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                 <option value="Pendente">🟡 Pendente</option>
                 <option value="Pago">🟢 Pago</option>
                 <option value="Atrasado">🔴 Atrasado</option>
+                <option value="Parcelado">🟣 Parcelada (Agregada a Acordo)</option>
               </select>
             </div>
 
@@ -5907,10 +6722,171 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                   <Upload className="w-3.5 h-3.5" />
                   <span>+ Ler Guia Automática (OCR)</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsTaxDedupModalOpen(true)}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer whitespace-nowrap active:scale-95 ${
+                    taxDeduplicationSummary.totalRemovableDuplicates > 0
+                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 border-amber-400/70 dark:border-amber-600/80 shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                  }`}
+                  title="Identificar e limpar lançamentos de guias duplicados no Supabase com pré-visualização antes de confirmar"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Desfragmentar Duplicados</span>
+                  {taxDeduplicationSummary.totalRemovableDuplicates > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black font-mono bg-rose-600 text-white">
+                      {taxDeduplicationSummary.totalRemovableDuplicates}
+                    </span>
+                  )}
+                </button>
               </div>
             )}
           </div>
         </div>
+
+        {/* Barra Complementar de Filtros Avançados de Impostos & Tributos (Chips UF • Documentação • OFX • Órgão • Faixa de Valor) */}
+        {activeSection === 'taxes' && (
+          <div className="pt-3 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Filtro Documentação (Boleto / Comprovante / Código de Barras) */}
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs">
+                <FileText className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Docs:</span>
+                <select
+                  value={selectedTaxDocFilter}
+                  onChange={e => setSelectedTaxDocFilter(e.target.value as any)}
+                  className="text-xs font-bold bg-transparent text-slate-800 dark:text-slate-100 outline-none cursor-pointer"
+                >
+                  <option value="all" className="bg-white dark:bg-slate-900">Todos</option>
+                  <option value="with_boleto" className="bg-white dark:bg-slate-900">Com Boleto</option>
+                  <option value="without_boleto" className="bg-white dark:bg-slate-900">Sem Boleto</option>
+                  <option value="with_receipt" className="bg-white dark:bg-slate-900">Com Comprovante</option>
+                  <option value="without_receipt" className="bg-white dark:bg-slate-900">Sem Comprovante</option>
+                  <option value="with_barcode" className="bg-white dark:bg-slate-900">Com Cód. Barras</option>
+                  <option value="without_barcode" className="bg-white dark:bg-slate-900">Sem Cód. Barras</option>
+                </select>
+              </div>
+
+              {/* Filtro Conciliação Bancária OFX */}
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs">
+                <Lock className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">OFX:</span>
+                <select
+                  value={selectedTaxOfxFilter}
+                  onChange={e => setSelectedTaxOfxFilter(e.target.value as any)}
+                  className="text-xs font-bold bg-transparent text-slate-800 dark:text-slate-100 outline-none cursor-pointer"
+                >
+                  <option value="all" className="bg-white dark:bg-slate-900">Todos</option>
+                  <option value="reconciled" className="bg-white dark:bg-slate-900">Auditado OFX</option>
+                  <option value="unreconciled" className="bg-white dark:bg-slate-900">Não Conciliado</option>
+                </select>
+              </div>
+
+              {/* Filtro Órgão Arrecadador / Favorecido */}
+              {availableTaxBeneficiaries.length > 0 && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs">
+                  <Building2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Órgão:</span>
+                  <select
+                    value={selectedTaxBeneficiaryFilter}
+                    onChange={e => setSelectedTaxBeneficiaryFilter(e.target.value)}
+                    className="text-xs font-bold bg-transparent text-slate-800 dark:text-slate-100 outline-none cursor-pointer max-w-[200px]"
+                  >
+                    <option value="all" className="bg-white dark:bg-slate-900">Todos os Órgãos</option>
+                    {availableTaxBeneficiaries.map(b => (
+                      <option key={b.name} value={b.name} className="bg-white dark:bg-slate-900">
+                        {b.name} ({b.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Filtro Faixa de Valor (Mín / Máx R$) */}
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-xs">
+                <DollarSign className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <input
+                  type="text"
+                  value={taxMinAmountFilter}
+                  onChange={e => setTaxMinAmountFilter(e.target.value)}
+                  placeholder="Mín R$"
+                  className="w-20 bg-transparent text-xs font-mono text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400"
+                  title="Valor mínimo da guia (ex.: 1.000,00)"
+                />
+                <span className="text-slate-400">–</span>
+                <input
+                  type="text"
+                  value={taxMaxAmountFilter}
+                  onChange={e => setTaxMaxAmountFilter(e.target.value)}
+                  placeholder="Máx R$"
+                  className="w-20 bg-transparent text-xs font-mono text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400"
+                  title="Valor máximo da guia (ex.: 10.000,00)"
+                />
+              </div>
+
+              {activeTaxFiltersCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearAllTaxFilters}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800 transition-colors cursor-pointer ml-auto"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Limpar Filtros ({activeTaxFiltersCount})</span>
+                </button>
+              )}
+            </div>
+
+            {/* Atalhos Rápidos por UF (1 clique para alternar estado) */}
+            {taxUfStats.presentUfs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-cyan-500" />
+                  UFs:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTaxUfFilter('all')}
+                  className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                    selectedTaxUfFilter === 'all'
+                      ? 'bg-cyan-600 text-white border-cyan-600 shadow-2xs'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-cyan-400'
+                  }`}
+                >
+                  Todas ({taxPayables.length})
+                </button>
+                {taxUfStats.presentUfs.map(({ uf, count }) => (
+                  <button
+                    key={uf}
+                    type="button"
+                    onClick={() => setSelectedTaxUfFilter(prev => (prev === uf ? 'all' : uf))}
+                    className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                      selectedTaxUfFilter === uf
+                        ? 'bg-cyan-600 text-white border-cyan-600 shadow-2xs'
+                        : 'bg-white dark:bg-slate-900 text-cyan-800 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800/70 hover:border-cyan-400'
+                    }`}
+                  >
+                    {uf} ({count})
+                  </button>
+                ))}
+                {taxUfStats.semUfCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTaxUfFilter(prev => (prev === 'SEM_UF' ? 'all' : 'SEM_UF'))}
+                    className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      selectedTaxUfFilter === 'SEM_UF'
+                        ? 'bg-slate-700 text-white border-slate-700 shadow-2xs'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                    }`}
+                  >
+                    Federal / Sem UF ({taxUfStats.semUfCount})
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
       )}
 
@@ -5952,7 +6928,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                     : 'bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700/80 hover:border-amber-400/60'
                   }`}
               >
-                <div className="flex items-start justify-between gap-2 mb-3">
+                <CalcInfoTooltip
+                  title={`Folha — ${payrollMonthTotals.current.label}`}
+                  formula="Líquido = Folha Bruta − (Tributos + Vales) | Saldo = Líquido − Pago"
+                  placement="top-right"
+                  items={[
+                    { label: 'Folha Bruta', value: formatBrl(payrollMonthTotals.current.gross), sign: '+', highlight: 'cyan' },
+                    { label: '(-) Descontos / Tributos', value: formatBrl(payrollMonthTotals.current.taxes + payrollMonthTotals.current.advances), sign: '-', highlight: 'rose' },
+                    { label: 'Líquido Devido', value: formatBrl(payrollMonthTotals.current.netDue), sign: '=', highlight: 'indigo' },
+                    { label: 'Saldo a Pagar', value: formatBrl(payrollMonthTotals.current.pending), sign: '=', highlight: 'amber' },
+                  ]}
+                  description="Resumo calculado da folha em andamento considerando todos os colaboradores ativos, encargos retidos, vales e baixas já efetuadas."
+                />
+                <div className="flex items-start justify-between gap-2 mb-3 pr-6">
                   <div className="flex items-center gap-2.5">
                     <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
                       <Calendar className="w-5 h-5" />
@@ -6018,7 +7006,19 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                     : 'bg-white dark:bg-slate-800/90 border-slate-200 dark:border-slate-700/80 hover:border-emerald-400/60'
                   }`}
               >
-                <div className="flex items-start justify-between gap-2 mb-3">
+                <CalcInfoTooltip
+                  title={`Folha — ${payrollMonthTotals.last.label}`}
+                  formula="Líquido = Folha Bruta − Tributos − Vales | Saldo = Líquido − Pago"
+                  placement="top-right"
+                  items={[
+                    { label: 'Folha Bruta', value: formatBrl(payrollMonthTotals.last.gross), sign: '+', highlight: 'cyan' },
+                    { label: 'Total Quitado (Pago)', value: formatBrl(payrollMonthTotals.last.paid), sign: 'info', highlight: 'emerald' },
+                    { label: 'Líquido Devido', value: formatBrl(payrollMonthTotals.last.netDue), sign: '=', highlight: 'indigo' },
+                    { label: 'Saldo Pendente', value: formatBrl(payrollMonthTotals.last.pending), sign: '=', highlight: payrollMonthTotals.last.pending > 0 ? 'amber' : 'emerald' },
+                  ]}
+                  description="Consolidação da folha de pagamento do mês anterior considerando salários, comissões, tributos retidos, vales e baixas efetuadas."
+                />
+                <div className="flex items-start justify-between gap-2 mb-3 pr-6">
                   <div className="flex items-center gap-2.5">
                     <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 shrink-0">
                       <CheckCircle2 className="w-5 h-5" />
@@ -7152,19 +8152,9 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                   </tr>
                 ) : (
                   (() => {
-                    const hasActivePayablesFilter = Boolean(
-                      searchTerm.trim() ||
-                      statusFilter !== 'all' ||
-                      selectedLeaderFilter !== 'all' ||
-                      selectedTaxTypeFilter !== 'all' ||
-                      selectedCompetenceFilter !== 'all' ||
-                      selectedInstallmentFilter !== 'all' ||
-                      (periodPreset && periodPreset !== 'todos')
-                    );
-                    const displayedPayables = hasActivePayablesFilter
-                      ? consolidatedList
-                      : consolidatedList.slice(0, visibleRowsCount);
+                    const displayedPayables = consolidatedList.slice(0, visibleRowsCount);
                     return displayedPayables.map((item) => {
+                    const isParcelado = item.status === 'Parcelado';
                     const isPaid = item.status === 'Pago';
                     const isOverdue = item.status === 'Atrasado';
 
@@ -7193,6 +8183,10 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                             ) : item.kind === 'leader' ? (
                               <div className="p-2 bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 rounded-xl shrink-0 border border-amber-200 dark:border-amber-800" title="Pagamento / Planejamento de Agenciador Líder">
                                 <Award className="w-4 h-4" />
+                              </div>
+                            ) : item.kind === 'tax' && isParcelado ? (
+                              <div className="p-2 bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 rounded-xl shrink-0 border border-violet-300 dark:border-violet-700" title="Guia original agregada a acordo de parcelamento (fora de Atrasado/A Pagar)">
+                                <Layers className="w-4 h-4" />
                               </div>
                             ) : item.kind === 'tax' ? (
                               <div className={`p-2 rounded-xl shrink-0 border ${TAX_TYPE_CONFIG[item.originalItem?.taxType as TaxType]?.iconBg || 'bg-purple-100 dark:bg-purple-950/60'} border-purple-200 dark:border-purple-800`} title="Guia de Imposto / Tributo">
@@ -7238,6 +8232,20 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                                   <span className={`text-[10px] px-2 py-0.5 rounded font-bold border shrink-0 ${TAX_TYPE_CONFIG[item.originalItem?.taxType as TaxType]?.badge || 'bg-purple-100 text-purple-800 dark:bg-purple-950/80 dark:text-purple-300 border-purple-200 dark:border-purple-800'}`}>
                                     {item.originalItem?.taxTypeName || TAX_TYPE_CONFIG[item.originalItem?.taxType as TaxType]?.label || 'Guia Tributária'}
                                   </span>
+                                )}
+                                {item.kind === 'tax' && item.taxUf && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedTaxUfFilter(prev => (prev === item.taxUf ? 'all' : item.taxUf!));
+                                    }}
+                                    className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded font-black font-mono border shrink-0 bg-cyan-100 hover:bg-cyan-200 text-cyan-900 dark:bg-cyan-950/80 dark:hover:bg-cyan-900 dark:text-cyan-200 border-cyan-300 dark:border-cyan-700 cursor-pointer transition-colors"
+                                    title={`UF: ${item.taxUf} (clique para filtrar guias de ${item.taxUf})`}
+                                  >
+                                    <MapPin className="w-2.5 h-2.5 text-cyan-600 dark:text-cyan-400" />
+                                    <span>{item.taxUf}</span>
+                                  </button>
                                 )}
                                 {item.kind === 'tax' && (item.installmentNumber || item.originalItem?.installmentNumber) && (
                                   <button
@@ -7359,7 +8367,15 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                         {/* 4. Vencimento com visto verde & Data de Digitação / Entrada */}
                         <td className="py-3 px-4 whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            {isPaid ? (
+                            {isParcelado ? (
+                              <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400 font-bold" title="Guia original agregada a acordo de parcelamento (fora de Atrasado/A Pagar)">
+                                <Layers className="w-4 h-4 text-violet-500 shrink-0" />
+                                <span>{new Date(item.dueDate + 'T00:00:00').toLocaleDateString('pt-BR')}</span>
+                                <span className="text-[9px] px-1.5 py-0.2 rounded font-black bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200">
+                                  No Acordo
+                                </span>
+                              </span>
+                            ) : isPaid ? (
                               <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold" title="Conta liquidada no prazo">
                                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                                 <span>{new Date(item.dueDate + 'T00:00:00').toLocaleDateString('pt-BR')}</span>
@@ -7393,7 +8409,16 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
                         {/* 6. Valor a Pagar (Real com Juros / Abatimento) */}
                         <td className="py-3 px-4 text-right whitespace-nowrap">
-                          {(() => {
+                          {isParcelado ? (
+                            <>
+                              <span className="font-bold text-sm text-violet-500 dark:text-violet-400 tracking-tight block line-through opacity-80">
+                                {formatBrl(item.payableAmount)}
+                              </span>
+                              <span className="text-[9px] text-violet-600 dark:text-violet-300 font-bold block">
+                                Agregada ao parcelamento
+                              </span>
+                            </>
+                          ) : (() => {
                             const itemFees = getItemLateFees(item, todayStr);
                             return (
                               <>
@@ -7425,17 +8450,38 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
 
                         {/* 7. Status */}
                         <td className="py-3 px-4 text-center whitespace-nowrap">
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isPaid
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isParcelado
+                              ? 'bg-violet-100 text-violet-800 dark:bg-violet-950/70 dark:text-violet-200 border-violet-300 dark:border-violet-700'
+                              : isPaid
                               ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
                               : isOverdue
                                 ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300 dark:border-rose-800'
                                 : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-800'
                             }`}>
+                            {isParcelado && <Layers className="w-3 h-3" />}
                             {isPaid && <CheckCircle2 className="w-3 h-3" />}
                             {isOverdue && <AlertCircle className="w-3 h-3" />}
-                            {!isPaid && !isOverdue && <Clock className="w-3 h-3" />}
-                            <span>{item.status}</span>
+                            {!isParcelado && !isPaid && !isOverdue && <Clock className="w-3 h-3" />}
+                            <span>{isParcelado ? 'PARCELADA' : item.status}</span>
                           </span>
+                          {isParcelado && item.settledByInstallmentProtocol && (
+                            <div className="mt-1 flex items-center justify-center">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (item.settledByInstallmentId) {
+                                    setInstallmentDetailsInitialTab('attachments');
+                                    setSelectedInstallmentIdForDetails(item.settledByInstallmentId);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-violet-50 hover:bg-violet-100 text-violet-700 dark:bg-violet-950/70 dark:hover:bg-violet-900/70 dark:text-violet-300 border border-violet-200 dark:border-violet-800 cursor-pointer transition-colors"
+                                title={`Vinculada ao acordo de parcelamento ${item.settledByInstallmentProtocol}`}
+                              >
+                                <Layers className="w-2.5 h-2.5" />
+                                <span>Acordo {item.settledByInstallmentProtocol}</span>
+                              </button>
+                            </div>
+                          )}
                           {item.isReconciled && (
                             <div className="mt-1 flex items-center justify-center">
                               <span
@@ -7608,6 +8654,14 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                                 <span>Comprov: OK</span>
                                 <ExternalLink className="w-2.5 h-2.5 opacity-60" />
                               </button>
+                            ) : item.kind === 'tax' && isParcelado ? (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-violet-100 text-violet-800 dark:bg-violet-950/70 dark:text-violet-300 border border-violet-300 dark:border-violet-800"
+                                title="Guia agregada a parcelamento ativo (sem duplicidade no Contas a Pagar)"
+                              >
+                                <Layers className="w-3 h-3" />
+                                <span>Baixada p/ Acordo</span>
+                              </span>
                             ) : item.kind === 'tax' ? (
                               <label
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white dark:bg-amber-600 dark:hover:bg-amber-500 border border-amber-600 transition-all cursor-pointer shadow-xs active:scale-95"
@@ -7642,7 +8696,27 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                         {/* 9. Ações: Dar Baixa / Editar Comprovante / Reabrir */}
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
-                            {isPaid ? (
+                            {isParcelado ? (
+                              item.settledByInstallmentId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInstallmentDetailsInitialTab('attachments');
+                                    setSelectedInstallmentIdForDetails(item.settledByInstallmentId!);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-600 hover:bg-violet-700 text-white shadow-xs transition-all cursor-pointer"
+                                  title="Abrir detalhes e anexos de origem do parcelamento vinculado"
+                                >
+                                  <Layers className="w-3 h-3" />
+                                  <span>Ver Acordo</span>
+                                </button>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-bold bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                                  <Layers className="w-3 h-3" />
+                                  <span>Parcelada</span>
+                                </span>
+                              )
+                            ) : isPaid ? (
                               <>
                                 {/* Se já está pago e possui comprovante anexado, atalho rápido para ver */}
                                 {item.receiptUrl && (
@@ -7745,39 +8819,43 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
             </table>
           </div>
           {(() => {
-            const hasActivePayablesFilter = Boolean(
-              searchTerm.trim() ||
-              statusFilter !== 'all' ||
-              selectedLeaderFilter !== 'all' ||
-              selectedTaxTypeFilter !== 'all' ||
-              selectedCompetenceFilter !== 'all' ||
-              selectedInstallmentFilter !== 'all' ||
-              (periodPreset && periodPreset !== 'todos')
-            );
-            if (hasActivePayablesFilter || consolidatedList.length <= visibleRowsCount) return null;
-            const remaining = consolidatedList.length - visibleRowsCount;
-            const nextStep = Math.min(15, remaining);
+            if (consolidatedList.length <= PAYABLES_PAGE_SIZE) return null;
+            const visibleNow = Math.min(visibleRowsCount, consolidatedList.length);
+            const remaining = consolidatedList.length - visibleNow;
+            const nextStep = Math.min(PAYABLES_PAGE_SIZE, remaining);
             return (
               <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-700/60 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  Exibindo <strong className="text-slate-800 dark:text-white">{visibleRowsCount}</strong> de{' '}
+                  Exibindo <strong className="text-slate-800 dark:text-white">{visibleNow}</strong> de{' '}
                   <strong className="text-slate-800 dark:text-white">{consolidatedList.length}</strong> registros
                 </span>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleRowsCount(prev => prev + 15)}
-                    className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition-all cursor-pointer active:scale-95"
-                  >
-                    Exibir mais (+{nextStep})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVisibleRowsCount(consolidatedList.length)}
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
-                  >
-                    Mostrar todos ({consolidatedList.length})
-                  </button>
+                  {remaining > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleRowsCount(prev => prev + PAYABLES_PAGE_SIZE)}
+                        className="px-4 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold shadow-xs transition-all cursor-pointer active:scale-95"
+                      >
+                        Ver mais (+{nextStep})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleRowsCount(consolidatedList.length)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-purple-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
+                      >
+                        Mostrar todos ({consolidatedList.length})
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleRowsCount(PAYABLES_PAGE_SIZE)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-purple-400 text-slate-600 dark:text-slate-300 text-xs font-bold transition-all cursor-pointer"
+                    >
+                      Recolher ({PAYABLES_PAGE_SIZE})
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -9525,6 +10603,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                     dueDate: t.dueDate,
                     paymentDate: t.paymentDate,
                     taxPeriod: t.taxPeriod,
+                    taxPrincipalAmount: t.taxPrincipalAmount,
                     totalAmount: t.totalAmount,
                     payableAmount: t.payableAmount,
                     paidAmount: t.paidAmount,
@@ -9600,17 +10679,35 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
         onSave={handleSaveTaxManual}
         initialData={editingTaxTransaction}
         currentUser={currentUser}
+        taxInstallments={taxInstallments}
+        onOpenInstallmentDetails={(instId) => {
+          setIsTaxManualModalOpen(false);
+          setEditingTaxTransaction(null);
+          setInstallmentDetailsInitialTab('attachments');
+          setSelectedInstallmentIdForDetails(instId);
+        }}
       />
 
-      {/* 12. MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE GUIA OU LANÇAMENTO */}
-      {isTaxDeleteModalOpen && taxToDelete && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-md p-6 overflow-hidden">
+      {/* 12. MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE GUIA OU LANÇAMENTO (RENDERIZADO VIA PORTAL NO BODY) */}
+      {isTaxDeleteModalOpen && taxToDelete && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => {
+            if (!isDeletingTax) {
+              setIsTaxDeleteModalOpen(false);
+              setTaxToDelete(null);
+            }
+          }}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700/80 shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-start gap-4">
               <div className="p-3 bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-2xl shrink-0">
                 <Trash2 className="w-6 h-6" />
               </div>
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
                   Excluir Lançamento
                 </h3>
@@ -9619,13 +10716,26 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                 </p>
 
                 <div className="mt-4 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5 text-xs">
-                  <div className="font-bold text-slate-900 dark:text-white truncate">
+                  <div className="font-bold text-slate-900 dark:text-white break-words">
                     {taxToDelete.title || taxToDelete.originalItem?.description}
                   </div>
-                  <div className="text-slate-500 dark:text-slate-400">
-                    Favorecido: <span className="font-medium text-slate-700 dark:text-slate-300">{taxToDelete.entityName || taxToDelete.originalItem?.supplierOrClientName}</span>
+                  <div className="text-slate-500 dark:text-slate-400 break-words">
+                    Favorecido:{' '}
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {taxToDelete.entityName || taxToDelete.originalItem?.supplierOrClientName}
+                    </span>
                   </div>
-                  <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-slate-700 text-xs">
+                  {(taxToDelete.dueDate || taxToDelete.originalItem?.dueDate) && (
+                    <div className="text-slate-500 dark:text-slate-400">
+                      Vencimento:{' '}
+                      <span className="font-mono font-medium text-slate-700 dark:text-slate-300">
+                        {new Date(
+                          String(taxToDelete.dueDate || taxToDelete.originalItem?.dueDate).slice(0, 10) + 'T00:00:00'
+                        ).toLocaleDateString('pt-BR')}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-200 dark:border-slate-700 text-xs">
                     <span className="text-slate-500">Valor a Pagar:</span>
                     <strong className="text-purple-600 dark:text-purple-400 font-mono font-bold">
                       {formatBrl(taxToDelete.payableAmount || taxToDelete.totalAmount)}
@@ -9659,7 +10769,7 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
                     ) : (
                       <>
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>Sim, Excluir</span>
+                        <span>Excluir</span>
                       </>
                     )}
                   </button>
@@ -9667,8 +10777,17 @@ export const AccountsPayableTab: React.FC<AccountsPayableTabProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
+
+      {/* 13. MODAL DE DESFRAGMENTAÇÃO / LIMPEZA DE LANÇAMENTOS DUPLICADOS (DRY-RUN) */}
+      <TaxDeduplicationModal
+        isOpen={isTaxDedupModalOpen}
+        onClose={() => setIsTaxDedupModalOpen(false)}
+        summary={taxDeduplicationSummary}
+        onConfirmDelete={handleConfirmDeleteTaxDuplicates}
+      />
     </div>
   );
 };

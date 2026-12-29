@@ -25,6 +25,7 @@ import { BankStatementSyncCard } from './BankStatementSyncCard';
 import { OfxReconciliationTab } from './OfxReconciliationTab';
 import { FinancialAuditLogButton } from './FinancialAuditLogModal';
 import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 
 interface ControlBankingTabProps {
   accounts: BankAccount[];
@@ -316,7 +317,22 @@ export const ControlBankingTab: React.FC<ControlBankingTabProps> = ({
         </div>
 
         <div className="flex items-center gap-4">
-          <div className="text-right">
+          <div className="relative text-right pr-7">
+            <CalcInfoTooltip
+              title="Saldo Consolidado em Contas"
+              formula="Σ Saldo Atual de Todas as Contas Bancárias da Tesouraria"
+              placement="top-right"
+              items={[
+                ...treasuryConfig.bankAccounts.slice(0, 6).map(acc => ({
+                  label: treasuryConfig.cardLabels?.[acc.id] || acc.name,
+                  value: formatCurrency(Number(acc.balance) || 0),
+                  sign: '+' as const,
+                  highlight: 'emerald' as const,
+                })),
+                { label: 'Total Consolidado', value: formatCurrency(totalCurrentBalance), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Soma automática de todos os saldos reais das contas bancárias sincronizadas com a Tesouraria (exclui limites de crédito como Rotativo e Cheque Especial)."
+            />
             <span className="text-xs text-slate-400 font-semibold block">Saldo Consolidado em Contas</span>
             <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
               {formatCurrency(totalCurrentBalance)}

@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import type { Shipment } from '../../types';
 import { ShipmentStatus } from '../../types';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 
 interface OperationalTimingReportProps {
   shipments: Shipment[];
@@ -139,7 +140,13 @@ const OperationalTimingReport: React.FC<OperationalTimingReportProps> = ({ shipm
         <h2 className="text-2xl font-semibold text-gray-800 dark:text-white">Tempo Médio por Status</h2>
       </div>
       
-      <div className="bg-white dark:bg-gray-800/90 p-6 rounded-xl shadow-sm border border-gray-200/80 dark:border-gray-700/80">
+      <div className="relative bg-white dark:bg-gray-800/90 p-6 rounded-xl shadow-sm border border-gray-200/80 dark:border-gray-700/80">
+        <CalcInfoTooltip
+          title="Regra de Cálculo — Tempo Médio por Status"
+          formula="Σ Duração em Horário Comercial (08h às 20h) ÷ Qtd. de Transições do Status"
+          placement="top-right"
+          description="Calcula o tempo médio de permanência em cada etapa do fluxo considerando apenas horas úteis operacionais (08:00 às 20:00). Embarques sem histórico de transição (menos de 2 registros) são desconsiderados."
+        />
         {timingStats.length > 0 ? (
           <div className="space-y-6">
             {timingStats.map(stat => (

@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS public.tax_transactions (
     document_number TEXT,
     supplier_or_client_name TEXT,
     tax_type TEXT,
+    tax_uf TEXT,
     tax_code TEXT,
     tax_period TEXT,
     tax_principal_amount NUMERIC(15, 2),

@@ -49,6 +49,7 @@ import {
 } from '../utils/financialCalculations';
 import { isShipmentFaturado, getShipmentCte, isCteApplicableForStatus, getStandardPeriodRange, StandardPeriodFilter, getShipmentEffectiveDate, parseDateToYmd, toLocalYmd } from '../utils';
 import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../components/common/CalcInfoTooltip';
 import { getShipmentPixAdvanceAndBalance, isShipment100PercentAdvance } from '../utils/freightCalculation';
 import { taxTransactionService } from '../services/taxTransactionService';
 import { financialInvoiceService } from '../services/financialInvoiceService';
@@ -1110,7 +1111,12 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
     let manualAndTaxPayables = 0;
     let manualAndTaxPaid = 0;
     for (const t of transactions) {
-      if (t.type !== 'payable' || isLegacyMockFinancialTx(t) || t.status === FinancialTransactionStatus.Cancelado) continue;
+      if (
+        t.type !== 'payable' ||
+        isLegacyMockFinancialTx(t) ||
+        t.status === FinancialTransactionStatus.Cancelado ||
+        t.status === FinancialTransactionStatus.Parcelado
+      ) continue;
       if (t.shipmentId && countedDriverShipmentIds.has(t.shipmentId)) continue;
       const amt = Number(t.amount) || 0;
       if (amt <= 0) continue;
@@ -1581,10 +1587,37 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             <button
               type="button"
               onClick={() => handleTabChange('control-banking')}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Controladoria Bancária"
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="Saldo Bancário"
+                formula="Σ Saldos Atuais das Contas Bancárias Ativas"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : summaryKpis.breakdown.bankItems.length > 0
+                    ? [
+                        ...summaryKpis.breakdown.bankItems.slice(0, 6).map(b => ({
+                          label: b.document || b.party,
+                          value: `R$ ${b.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '+' as const,
+                          highlight: 'emerald' as const,
+                        })),
+                        {
+                          label: 'Total em Contas',
+                          value: `R$ ${summaryKpis.totalBankBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=' as const,
+                          highlight: 'emerald' as const,
+                        },
+                      ]
+                    : undefined
+                }
+                description="Soma dos saldos reais cadastrados na Tesouraria (contas bancárias) ou nas contas ativas da Controladoria Bancária. Não inclui limites de crédito."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                 Saldo Bancário
               </span>
@@ -1598,10 +1631,41 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 setReceivablesNavRequest({ section: 'all', statusFilter: 'Aberto', nonce: Date.now() });
                 handleTabChange('receivables');
               }}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title={`Total em aberto (Vencidos: ${summaryKpis.overdueReceivablesCount} + A Vencer: ${summaryKpis.upcomingReceivablesCount})`}
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-sky-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="A Receber (Total em Aberto)"
+                formula="A Vencer (Pendentes) + Vencidos em Atraso"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : [
+                        {
+                          label: `A Vencer (${summaryKpis.upcomingReceivablesCount} tít.)`,
+                          value: `R$ ${summaryKpis.upcomingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '+',
+                          highlight: 'indigo',
+                        },
+                        {
+                          label: `Vencidos (${summaryKpis.overdueReceivablesCount} tít.)`,
+                          value: `R$ ${summaryKpis.overdueReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '+',
+                          highlight: 'rose',
+                        },
+                        {
+                          label: 'Total A Receber',
+                          value: `R$ ${summaryKpis.pendingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=',
+                          highlight: 'cyan',
+                        },
+                      ]
+                }
+                description="Soma dos títulos de Faturas Atua (1:N), CT-es não agrupados e recebíveis manuais ainda não baixados (sem duplicidade). Sincronizado com Contas a Receber."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-sky-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
                 A Receber
               </span>
@@ -1620,10 +1684,35 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 setReceivablesNavRequest({ section: 'a_vencer', statusFilter: 'all', nonce: Date.now() });
                 handleTabChange('receivables');
               }}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir janela A Vencer com os títulos a vencer em aberto (Relatório CreditoAVencer)"
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-violet-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="Títulos A Vencer"
+                formula="Σ Títulos em Aberto com Vencimento ≥ Hoje"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : [
+                        {
+                          label: 'Qtd. de Títulos',
+                          value: `${summaryKpis.upcomingReceivablesCount} título(s)`,
+                          sign: 'info',
+                          highlight: 'indigo',
+                        },
+                        {
+                          label: 'Total A Vencer',
+                          value: `R$ ${summaryKpis.upcomingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=',
+                          highlight: 'indigo',
+                        },
+                      ]
+                }
+                description="Considera apenas recebíveis pendentes com data de vencimento igual ou posterior à data atual (espelho do relatório CreditoAVencer do Atua)."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-violet-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="w-1.5 h-1.5 rounded-full bg-violet-400 shrink-0" />
                 A Vencer
               </span>
@@ -1642,10 +1731,45 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 setReceivablesNavRequest({ section: 'all', statusFilter: 'Atrasado', nonce: Date.now() });
                 handleTabChange('receivables');
               }}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Soma dos títulos vencidos em aberto em Contas a Receber"
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-red-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="Títulos Vencidos (Inadimplência)"
+                formula="Σ Títulos em Aberto com Vencimento < Hoje (incl. anos anteriores)"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : [
+                        ...(summaryKpis.overdueSummary.priorYearsCount > 0
+                          ? [
+                              {
+                                label: `Anos Anteriores (${summaryKpis.overdueSummary.priorYearsCount} tít.)`,
+                                value: `R$ ${summaryKpis.overdueSummary.priorYearsAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                                sign: '+' as const,
+                                highlight: 'amber' as const,
+                              },
+                              {
+                                label: `Período Atual (${summaryKpis.overdueReceivablesCount - summaryKpis.overdueSummary.priorYearsCount} tít.)`,
+                                value: `R$ ${(summaryKpis.overdueReceivables - summaryKpis.overdueSummary.priorYearsAmount).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                                sign: '+' as const,
+                                highlight: 'rose' as const,
+                              },
+                            ]
+                          : []),
+                        {
+                          label: `Total Vencido (${summaryKpis.overdueReceivablesCount} tít.)`,
+                          value: `R$ ${summaryKpis.overdueReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=',
+                          highlight: 'rose',
+                        },
+                      ]
+                }
+                description="Soma acumulada de todos os títulos vencidos ainda não recebidos até o fim do período filtrado, incluindo pendências de anos anteriores."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-red-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
                 Vencidos
               </span>
@@ -1664,10 +1788,35 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
                 setReceivablesNavRequest({ section: 'all', statusFilter: 'Recebido', nonce: Date.now() });
                 handleTabChange('receivables');
               }}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Recebidos em Contas a Receber"
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-teal-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="Total Recebido no Período"
+                formula="Σ Títulos Baixados (Recebidos) no Período Selecionado"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : [
+                        {
+                          label: 'Lançamentos Baixados',
+                          value: `${summaryKpis.breakdown.receivedItems.length} registro(s)`,
+                          sign: 'info',
+                          highlight: 'emerald',
+                        },
+                        {
+                          label: 'Total Recebido',
+                          value: `R$ ${summaryKpis.totalReceived.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=',
+                          highlight: 'emerald',
+                        },
+                      ]
+                }
+                description="Considera faturas Atua (1:N), CT-es individuais e lançamentos manuais com status Recebido cuja data de pagamento (ou vencimento) esteja dentro do filtro de período."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-teal-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0" />
                 Recebido
               </span>
@@ -1678,10 +1827,35 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Contas a Pagar"
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-rose-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="A Pagar (Total em Aberto)"
+                formula="Fretes Motorista + Guias/Despesas + Notas Fiscais + Folha/Vales (Pendentes)"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : [
+                        ...summaryKpis.breakdown.payablesByCategory.slice(0, 6).map(cat => ({
+                          label: `${cat.category} (${cat.count})`,
+                          value: `R$ ${cat.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '+' as const,
+                          highlight: 'rose' as const,
+                        })),
+                        {
+                          label: 'Total A Pagar',
+                          value: `R$ ${summaryKpis.pendingPayables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=' as const,
+                          highlight: 'rose' as const,
+                        },
+                      ]
+                }
+                description="Consolida todas as obrigações pendentes e atrasadas no período (desconsidera itens já pagos ou cancelados)."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-rose-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
                 A Pagar
               </span>
@@ -1692,10 +1866,35 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
             <button
               type="button"
               onClick={() => handleTabChange('payables')}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 sm:border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Ver Títulos Pagos em Contas a Pagar"
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-orange-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="Total Pago (Saídas Efetivadas)"
+                formula="Fretes Pagos + Despesas/Tributos Pagos + Notas Pagas + Folha/Vales Pagos"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : [
+                        {
+                          label: 'Lançamentos Liquidados',
+                          value: `${summaryKpis.breakdown.paidItems.length} registro(s)`,
+                          sign: 'info',
+                          highlight: 'amber',
+                        },
+                        {
+                          label: 'Total Pago no Período',
+                          value: `R$ ${summaryKpis.totalPaid.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=',
+                          highlight: 'amber',
+                        },
+                      ]
+                }
+                description="Soma todas as contas a pagar efetivamente quitadas dentro do intervalo de datas selecionado."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-orange-300 flex items-center gap-1.5 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0" />
                 Pago
               </span>
@@ -1708,10 +1907,47 @@ export const FinancialPage: React.FC<FinancialPageProps> = ({
               onClick={() => {
                 if (!isDemo) setIsProjectedReportOpen(true);
               }}
-              className="text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
+              className="relative text-left px-2.5 py-2 rounded-xl hover:bg-white/10 border-l border-white/10 transition-all duration-200 cursor-pointer group"
               title="Abrir Relatório Analítico do Saldo Projetado (composição detalhada + PDF/Excel)"
             >
-              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center justify-between gap-1 uppercase tracking-wider transition-colors whitespace-nowrap">
+              <CalcInfoTooltip
+                title="Saldo Projetado"
+                formula="Saldo Bancário + A Receber (Em Aberto) − A Pagar (Em Aberto)"
+                placement="top-right"
+                tone="dark"
+                items={
+                  isDemo
+                    ? undefined
+                    : [
+                        {
+                          label: 'Saldo Bancário',
+                          value: `R$ ${summaryKpis.totalBankBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '+',
+                          highlight: 'emerald',
+                        },
+                        {
+                          label: 'A Receber (A Vencer + Vencidos)',
+                          value: `R$ ${summaryKpis.pendingReceivables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '+',
+                          highlight: 'cyan',
+                        },
+                        {
+                          label: 'A Pagar (Pendente)',
+                          value: `R$ ${summaryKpis.pendingPayables.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '-',
+                          highlight: 'rose',
+                        },
+                        {
+                          label: 'Saldo Projetado',
+                          value: `R$ ${summaryKpis.projectedCashBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                          sign: '=',
+                          highlight: summaryKpis.projectedCashBalance < 0 ? 'rose' : 'amber',
+                        },
+                      ]
+                }
+                description="Estimativa líquida do caixa após a quitação de todos os recebíveis e contas a pagar em aberto no período. Clique no card para abrir o Relatório Analítico completo."
+              />
+              <span className="text-[10.5px] font-semibold text-slate-400 group-hover:text-amber-300 flex items-center gap-1 uppercase tracking-wider transition-colors whitespace-nowrap pr-5">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                   Saldo Projetado

@@ -306,6 +306,26 @@ export async function updateTaxTransaction(
 }
 
 /**
+ * Remove IDs da tabela SQL espelho `public.tax_transactions` quando disponível.
+ */
+async function deleteTaxTransactionsFromSqlTable(ids: string[]): Promise<void> {
+  if (taxTransactionsTableAvailable === false || ids.length === 0) return;
+  try {
+    const { error } = await supabase
+      .from('tax_transactions')
+      .delete()
+      .in('id', ids);
+    if (!error) {
+      taxTransactionsTableAvailable = true;
+    } else if (error.code === 'PGRST205' || error.code === '42P01') {
+      taxTransactionsTableAvailable = false;
+    }
+  } catch {
+    taxTransactionsTableAvailable = false;
+  }
+}
+
+/**
  * Exclui permanentemente um lançamento de imposto ou transação manual
  */
 export async function deleteTaxTransaction(id: string): Promise<boolean> {
@@ -314,7 +334,77 @@ export async function deleteTaxTransaction(id: string): Promise<boolean> {
 
   const filtered = baseList.filter(t => t.id !== id);
   await persistTransactionsToCloud(filtered, 'delete', [id]);
+  await deleteTaxTransactionsFromSqlTable([id]);
   return true;
+}
+
+/**
+ * Exclui um lote de lançamentos tributários duplicados atomicamente na nuvem Supabase (row 890 + SQL espelho).
+ * Proteção obrigatória: nunca exclui lançamentos marcados com `isReconciled` (Auditado OFX).
+ */
+export async function deleteTaxTransactionsBatch(ids: string[]): Promise<{
+  success: boolean;
+  deletedIds: string[];
+  deletedCount: number;
+  remainingTransactions: FinancialTransaction[];
+  error?: string;
+}> {
+  const cleanIds = Array.from(new Set((ids || []).filter(Boolean)));
+  if (cleanIds.length === 0) {
+    return {
+      success: false,
+      deletedIds: [],
+      deletedCount: 0,
+      remainingTransactions: getLocalTransactions(),
+      error: 'Nenhum lançamento selecionado para exclusão.',
+    };
+  }
+
+  try {
+    const remoteRes = await fetchRemoteTaxTransactions();
+    const baseList = remoteRes.success ? remoteRes.transactions : getLocalTransactions();
+    const targetSet = new Set(cleanIds);
+
+    const actuallyDeletedIds: string[] = [];
+    const remaining: FinancialTransaction[] = [];
+
+    for (const tx of baseList) {
+      if (targetSet.has(tx.id) && !tx.isReconciled) {
+        actuallyDeletedIds.push(tx.id);
+      } else {
+        remaining.push(tx);
+      }
+    }
+
+    if (actuallyDeletedIds.length === 0) {
+      return {
+        success: true,
+        deletedIds: [],
+        deletedCount: 0,
+        remainingTransactions: baseList,
+      };
+    }
+
+    const cloudOk = await persistTransactionsToCloud(remaining, 'delete', actuallyDeletedIds);
+    await deleteTaxTransactionsFromSqlTable(actuallyDeletedIds);
+
+    return {
+      success: cloudOk,
+      deletedIds: actuallyDeletedIds,
+      deletedCount: actuallyDeletedIds.length,
+      remainingTransactions: remaining,
+      error: cloudOk ? undefined : 'Alteração salva localmente, mas houve falha ao confirmar no Supabase.',
+    };
+  } catch (err: any) {
+    console.error('[TaxTransactionService] Erro ao excluir lote de duplicados:', err);
+    return {
+      success: false,
+      deletedIds: [],
+      deletedCount: 0,
+      remainingTransactions: getLocalTransactions(),
+      error: err?.message || 'Erro ao excluir lançamentos duplicados.',
+    };
+  }
 }
 
 /**
@@ -613,6 +703,7 @@ function mapTxToTaxTransactionsDbRow(tx: FinancialTransaction) {
     document_number: tx.documentNumber || null,
     supplier_or_client_name: tx.supplierOrClientName || null,
     tax_type: tx.taxType || null,
+    tax_uf: tx.taxUf || null,
     tax_code: tx.taxCode || null,
     tax_period: tx.taxPeriod || null,
     tax_principal_amount: tx.taxPrincipalAmount ?? null,
@@ -944,7 +1035,12 @@ function extractTxYearMonths(tx: FinancialTransaction): Set<string> {
 }
 
 function isTaxPayableCandidate(tx: FinancialTransaction): boolean {
-  if (!tx || tx.type !== 'payable' || tx.status === FinancialTransactionStatus.Cancelado) {
+  if (
+    !tx ||
+    tx.type !== 'payable' ||
+    tx.status === FinancialTransactionStatus.Cancelado ||
+    tx.status === FinancialTransactionStatus.Parcelado
+  ) {
     return false;
   }
   if (tx.taxType) return true;
@@ -1756,6 +1852,193 @@ export async function removeTaxInstallmentOriginAttachment(params: {
   }
 }
 
+/**
+ * Atualiza e persiste permanentemente no Supabase o campo `originalInstallmentAmount`
+ * (e opcionalmente `monthlyForecastAmount`) de um acordo de parcelamento quando uma guia PDF
+ * é importada via OCR ou editada com um Valor Original extraído.
+ */
+export async function syncInstallmentOriginalAmountFromGuide(params: {
+  installmentId: string;
+  originalAmount?: number;
+  updatedMonthlyAmount?: number;
+}): Promise<TaxInstallment[]> {
+  const { installmentId, originalAmount, updatedMonthlyAmount } = params;
+  const hasValidOrig = typeof originalAmount === 'number' && Number.isFinite(originalAmount) && originalAmount > 0;
+  const hasValidUpd = typeof updatedMonthlyAmount === 'number' && Number.isFinite(updatedMonthlyAmount) && updatedMonthlyAmount > 0;
+  if (!installmentId || (!hasValidOrig && !hasValidUpd)) {
+    return getLocalTaxInstallments();
+  }
+
+  const remoteRes = await fetchTaxInstallments();
+  const baseList = remoteRes.installments;
+  let changed = false;
+  const nowIso = new Date().toISOString();
+
+  const updatedList = baseList.map(inst => {
+    if (inst.id !== installmentId) return inst;
+    const nextOrig = hasValidOrig ? Number(originalAmount!.toFixed(2)) : inst.originalInstallmentAmount;
+    const nextMonthly = hasValidUpd ? Number(updatedMonthlyAmount!.toFixed(2)) : inst.monthlyForecastAmount;
+    if (
+      Math.abs((inst.originalInstallmentAmount || 0) - nextOrig) > 0.001 ||
+      Math.abs((inst.monthlyForecastAmount || 0) - nextMonthly) > 0.001
+    ) {
+      changed = true;
+      return {
+        ...inst,
+        originalInstallmentAmount: nextOrig,
+        monthlyForecastAmount: nextMonthly,
+        updatedAt: nowIso,
+      };
+    }
+    return inst;
+  });
+
+  if (changed) {
+    await persistTaxInstallmentsToCloud(updatedList);
+  }
+  return updatedList;
+}
+
+/**
+ * Vincula PDF(s) já salvos de uma guia tributária marcada como PARCELADA diretamente aos
+ * `originAttachments` (Anexos de Origem) do acordo de parcelamento escolhido, sem duplicar URLs.
+ */
+export async function linkExistingGuideAttachmentsToInstallment(params: {
+  installmentId: string;
+  attachments: Array<{ name?: string; url: string; size?: number; type?: string }>;
+  guideDescription?: string;
+  guideAmount?: number;
+  guidePeriod?: string;
+  currentUser?: User | null;
+}): Promise<{
+  success: boolean;
+  addedCount: number;
+  skippedCount: number;
+  installments: TaxInstallment[];
+  error?: string;
+}> {
+  const { installmentId, attachments, guideDescription, guideAmount, guidePeriod, currentUser } = params;
+  const validAttachments = (attachments || []).filter(a => Boolean(a?.url && a.url.trim()));
+  if (!installmentId || validAttachments.length === 0) {
+    return {
+      success: true,
+      addedCount: 0,
+      skippedCount: 0,
+      installments: getLocalTaxInstallments(),
+    };
+  }
+
+  try {
+    const remoteRes = await fetchTaxInstallments();
+    const baseList = remoteRes.installments;
+    const target = baseList.find(i => i.id === installmentId);
+    if (!target) {
+      return {
+        success: false,
+        addedCount: 0,
+        skippedCount: 0,
+        installments: baseList,
+        error: 'Acordo de parcelamento não encontrado.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const existing = normalizeOriginAttachments(target.originAttachments, target.id);
+    const existingUrls = new Set(existing.map(a => a.fileUrl.trim()));
+    const toAppend: TaxInstallmentOriginAttachment[] = [];
+    let skippedCount = 0;
+
+    validAttachments.forEach((att, idx) => {
+      const cleanUrl = att.url.trim();
+      if (existingUrls.has(cleanUrl)) {
+        skippedCount++;
+        return;
+      }
+      existingUrls.add(cleanUrl);
+      const uniqueToken = `${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 7)}`;
+      const fallbackName = att.name?.trim() || `Guia_Original_${idx + 1}.pdf`;
+      toAppend.push({
+        id: `att_guide_${uniqueToken}`,
+        installmentId,
+        fileName: fallbackName,
+        fileUrl: cleanUrl,
+        fileSize: att.size,
+        mimeType: att.type || 'application/pdf',
+        description: (guideDescription || '').trim() || fallbackName.replace(/\.[^/.]+$/, ''),
+        amount:
+          validAttachments.length === 1 && guideAmount && guideAmount > 0
+            ? Number(guideAmount.toFixed(2))
+            : undefined,
+        competencePeriod: guidePeriod?.trim() || undefined,
+        uploadedById: currentUser?.id,
+        uploadedByName: currentUser?.name,
+        createdAt: nowIso,
+      });
+    });
+
+    if (toAppend.length === 0) {
+      return {
+        success: true,
+        addedCount: 0,
+        skippedCount,
+        installments: baseList,
+      };
+    }
+
+    const updatedInstallments = baseList.map(inst => {
+      if (inst.id !== installmentId) return inst;
+      return {
+        ...inst,
+        originAttachments: [...existing, ...toAppend],
+        updatedAt: nowIso,
+      };
+    });
+
+    const cloudOk = await persistTaxInstallmentsToCloud(updatedInstallments);
+    if (!cloudOk) {
+      return {
+        success: false,
+        addedCount: 0,
+        skippedCount,
+        installments: baseList,
+        error: 'Falha ao persistir o vínculo dos anexos no Supabase.',
+      };
+    }
+
+    if (taxInstallmentAttachmentsTableAvailable !== false) {
+      try {
+        const dbAttRows = toAppend.map(mapAttachmentToDbRow);
+        const { error: attErr } = await supabase
+          .from('tax_installment_attachments')
+          .upsert(dbAttRows, { onConflict: 'id' });
+        if (!attErr) {
+          taxInstallmentAttachmentsTableAvailable = true;
+        } else if (attErr.code === 'PGRST205' || attErr.code === '42P01') {
+          taxInstallmentAttachmentsTableAvailable = false;
+        }
+      } catch {
+        taxInstallmentAttachmentsTableAvailable = false;
+      }
+    }
+
+    return {
+      success: true,
+      addedCount: toAppend.length,
+      skippedCount,
+      installments: updatedInstallments,
+    };
+  } catch (err: any) {
+    console.error('[TaxTransactionService] Erro ao vincular PDFs da guia ao parcelamento:', err);
+    return {
+      success: false,
+      addedCount: 0,
+      skippedCount: 0,
+      installments: getLocalTaxInstallments(),
+      error: err?.message || 'Erro ao vincular PDF(s) ao parcelamento.',
+    };
+  }
+}
+
 export const taxTransactionService = {
   fetchRemoteTaxTransactions,
   getLocalTransactions,
@@ -1764,6 +2047,7 @@ export const taxTransactionService = {
   saveTaxTransactionsBatch,
   updateTaxTransaction,
   deleteTaxTransaction,
+  deleteTaxTransactionsBatch,
   subscribeToTaxTransactions,
   persistTransactionsToCloud,
   // Parcelamentos
@@ -1775,8 +2059,10 @@ export const taxTransactionService = {
   resolveTxInstallmentCategory,
   buildTaxInstallmentImportPreview,
   applyTaxInstallmentsImport,
+  syncInstallmentOriginalAmountFromGuide,
   // Múltiplos anexos PDF das guias originais do parcelamento
   uploadTaxInstallmentOriginAttachmentsBatch,
   updateTaxInstallmentOriginAttachment,
   removeTaxInstallmentOriginAttachment,
+  linkExistingGuideAttachmentsToInstallment,
 };

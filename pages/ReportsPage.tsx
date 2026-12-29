@@ -22,6 +22,7 @@ import MultiSelectDropdown from '../components/MultiSelectDropdown';
 import { getAllToolStays, getToolStays, StayRecord } from '../utils/toolStorage';
 import { getShipmentCte, getShipmentCteCount, getShipmentEffectiveDate, getShipmentCteEmissionDate, getStayEffectiveDate, isCteApplicableForStatus, isStayForShipment, parseDateToYmd, hasCteAttached, StandardPeriodFilter, getStandardPeriodRange } from '../utils';
 import { PeriodFilterBar } from '../components/common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../components/common/CalcInfoTooltip';
 import { calculateShipmentExpenses } from '../utils/operationalExpensesCalculator';
 
 interface ReportsPageProps {
@@ -642,34 +643,67 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
       {activeReport !== 'lucro-real' && activeReport !== 'outros' && !isAgenciadorEmbarque && (
         isCliente ? (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Embarques Totais"
+                   formula="CT-es Efetivados + Embarques Programados + Cancelados no Período"
+                   placement="top-right"
+                   items={[
+                     { label: 'Com CT-e Emitido', value: `${kpis.effectiveCount} emb. (${kpis.effectiveCtesCount} CT-es)`, sign: '+', highlight: 'emerald' },
+                     { label: 'Programados / Ag.', value: `${kpis.programmedCount}`, sign: '+', highlight: 'amber' },
+                     ...(kpis.cancelledCount > 0 ? [{ label: 'Cancelados', value: `${kpis.cancelledCount}`, sign: '+' as const, highlight: 'rose' as const }] : []),
+                     { label: 'Total Filtrado', value: `${kpis.count}`, sign: '=', highlight: 'cyan' },
+                   ]}
+                   description="Quantidade total de embarques retornados pelos filtros de período, status e cliente ativos."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 flex flex-shrink-0 items-center justify-center text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50"><ShipIcon className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5">Embarques Totais</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate">{kpis.count}</p>
                  </div>
              </div>
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Total Programado (Tonelagem)"
+                   formula="Σ Tonelagem dos Embarques em Ag. Seguradora, Pré-Cadastro ou Ag. Carregamento"
+                   placement="top-right"
+                   items={[{ label: 'Volume Programado', value: `${filteredStats.totalProgramado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} ton`, sign: '=', highlight: 'cyan' }]}
+                   description="Soma do volume programado cuja data de agendamento está dentro do intervalo selecionado."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700/60 flex flex-shrink-0 items-center justify-center text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-600/50"><Package className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Total Programado">Total Programado</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={`${filteredStats.totalProgramado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} ton`}>
                        {filteredStats.totalProgramado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} <span className="text-[10px] font-medium text-gray-400">ton</span>
                     </p>
                  </div>
              </div>
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Total Efetivado (Tonelagem)"
+                   formula="Σ Peso Carregado dos Embarques Ativos com CT-e Emitido no Período"
+                   placement="top-right"
+                   items={[{ label: 'Volume Efetivado', value: `${filteredStats.totalEfetivado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} ton`, sign: '=', highlight: 'emerald' }]}
+                   description="Considera exclusivamente embarques não cancelados com CT-e válido emitido dentro do período selecionado."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 flex flex-shrink-0 items-center justify-center text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/50"><CheckCircle className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Total Efetivado">Total Efetivado</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={`${filteredStats.totalEfetivado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} ton`}>
                        {filteredStats.totalEfetivado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} <span className="text-[10px] font-medium text-gray-400">ton</span>
                     </p>
                  </div>
              </div>
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Total em Frete"
+                   formula="Σ (Frete Empresa + Estadias Aprovadas) dos Embarques com CT-e"
+                   placement="top-right"
+                   items={[{ label: 'Valor Exato', value: formatCurrency(kpis.grossBilled), sign: '=', highlight: 'emerald' }]}
+                   description="Faturamento bruto consolidado sobre os embarques com CT-e emitido no período filtrado."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-green-50 dark:bg-green-950/60 flex flex-shrink-0 items-center justify-center text-green-600 dark:text-green-400 border border-green-100 dark:border-green-800/50"><DollarSign className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Total em Frete">Total em Frete</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={formatCurrency(kpis.grossBilled)}>
                        R$ {(kpis.grossBilled / 1000).toFixed(1)}k
@@ -680,11 +714,23 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-6">
              <div 
-               className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm"
+               className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm"
                title={`Total: ${kpis.count} embarques | CT-es ativos: ${kpis.effectiveCtesCount} (${kpis.effectiveCount} embarques c/CT-e) | Sem CT-e (programados/ag.): ${kpis.programmedCount} | Cancelados: ${kpis.cancelledCount}`}
              >
+                 <CalcInfoTooltip
+                   title="Total de Embarques"
+                   formula="Embarques c/ CT-e + Programados / Aguardando + Cancelados"
+                   placement="top-right"
+                   items={[
+                     { label: 'CT-es Ativos', value: `${kpis.effectiveCtesCount} CT-es (${kpis.effectiveCount} emb.)`, sign: 'info', highlight: 'emerald' },
+                     { label: 'Programados / Ag.', value: `${kpis.programmedCount}`, sign: '+', highlight: 'amber' },
+                     ...(kpis.cancelledCount > 0 ? [{ label: 'Cancelados', value: `${kpis.cancelledCount}`, sign: '+' as const, highlight: 'rose' as const }] : []),
+                     { label: 'Total de Embarques', value: `${kpis.count}`, sign: '=', highlight: 'cyan' },
+                   ]}
+                   description="Contagem de embarques do período selecionado conforme os filtros avançados aplicados."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 flex flex-shrink-0 items-center justify-center text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50"><ShipIcon className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5">Embarques</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight leading-none">{kpis.count}</p>
                     <div className="flex items-center gap-2 mt-0.5">
@@ -700,27 +746,48 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
                     </div>
                  </div>
              </div>
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Total Programado (t)"
+                   formula="Σ Tonelagem (Ag. Seguradora + Pré-Cadastro + Ag. Carregamento)"
+                   placement="top-right"
+                   items={[{ label: 'Tonelagem Programada', value: `${filteredStats.totalProgramado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} t`, sign: '=', highlight: 'cyan' }]}
+                   description="Volume programado com data de agendamento dentro do período filtrado."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700/60 flex flex-shrink-0 items-center justify-center text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-600/50"><Package className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Total Programado">Total Prog.</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={`${filteredStats.totalProgramado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} ton`}>
                        {filteredStats.totalProgramado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} <span className="text-[10px] font-medium text-gray-400">ton</span>
                     </p>
                  </div>
              </div>
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Total Efetivado (t)"
+                   formula="Σ Peso Carregado dos Embarques Ativos com CT-e Emitido"
+                   placement="top-right"
+                   items={[{ label: 'Tonelagem Efetivada', value: `${filteredStats.totalEfetivado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} t`, sign: '=', highlight: 'emerald' }]}
+                   description="Volume efetivamente embarcado com CT-e emitido dentro do período (exclui cancelados)."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 flex flex-shrink-0 items-center justify-center text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/50"><CheckCircle className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Total Efetivado">Total Efetiv.</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={`${filteredStats.totalEfetivado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} ton`}>
                        {filteredStats.totalEfetivado.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} <span className="text-[10px] font-medium text-gray-400">ton</span>
                     </p>
                  </div>
              </div>
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Faturamento Bruto"
+                   formula="Σ (Frete Empresa + Estadias Aprovadas) dos Embarques c/ CT-e"
+                   placement="top-right"
+                   items={[{ label: 'Faturamento Exato', value: formatCurrency(kpis.grossBilled), sign: '=', highlight: 'emerald' }]}
+                   description="Soma o frete bruto da empresa e receitas de estadias aprovadas apenas para embarques com CT-e emitido."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-green-50 dark:bg-green-950/60 flex flex-shrink-0 items-center justify-center text-green-600 dark:text-green-400 border border-green-100 dark:border-green-800/50"><DollarSign className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Faturamento Bruto">Fat. Bruto</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={formatCurrency(kpis.grossBilled)}>
                        R$ {(kpis.grossBilled / 1000).toFixed(1)}k
@@ -728,9 +795,16 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
                  </div>
              </div>
 
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Lucro Estimado"
+                   formula="Σ (Lucro Líquido do Embarque + Margem Líquida de Estadias) de Todos os Status Ativos"
+                   placement="top-right"
+                   items={[{ label: 'Lucro Estimado Exato', value: formatCurrency(kpis.profitMargin), sign: '=', highlight: 'cyan' }]}
+                   description="Inclui embarques programados (Ag. Seguradora, Pré-Cadastro, Ag. Carregamento) e embarques já em trânsito/finalizados."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-teal-50 dark:bg-teal-950/60 flex flex-shrink-0 items-center justify-center text-teal-600 dark:text-teal-400 border border-teal-100 dark:border-teal-800/50"><DollarSign className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Lucro Estimado">Lucro Est.</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={formatCurrency(kpis.profitMargin)}>
                        R$ {(kpis.profitMargin / 1000).toFixed(1)}k
@@ -738,9 +812,19 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
                  </div>
              </div>
 
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Lucro Efetivado"
+                   formula="Σ (Lucro Líquido + Margem Estadias) a partir de Ag. Nota / Com CT-e"
+                   placement="top-right"
+                   items={[
+                     { label: 'Lucro Efetivado Exato', value: formatCurrency(kpis.totalProfitMargin), sign: '=', highlight: 'indigo' },
+                     { label: 'Margem Efetivada', value: `${kpis.effectivePercentageMargin.toFixed(2)}%`, sign: 'info', highlight: 'emerald' },
+                   ]}
+                   description="Considera apenas embarques já carregados/faturados (de Ag. Nota até Finalizado, ou com CT-e emitido)."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 flex flex-shrink-0 items-center justify-center text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/50"><DollarSign className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Lucro Efetivado">Lucro Efe.</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={formatCurrency(kpis.totalProfitMargin)}>
                        R$ {(kpis.totalProfitMargin / 1000).toFixed(1)}k
@@ -748,9 +832,21 @@ const ReportsPage: React.FC<ReportsPageProps> = ({ shipments, embarcadores, carg
                  </div>
              </div>
 
-             <div className="p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+             <div className="relative p-3.5 bg-white dark:bg-gray-800/90 rounded-xl border border-gray-200/80 dark:border-gray-700/80 flex items-center gap-3 hover:scale-[1.02] transition-transform duration-300 shadow-sm">
+                 <CalcInfoTooltip
+                   title="Margem de Lucro (%)"
+                   formula="(Lucro Estimado ÷ Faturamento Bruto) × 100"
+                   placement="top-right"
+                   items={[
+                     { label: 'Lucro Estimado', value: formatCurrency(kpis.profitMargin), sign: 'info', highlight: 'cyan' },
+                     { label: 'Faturamento Bruto', value: formatCurrency(kpis.grossBilled), sign: 'info', highlight: 'emerald' },
+                     { label: 'Margem Geral', value: `${kpis.percentageMargin.toFixed(2)}%`, sign: '=', highlight: 'indigo' },
+                     { label: 'Margem Efetivada', value: `${kpis.effectivePercentageMargin.toFixed(2)}%`, sign: 'info', highlight: 'emerald' },
+                   ]}
+                   description="Relação percentual entre o lucro líquido apurado e o faturamento bruto dos embarques filtrados."
+                 />
                  <div className="w-9 h-9 rounded-lg bg-purple-50 dark:bg-purple-950/60 flex flex-shrink-0 items-center justify-center text-purple-600 dark:text-purple-400 border border-purple-100 dark:border-purple-800/50"><TrendingUp className="w-5 h-5" /></div>
-                 <div className="min-w-0 flex-1">
+                 <div className="min-w-0 flex-1 pr-5">
                     <p className="text-[9px] text-gray-500 dark:text-gray-400 uppercase font-bold tracking-wider truncate mb-0.5" title="Margem de Lucro Total">Margem</p>
                     <p className="text-lg font-black text-gray-900 dark:text-white tracking-tight truncate" title={`${kpis.percentageMargin.toFixed(2)}% (Efetivado: ${kpis.effectivePercentageMargin.toFixed(2)}%)`}>
                        {kpis.percentageMargin.toFixed(1)}%

@@ -6,6 +6,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { addPdfLogo } from "../../utils/pdfGenerator";
 import { getShipmentEffectiveDate, hasCteAttached } from "../../utils";
+import { CalcInfoTooltip } from "../common/CalcInfoTooltip";
 
 interface DemandForecastReportProps {
   cargos: Cargo[];
@@ -310,9 +311,46 @@ const DemandForecastReport: React.FC<DemandForecastReportProps> = ({ cargos, cli
                         {col.label}
                       </th>
                     ))}
-                  <th className="px-4 py-3 text-center text-xs font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider">Previsto<br />(Ton)</th>
-                  <th className="px-4 py-3 text-center text-xs font-bold text-teal-600 dark:text-teal-400 uppercase tracking-wider">Atendido<br />(Ton)</th>
-                  <th className="px-4 py-3 text-center text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider">Saldo<br />Pendente</th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider">
+                    <span className="inline-flex items-center gap-1 justify-center">
+                      <span>Previsto (Ton)</span>
+                      <CalcInfoTooltip
+                        title="Volume Previsto (t)"
+                        formula="Σ Tonelagem Programada das Cargas no Período"
+                        placement="inline"
+                        items={[{ label: 'Total Previsto', value: `${totalPrevisto.toLocaleString('pt-BR')} t`, sign: '=', highlight: 'cyan' }]}
+                        description="Soma das toneladas programadas no cronograma semanal das cargas dos clientes."
+                      />
+                    </span>
+                  </th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-teal-600 dark:text-teal-400 uppercase tracking-wider">
+                    <span className="inline-flex items-center gap-1 justify-center">
+                      <span>Atendido (Ton)</span>
+                      <CalcInfoTooltip
+                        title="Volume Atendido (t)"
+                        formula="Σ Tonelagem Carregada dos Embarques Efetivados no Período"
+                        placement="inline"
+                        items={[{ label: 'Total Atendido', value: `${totalAtendido.toLocaleString('pt-BR')} t`, sign: '=', highlight: 'emerald' }]}
+                        description="Soma do volume efetivamente atendido com CT-e / carregamento dentro da janela selecionada."
+                      />
+                    </span>
+                  </th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider">
+                    <span className="inline-flex items-center gap-1 justify-center">
+                      <span>Saldo Pendente</span>
+                      <CalcInfoTooltip
+                        title="Saldo Pendente (t)"
+                        formula="Previsto (Ton) − Atendido (Ton)"
+                        placement="inline"
+                        items={[
+                          { label: 'Total Previsto', value: `${totalPrevisto.toLocaleString('pt-BR')} t`, sign: '+', highlight: 'cyan' },
+                          { label: 'Total Atendido', value: `${totalAtendido.toLocaleString('pt-BR')} t`, sign: '-', highlight: 'emerald' },
+                          { label: 'Saldo Pendente', value: `${fmtSaldo(totalSaldo)} t`, sign: '=', highlight: totalSaldo <= 0 ? 'emerald' : 'amber' },
+                        ]}
+                        description="Diferença entre a demanda semanal prevista e o volume já atendido (valores negativos/zero indicam meta atingida ou superada)."
+                      />
+                    </span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="bg-white dark:bg-gray-800/90 divide-y divide-gray-100 dark:divide-gray-700/60">

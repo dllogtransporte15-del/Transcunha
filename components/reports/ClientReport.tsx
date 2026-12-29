@@ -29,6 +29,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { addPdfLogo } from '../../utils/pdfGenerator';
 import MultiSelectDropdown from '../MultiSelectDropdown';
+import { CalcInfoTooltip, type CalcInfoTooltipProps } from '../common/CalcInfoTooltip';
 
 interface ClientReportProps {
   shipments: Shipment[];
@@ -71,16 +72,18 @@ const StatCard: React.FC<{
   icon: React.ReactElement; 
   formatAsCurrency?: boolean;
   subtext?: string;
-}> = ({ title, value, icon, formatAsCurrency = false, subtext }) => {
+  calcInfo?: Omit<CalcInfoTooltipProps, 'placement'>;
+}> = ({ title, value, icon, formatAsCurrency = false, subtext, calcInfo }) => {
   const displayValue = formatAsCurrency && typeof value === 'number'
     ? value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
     : value;
 
   return (
     <div className="relative overflow-hidden p-4 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-100 dark:border-gray-700/80 shadow-xs hover:shadow-md transition-all duration-200 group">
+      {calcInfo && <CalcInfoTooltip placement="top-left" {...calcInfo} />}
       <div className="flex items-center justify-between">
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider truncate mb-1">
+          <p className={`text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider truncate mb-1 ${calcInfo ? 'pl-6' : ''}`}>
             {title}
           </p>
           <p className="text-xl font-black text-gray-900 dark:text-white tracking-tight truncate">
@@ -828,8 +831,19 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
 
       {/* Executive Consolidated KPIs */}
       <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-        <div className="p-4 bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl shadow-sm">
-          <div className="flex items-center justify-between opacity-90 mb-1">
+        <div className="relative p-4 bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl shadow-sm">
+          <CalcInfoTooltip
+            title={isClientUser ? 'Minha Empresa (Unidades)' : 'Clientes Ativos no Período'}
+            formula="Contagem de Clientes com Embarques no Período Filtrado"
+            placement="top-left"
+            tone="dark"
+            items={[
+              { label: 'Clientes Ativos', value: `${globalSummary.totalClients}`, sign: '=', highlight: 'cyan' },
+              { label: 'CNPJs / Filiais Atendidas', value: `${globalSummary.totalBranches}`, sign: 'info', highlight: 'emerald' },
+            ]}
+            description="Total de empresas e unidades/CNPJs que registraram movimentação nos filtros ativos."
+          />
+          <div className="flex items-center justify-between opacity-90 mb-1 pl-6">
             <span className="text-[11px] font-bold uppercase tracking-wider">{isClientUser ? 'Minha Empresa' : 'Clientes Ativos'}</span>
             <Building2 className="w-4 h-4" />
           </div>
@@ -839,8 +853,15 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
           </p>
         </div>
 
-        <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-          <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+        <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+          <CalcInfoTooltip
+            title="Volume Faturado (t)"
+            formula="Σ Tonelagem dos Embarques com CT-e Emitido"
+            placement="top-left"
+            items={[{ label: 'Volume Faturado', value: `${globalSummary.totalTonnage.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ton`, sign: '=', highlight: 'indigo' }]}
+            description="Peso total efetivamente transportado em embarques com CT-e válido (exclui cancelados)."
+          />
+          <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
             <span className="text-[11px] font-bold uppercase tracking-wider">Volume Faturado</span>
             <Scale className="w-4 h-4 text-indigo-500" />
           </div>
@@ -850,8 +871,15 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
           <p className="text-[11px] text-gray-400 mt-0.5">Embarques com CT-e emitido</p>
         </div>
 
-        <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-          <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+        <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+          <CalcInfoTooltip
+            title={isClientUser ? 'Total em Frete' : 'Faturamento Bruto (Clientes)'}
+            formula="Σ (Frete Empresa + Estadias Aprovadas) dos Embarques c/ CT-e"
+            placement="top-left"
+            items={[{ label: 'Total Consolidado', value: formatCurrency(globalSummary.totalGrossBilled), sign: '=', highlight: 'emerald' }]}
+            description="Soma de todos os fretes faturados e estadias aprovadas para os clientes filtrados."
+          />
+          <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
             <span className="text-[11px] font-bold uppercase tracking-wider">{isClientUser ? 'Total em Frete' : 'Faturamento Bruto'}</span>
             <DollarSignIcon className="w-4 h-4 text-emerald-500" />
           </div>
@@ -863,8 +891,19 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
 
         {isClientUser ? (
           <>
-            <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+            <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+              <CalcInfoTooltip
+                title="Frete Médio por Tonelada"
+                formula="Total em Frete ÷ Volume Faturado (ton)"
+                placement="top-left"
+                items={[
+                  { label: 'Total em Frete', value: formatCurrency(globalSummary.totalGrossBilled), sign: 'info', highlight: 'emerald' },
+                  { label: 'Volume Faturado', value: `${globalSummary.totalTonnage.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ton`, sign: 'info', highlight: 'cyan' },
+                  { label: 'Frete Médio / Ton', value: formatCurrency(globalSummary.totalTonnage > 0 ? (globalSummary.totalGrossBilled / globalSummary.totalTonnage) : 0), sign: '=', highlight: 'indigo' },
+                ]}
+                description="Custo médio unitário do transporte por tonelada faturada."
+              />
+              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                 <span className="text-[11px] font-bold uppercase tracking-wider">Frete Médio / Ton</span>
                 <TrendingUp className="w-4 h-4 text-teal-500" />
               </div>
@@ -874,8 +913,19 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
               <p className="text-[11px] text-gray-400 mt-0.5">Custo unitário por tonelada</p>
             </div>
 
-            <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+            <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+              <CalcInfoTooltip
+                title="Viagens Concluídas"
+                formula="(Embarques Finalizados ÷ Total de Embarques) × 100"
+                placement="top-left"
+                items={[
+                  { label: 'Concluídas', value: `${globalSummary.completedShipments}`, sign: 'info', highlight: 'emerald' },
+                  { label: 'Total de Viagens', value: `${globalSummary.totalShipments}`, sign: 'info', highlight: 'slate' },
+                  { label: '% Concluído', value: `${globalSummary.totalShipments > 0 ? ((globalSummary.completedShipments / globalSummary.totalShipments) * 100).toFixed(1) : '0.0'}%`, sign: '=', highlight: 'indigo' },
+                ]}
+                description="Proporção de viagens que já atingiram o status Finalizado no período."
+              />
+              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                 <span className="text-[11px] font-bold uppercase tracking-wider">Viagens Concluídas</span>
                 <CheckCircle2 className="w-4 h-4 text-purple-500" />
               </div>
@@ -889,8 +939,15 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
           </>
         ) : (
           <>
-            <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+            <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+              <CalcInfoTooltip
+                title="Lucro Operacional (Clientes)"
+                formula="Σ (Lucro Líquido do Embarque + Margem Líquida de Estadias)"
+                placement="top-left"
+                items={[{ label: 'Lucro Operacional Total', value: formatCurrency(globalSummary.totalProfitMargin), sign: '=', highlight: 'emerald' }]}
+                description="Resultado líquido consolidado após dedução de frete motorista, impostos e despesas operacionais diretas."
+              />
+              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                 <span className="text-[11px] font-bold uppercase tracking-wider">Lucro Operacional</span>
                 <TrendingUp className="w-4 h-4 text-teal-500" />
               </div>
@@ -900,8 +957,19 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
               <p className="text-[11px] text-gray-400 mt-0.5">Receita líquida após motoristas</p>
             </div>
 
-            <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+            <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+              <CalcInfoTooltip
+                title="Margem Média (Clientes)"
+                formula="(Lucro Operacional Total ÷ Faturamento Bruto Total) × 100"
+                placement="top-left"
+                items={[
+                  { label: 'Lucro Operacional', value: formatCurrency(globalSummary.totalProfitMargin), sign: 'info', highlight: 'emerald' },
+                  { label: 'Faturamento Bruto', value: formatCurrency(globalSummary.totalGrossBilled), sign: 'info', highlight: 'cyan' },
+                  { label: 'Margem Média', value: `${globalMarginPercentage.toFixed(2)}%`, sign: '=', highlight: 'indigo' },
+                ]}
+                description="Percentual médio de lucratividade operacional sobre o faturamento bruto dos clientes."
+              />
+              <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                 <span className="text-[11px] font-bold uppercase tracking-wider">Margem Média</span>
                 <PackageIcon className="w-4 h-4 text-purple-500" />
               </div>
@@ -1022,19 +1090,19 @@ const ClientReport: React.FC<ClientReportProps> = ({ shipments, cargos, clients,
                 {/* Stat Cards Grid */}
                 {isClientUser ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                    <StatCard title="Total de Embarques" value={stats.totalShipments} icon={<Truck className="w-6 h-6 text-blue-500"/>} />
-                    <StatCard title="Volume Transportado" value={`${stats.totalTonnage.toLocaleString('pt-BR')} ton`} icon={<Scale className="w-6 h-6 text-indigo-500"/>} />
-                    <StatCard title="Frete Contratado" value={stats.grossBilled} icon={<DollarSignIcon className="w-6 h-6 text-emerald-500"/>} formatAsCurrency />
-                    <StatCard title="Frete Médio / Ton" value={stats.totalTonnage > 0 ? (stats.grossBilled / stats.totalTonnage) : 0} icon={<TrendingUp className="w-6 h-6 text-teal-500"/>} formatAsCurrency />
-                    <StatCard title="Embarques Concluídos" value={stats.completedShipments} icon={<CheckCircle2 className="w-6 h-6 text-purple-500"/>} />
+                    <StatCard title="Total de Embarques" value={stats.totalShipments} icon={<Truck className="w-6 h-6 text-blue-500"/>} calcInfo={{ title: 'Total de Embarques', formula: 'Contagem de Embarques Ativos do Cliente', description: 'Embarques com CT-e vinculados a este cliente no período.' }} />
+                    <StatCard title="Volume Transportado" value={`${stats.totalTonnage.toLocaleString('pt-BR')} ton`} icon={<Scale className="w-6 h-6 text-indigo-500"/>} calcInfo={{ title: 'Volume Transportado', formula: 'Σ Tonelagem dos Embarques do Cliente', description: 'Peso total faturado para este cliente.' }} />
+                    <StatCard title="Frete Contratado" value={stats.grossBilled} icon={<DollarSignIcon className="w-6 h-6 text-emerald-500"/>} formatAsCurrency calcInfo={{ title: 'Frete Contratado', formula: 'Σ (Frete Empresa + Estadias Aprovadas)', description: 'Soma dos fretes e estadias faturados para este cliente.' }} />
+                    <StatCard title="Frete Médio / Ton" value={stats.totalTonnage > 0 ? (stats.grossBilled / stats.totalTonnage) : 0} icon={<TrendingUp className="w-6 h-6 text-teal-500"/>} formatAsCurrency calcInfo={{ title: 'Frete Médio / Ton', formula: 'Frete Contratado ÷ Volume Transportado (ton)', description: 'Tarifa média efetiva paga por tonelada.' }} />
+                    <StatCard title="Embarques Concluídos" value={stats.completedShipments} icon={<CheckCircle2 className="w-6 h-6 text-purple-500"/>} calcInfo={{ title: 'Embarques Concluídos', formula: 'Contagem de Embarques com Status = Finalizado', description: 'Quantidade de entregas concluídas deste cliente no período.' }} />
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                    <StatCard title="Total de Embarques" value={stats.totalShipments} icon={<Truck className="w-6 h-6 text-blue-500"/>} />
-                    <StatCard title="Volume Total" value={`${stats.totalTonnage.toLocaleString('pt-BR')} ton`} icon={<Scale className="w-6 h-6 text-indigo-500"/>} />
-                    <StatCard title="Faturamento Bruto" value={stats.grossBilled} icon={<DollarSignIcon className="w-6 h-6 text-emerald-500"/>} formatAsCurrency />
-                    <StatCard title="Lucro Operacional" value={stats.profitMargin} icon={<TrendingUp className="w-6 h-6 text-teal-500"/>} formatAsCurrency />
-                    <StatCard title="Margem de Lucro" value={`${stats.profitMarginPercentage.toFixed(2)}%`} icon={<PackageIcon className="w-6 h-6 text-purple-500"/>} />
+                    <StatCard title="Total de Embarques" value={stats.totalShipments} icon={<Truck className="w-6 h-6 text-blue-500"/>} calcInfo={{ title: 'Total de Embarques', formula: 'Contagem de Embarques Faturados do Cliente', description: 'Total de embarques com CT-e para este cliente no período.' }} />
+                    <StatCard title="Volume Total" value={`${stats.totalTonnage.toLocaleString('pt-BR')} ton`} icon={<Scale className="w-6 h-6 text-indigo-500"/>} calcInfo={{ title: 'Volume Total', formula: 'Σ Tonelagem dos Embarques com CT-e', description: 'Peso total transportado para este cliente.' }} />
+                    <StatCard title="Faturamento Bruto" value={stats.grossBilled} icon={<DollarSignIcon className="w-6 h-6 text-emerald-500"/>} formatAsCurrency calcInfo={{ title: 'Faturamento Bruto', formula: 'Σ (Frete Empresa + Estadias Aprovadas)', description: 'Receita bruta gerada por este cliente no período.' }} />
+                    <StatCard title="Lucro Operacional" value={stats.profitMargin} icon={<TrendingUp className="w-6 h-6 text-teal-500"/>} formatAsCurrency calcInfo={{ title: 'Lucro Operacional', formula: 'Σ (Lucro Líquido + Margem Estadias)', description: 'Lucro líquido após frete motorista, impostos e custos diretos.' }} />
+                    <StatCard title="Margem de Lucro" value={`${stats.profitMarginPercentage.toFixed(2)}%`} icon={<PackageIcon className="w-6 h-6 text-purple-500"/>} calcInfo={{ title: 'Margem de Lucro (%)', formula: '(Lucro Operacional ÷ Faturamento Bruto) × 100', description: 'Rentabilidade percentual média obtida com este cliente.' }} />
                   </div>
                 )}
 

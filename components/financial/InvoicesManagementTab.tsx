@@ -11,6 +11,7 @@ import type {
 import { filterVisibleUsers } from '../../auth';
 import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { 
   financialInvoiceService,
   subscribeToFinancialInvoices,
@@ -1322,9 +1323,20 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
       {/* Top Banner / KPIs Header */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* KPI 1: Total Geral */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+          <CalcInfoTooltip
+            title="Total em NFs / Faturas"
+            formula="Σ Valor Total de Todas as Notas Fiscais e Faturas Filtradas"
+            placement="top-left"
+            items={[
+              { label: `Pendentes (${pendingInvoices.length})`, value: formatCurrency(totalPending), sign: '+', highlight: 'amber' },
+              { label: `Pagas (${paidInvoices.length})`, value: formatCurrency(totalPaid), sign: '+', highlight: 'emerald' },
+              { label: `Total Geral (${filteredInvoices.length})`, value: formatCurrency(totalAmount), sign: '=', highlight: 'cyan' },
+            ]}
+            description="Volume financeiro total das notas fiscais e faturas de despesas exibidas nos filtros ativos."
+          />
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
               <FileText className="w-3.5 h-3.5 text-blue-500" />
               Total em NFs / Faturas ({filteredInvoices.length})
             </span>
@@ -1341,9 +1353,19 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
         </div>
 
         {/* KPI 2: A Pagar (Pendente) */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+          <CalcInfoTooltip
+            title="A Pagar / Pendente (NFs)"
+            formula="Σ Notas Fiscais Filtradas Ainda Não Quitadas"
+            placement="top-left"
+            items={[
+              { label: 'Qtd. NFs Pendentes', value: `${pendingInvoices.length} nota(s)`, sign: 'info', highlight: 'amber' },
+              { label: 'Total Pendente', value: formatCurrency(totalPending), sign: '=', highlight: 'amber' },
+            ]}
+            description="Soma de todas as notas fiscais e faturas filtradas com status pendente de pagamento."
+          />
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
               <Clock className="w-3.5 h-3.5 text-amber-500" />
               A Pagar / Pendente ({pendingInvoices.length})
             </span>
@@ -1360,9 +1382,19 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
         </div>
 
         {/* KPI 3: Pago */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+          <CalcInfoTooltip
+            title="Total Pago (NFs)"
+            formula="Σ Notas Fiscais Filtradas com Status = Pago"
+            placement="top-left"
+            items={[
+              { label: 'Qtd. NFs Pagas', value: `${paidInvoices.length} nota(s)`, sign: 'info', highlight: 'emerald' },
+              { label: 'Total Pago', value: formatCurrency(totalPaid), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Total efetivamente liquidado dentre as notas fiscais e faturas filtradas."
+          />
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
               Total Pago ({paidInvoices.length})
             </span>
@@ -1379,9 +1411,19 @@ export const InvoicesManagementTab: React.FC<InvoicesManagementTabProps> = ({
         </div>
 
         {/* KPI 4: Vencidos / Atrasados */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+          <CalcInfoTooltip
+            title="NFs / Faturas Vencidas"
+            formula="Σ Notas Fiscais Não Pagas com Vencimento < Hoje"
+            placement="top-left"
+            items={[
+              { label: 'Qtd. Vencidas', value: `${overdueInvoices.length} nota(s)`, sign: 'info', highlight: 'rose' },
+              { label: 'Total Vencido', value: formatCurrency(totalOverdue), sign: '=', highlight: 'rose' },
+            ]}
+            description="Notas fiscais e faturas em aberto cuja data de vencimento já foi ultrapassada."
+          />
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
               <AlertCircle className="w-3.5 h-3.5 text-rose-500" />
               Vencidas ({overdueInvoices.length})
             </span>

@@ -3,6 +3,7 @@ import type { StayRecord } from '../../utils/toolStorage';
 import type { Shipment } from '../../types';
 import { DollarSign, TrendingUp, TrendingDown, Scale, FileText, CheckCircle } from 'lucide-react';
 import { findShipmentForStay, getStayEffectiveDate } from '../../utils';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 
 interface StayFinancialReportProps {
   stays: StayRecord[];
@@ -34,8 +35,19 @@ const StayFinancialReport: React.FC<StayFinancialReportProps> = ({ stays, shipme
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-gradient-to-br from-indigo-600 to-blue-700 p-5 rounded-2xl text-white shadow-lg shadow-indigo-200 dark:shadow-none">
-          <p className="text-[10px] uppercase font-bold opacity-80 mb-1 tracking-wider">Receita Total (Aprovado)</p>
+        <div className="relative bg-gradient-to-br from-indigo-600 to-blue-700 p-5 rounded-2xl text-white shadow-lg shadow-indigo-200 dark:shadow-none">
+          <CalcInfoTooltip
+            title="Receita Total de Estadias (Aprovado)"
+            formula="Σ Valor Aprovado pelo Cliente em Todas as Estadias do Período"
+            placement="top-right"
+            tone="dark"
+            items={[
+              { label: 'Total Solicitado', value: formatCurrency(stats.totalRequested), sign: 'info', highlight: 'slate' },
+              { label: 'Total Aprovado (Receita)', value: formatCurrency(stats.totalApproved), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Soma dos valores de estadia efetivamente aprovados para cobrança do cliente dentro do período filtrado."
+          />
+          <p className="text-[10px] uppercase font-bold opacity-80 mb-1 tracking-wider pr-6">Receita Total (Aprovado)</p>
           <h3 className="text-2xl font-black">{formatCurrency(stats.totalApproved)}</h3>
           <div className="mt-2 flex items-center gap-2 text-xs opacity-90">
             <DollarSign className="w-3 h-3" />
@@ -43,8 +55,18 @@ const StayFinancialReport: React.FC<StayFinancialReportProps> = ({ stays, shipme
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm">
-          <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 tracking-wider">Custo Total (Pago Motorista)</p>
+        <div className="relative bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm">
+          <CalcInfoTooltip
+            title="Custo Total de Estadias (Pago Motorista)"
+            formula="Σ Valor Repassado / Pago ao Motorista nas Estadias Filtradas"
+            placement="top-right"
+            items={[
+              { label: 'Qtd. de Estadias', value: `${stats.count} registro(s)`, sign: 'info', highlight: 'slate' },
+              { label: 'Total Pago Motorista', value: formatCurrency(stats.totalPaid), sign: '=', highlight: 'rose' },
+            ]}
+            description="Soma de todos os valores pagos aos motoristas a título de estadia no período selecionado."
+          />
+          <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 tracking-wider pr-6">Custo Total (Pago Motorista)</p>
           <h3 className="text-2xl font-black text-slate-900 dark:text-white">{formatCurrency(stats.totalPaid)}</h3>
           <div className="mt-2 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
             <TrendingDown className="w-3 h-3 text-red-500" />
@@ -52,8 +74,19 @@ const StayFinancialReport: React.FC<StayFinancialReportProps> = ({ stays, shipme
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm">
-          <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 tracking-wider">Lucro das Estadias</p>
+        <div className="relative bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm">
+          <CalcInfoTooltip
+            title="Lucro das Estadias"
+            formula="Receita Aprovada − Custo Pago ao Motorista | Margem = (Lucro ÷ Aprovado) × 100"
+            placement="top-right"
+            items={[
+              { label: 'Receita Aprovada', value: formatCurrency(stats.totalApproved), sign: '+', highlight: 'cyan' },
+              { label: 'Pago ao Motorista', value: formatCurrency(stats.totalPaid), sign: '-', highlight: 'rose' },
+              { label: `Lucro (${stats.marginPercent.toFixed(1)}%)`, value: formatCurrency(stats.totalProfit), sign: '=', highlight: stats.totalProfit >= 0 ? 'emerald' : 'rose' },
+            ]}
+            description="Margem líquida retida pela empresa na negociação de estadias do período."
+          />
+          <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 tracking-wider pr-6">Lucro das Estadias</p>
           <h3 className={`text-2xl font-black ${stats.totalProfit >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-red-500 dark:text-red-400'}`}>
             {formatCurrency(stats.totalProfit)}
           </h3>
@@ -63,9 +96,20 @@ const StayFinancialReport: React.FC<StayFinancialReportProps> = ({ stays, shipme
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex items-center justify-between">
+        <div className="relative bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex items-center justify-between">
+          <CalcInfoTooltip
+            title="Média de Lucro por Estadia"
+            formula="Lucro Total das Estadias ÷ Quantidade de Estadias"
+            placement="top-left"
+            items={[
+              { label: 'Lucro Total', value: formatCurrency(stats.totalProfit), sign: 'info', highlight: 'emerald' },
+              { label: 'Qtd. Estadias', value: `${stats.count}`, sign: 'info', highlight: 'slate' },
+              { label: 'Média / Estadia', value: formatCurrency(stats.count > 0 ? stats.totalProfit / stats.count : 0), sign: '=', highlight: 'indigo' },
+            ]}
+            description="Lucro médio unitário gerado por cada registro de estadia no período."
+          />
           <div>
-            <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 tracking-wider">Média por Estadia</p>
+            <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 tracking-wider pl-6">Média por Estadia</p>
             <h3 className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
               {formatCurrency(stats.count > 0 ? stats.totalProfit / stats.count : 0)}
             </h3>

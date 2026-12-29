@@ -6,6 +6,7 @@ import { DollarSignIcon } from '../icons/DollarSignIcon';
 import { PackageIcon } from '../icons/PackageIcon';
 import { UsersIcon } from '../icons/UsersIcon';
 import { hasCteAttached, COMMISSION_ELIGIBLE_STATUSES, isShipmentEligibleForCommission } from '../../utils';
+import { CalcInfoTooltip, type CalcInfoTooltipProps } from '../common/CalcInfoTooltip';
 
 interface ExternalSalespersonReportProps {
   shipments: Shipment[];
@@ -21,17 +22,18 @@ interface ExternalSalespersonStats {
   cargoCount: number;
 }
 
-const StatCard: React.FC<{ title: string, value: string | number, icon: React.ReactElement, formatAsCurrency?: boolean }> = ({ title, value, icon, formatAsCurrency=false }) => {
+const StatCard: React.FC<{ title: string; value: string | number; icon: React.ReactElement; formatAsCurrency?: boolean; calcInfo?: Omit<CalcInfoTooltipProps, 'placement'> }> = ({ title, value, icon, formatAsCurrency=false, calcInfo }) => {
     const displayValue = formatAsCurrency && typeof value === 'number'
         ? value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
         : value;
 
     return (
-        <div className="flex items-center p-4 bg-gray-50 dark:bg-gray-700/60 rounded-xl shadow-xs border border-gray-100 dark:border-gray-600/50">
+        <div className="relative flex items-center p-4 bg-gray-50 dark:bg-gray-700/60 rounded-xl shadow-xs border border-gray-100 dark:border-gray-600/50">
+            {calcInfo && <CalcInfoTooltip placement="top-right" {...calcInfo} />}
             <div className="p-2 bg-white dark:bg-gray-800 rounded-xl shadow-xs border border-gray-100 dark:border-gray-700/50 flex-shrink-0">
                 {icon}
             </div>
-            <div className="ml-3 min-w-0 flex-1">
+            <div className="ml-3 min-w-0 flex-1 pr-5">
                 <p className="text-xs font-semibold text-gray-500 dark:text-gray-300 truncate">{title}</p>
                 <p className="text-lg font-black text-gray-900 dark:text-white truncate">{displayValue}</p>
             </div>
@@ -106,16 +108,37 @@ const ExternalSalespersonReport: React.FC<ExternalSalespersonReportProps> = ({ s
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-primary/5 dark:bg-primary/10 p-4 rounded-lg border border-primary/20">
-              <p className="text-xs font-bold text-primary dark:text-blue-400 uppercase tracking-wider mb-1">Total em Comissões</p>
+          <div className="relative bg-primary/5 dark:bg-primary/10 p-4 rounded-lg border border-primary/20">
+              <CalcInfoTooltip
+                title="Total em Comissões (Vendedores Externos)"
+                formula="Σ (Tonelagem do Embarque × Taxa R$/ton do Vendedor)"
+                placement="top-right"
+                items={[{ label: 'Total a Pagar', value: totals.commission.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '=', highlight: 'emerald' }]}
+                description="Considera apenas embarques em status elegível com CT-e anexado cujas cargas ou clientes possuem vendedor externo com taxa/ton > 0."
+              />
+              <p className="text-xs font-bold text-primary dark:text-blue-400 uppercase tracking-wider mb-1 pr-6">Total em Comissões</p>
               <p className="text-2xl font-black text-gray-900 dark:text-white">{totals.commission.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</p>
           </div>
-          <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
-              <p className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Volume Total Carregado</p>
+          <div className="relative bg-gray-50 dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
+              <CalcInfoTooltip
+                title="Volume Total Carregado"
+                formula="Σ Tonelagem dos Embarques Elegíveis com CT-e Anexado"
+                placement="top-right"
+                items={[{ label: 'Volume Total', value: `${totals.tonnage.toLocaleString('pt-BR')} ton`, sign: '=', highlight: 'cyan' }]}
+                description="Soma da tonelagem embarcada que serviu de base para o cálculo das comissões dos vendedores externos."
+              />
+              <p className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1 pr-6">Volume Total Carregado</p>
               <p className="text-2xl font-black text-gray-900 dark:text-white">{totals.tonnage.toLocaleString('pt-BR')} <span className="text-sm font-normal">ton</span></p>
           </div>
-          <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
-              <p className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Total de Vendedores</p>
+          <div className="relative bg-gray-50 dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700">
+              <CalcInfoTooltip
+                title="Total de Vendedores"
+                formula="Contagem Distinta de Vendedores com Comissão > R$ 0,00 no Período"
+                placement="top-right"
+                items={[{ label: 'Vendedores Ativos', value: `${totals.people}`, sign: '=', highlight: 'indigo' }]}
+                description="Quantidade de vendedores externos distintos com embarques elegíveis no período filtrado."
+              />
+              <p className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1 pr-6">Total de Vendedores</p>
               <p className="text-2xl font-black text-gray-900 dark:text-white">{totals.people}</p>
           </div>
       </div>
@@ -137,21 +160,25 @@ const ExternalSalespersonReport: React.FC<ExternalSalespersonReportProps> = ({ s
                     value={stats.totalCommission} 
                     icon={<DollarSignIcon className="w-6 h-6 text-green-500"/>} 
                     formatAsCurrency 
+                    calcInfo={{ title: `Comissão — ${stats.name}`, formula: 'Σ (Tonelagem × Comissão R$/ton)', description: 'Comissão acumulada sobre os embarques elegíveis com CT-e deste vendedor.' }}
                 />
                 <StatCard 
                     title="Volume Carregado" 
                     value={`${stats.totalTonnage.toLocaleString('pt-BR')} ton`} 
                     icon={<PackageIcon className="w-6 h-6 text-blue-500"/>} 
+                    calcInfo={{ title: 'Volume Carregado', formula: 'Σ Tonelagem dos Embarques Elegíveis', description: 'Soma das toneladas carregadas nos embarques vinculados a este vendedor.' }}
                 />
                 <StatCard 
                     title="Embarques" 
                     value={stats.shipmentCount} 
                     icon={<PackageIcon className="w-6 h-6 text-gray-400"/>} 
+                    calcInfo={{ title: 'Embarques Comissionados', formula: 'Contagem de Embarques Elegíveis c/ CT-e', description: 'Quantidade de viagens comissionadas para este vendedor no período.' }}
                 />
                 <StatCard 
                     title="Cargas Atendidas" 
                     value={stats.cargoCount} 
                     icon={<UsersIcon className="w-6 h-6 text-gray-400"/>} 
+                    calcInfo={{ title: 'Cargas Atendidas', formula: 'Contagem de IDs de Carga Únicos Vinculados', description: 'Número de cargas distintas operadas para este vendedor no período.' }}
                 />
               </div>
             </div>

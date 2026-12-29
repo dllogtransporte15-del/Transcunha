@@ -1,19 +1,28 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   X, Landmark, Calendar, DollarSign, Barcode, FileText, 
-  Upload, Trash2, Check, AlertCircle, Loader2, ExternalLink, Paperclip, Plus
+  Upload, Trash2, Check, AlertCircle, Loader2, ExternalLink, Paperclip, Plus, Layers
 } from 'lucide-react';
-import type { FinancialTransaction, FinancialTransactionAttachment, TaxType, User } from '../../types';
+import type { FinancialTransaction, FinancialTransactionAttachment, TaxInstallment, TaxType, User } from '../../types';
 import { FinancialCategoryType, FinancialTransactionStatus } from '../../types';
 import { uploadInvoiceAttachmentToStorage } from '../../services/financialInvoiceService';
 import { openDocumentInNewTab } from '../../utils/documentViewer';
+import { BRAZILIAN_TAX_UFS, detectTaxUfFromFields } from '../../utils/taxInvoiceParser';
+import { formatBrl } from '../../utils/financialCalculations';
 
 interface TaxManualModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (taxData: Partial<FinancialTransaction>, file?: File) => Promise<void>;
+  onSave: (
+    taxData: Partial<FinancialTransaction>,
+    file?: File,
+    options?: { linkAttachmentsToInstallmentId?: string }
+  ) => Promise<void>;
   initialData?: FinancialTransaction | null;
   currentUser?: User | null;
+  taxInstallments?: TaxInstallment[];
+  onOpenInstallmentDetails?: (installmentId: string) => void;
 }
 
 interface TaxPreset {
@@ -89,11 +98,14 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
   onClose,
   onSave,
   initialData,
-  currentUser
+  currentUser,
+  taxInstallments = [],
+  onOpenInstallmentDetails,
 }) => {
   const isEditing = Boolean(initialData && initialData.id);
 
   const [taxType, setTaxType] = useState<TaxType>('PIS_COFINS');
+  const [taxUf, setTaxUf] = useState<string>('');
   const [description, setDescription] = useState('');
   const [beneficiary, setBeneficiary] = useState('');
   const [documentNumber, setDocumentNumber] = useState('');
@@ -108,6 +120,9 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState<FinancialTransactionStatus>(FinancialTransactionStatus.Pendente);
   const [paymentDate, setPaymentDate] = useState('');
+  const [settledByInstallmentId, setSettledByInstallmentId] = useState('');
+  const [settledByInstallmentProtocol, setSettledByInstallmentProtocol] = useState('');
+  const [linkPdfsToInstallment, setLinkPdfsToInstallment] = useState(true);
 
   // Múltiplos Boletos / Documentos anexados
   const [existingAttachments, setExistingAttachments] = useState<FinancialTransactionAttachment[]>([]);
@@ -122,6 +137,16 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
     if (isOpen) {
       if (initialData) {
         setTaxType(initialData.taxType || 'OUTROS');
+        setTaxUf(
+          detectTaxUfFromFields({
+            taxUf: initialData.taxUf,
+            description: initialData.description,
+            beneficiary: initialData.supplierOrClientName,
+            notes: initialData.notes,
+            documentNumber: initialData.documentNumber,
+            attachmentName: initialData.attachmentName,
+          })
+        );
         setDescription(initialData.description || '');
         setBeneficiary(initialData.supplierOrClientName || '');
         setDocumentNumber(initialData.documentNumber || '');
@@ -141,6 +166,9 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         setNotes(initialData.notes || '');
         setStatus(initialData.status || FinancialTransactionStatus.Pendente);
         setPaymentDate(initialData.paymentDate || '');
+        setSettledByInstallmentId(initialData.settledByInstallmentId || '');
+        setSettledByInstallmentProtocol(initialData.settledByInstallmentProtocol || '');
+        setLinkPdfsToInstallment(true);
 
         // Hidrata múltiplos boletos salvos (mantendo compatibilidade com attachmentUrl único legado)
         const savedList: FinancialTransactionAttachment[] = [];
@@ -169,6 +197,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
       } else {
         const todayStr = new Date().toISOString().split('T')[0];
         setTaxType('PIS_COFINS');
+        setTaxUf('');
         setDescription(TAX_PRESETS.PIS_COFINS.defaultDescription);
         setBeneficiary(TAX_PRESETS.PIS_COFINS.defaultBeneficiary);
         setDocumentNumber('');
@@ -183,6 +212,9 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         setNotes('');
         setStatus(FinancialTransactionStatus.Pendente);
         setPaymentDate('');
+        setSettledByInstallmentId('');
+        setSettledByInstallmentProtocol('');
+        setLinkPdfsToInstallment(true);
         setExistingAttachments([]);
         setPendingFiles([]);
       }
@@ -190,7 +222,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
     }
   }, [isOpen, initialData]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   // Troca de tipo de tributo: auto-preenche padrões se campos estiverem vazios ou forem os padrões anteriores
   const handleTaxTypeChange = (newType: TaxType) => {
@@ -298,6 +330,14 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
       const fVal = parseFloat(fineAmount.replace(',', '.')) || undefined;
       const iVal = parseFloat(interestAmount.replace(',', '.')) || undefined;
 
+      const isParceladoStatus = status === FinancialTransactionStatus.Parcelado;
+      const selectedAgreement = isParceladoStatus && settledByInstallmentId
+        ? taxInstallments.find(inst => inst.id === settledByInstallmentId)
+        : undefined;
+      const resolvedSettledProtocol = isParceladoStatus
+        ? (selectedAgreement?.protocolNumber || settledByInstallmentProtocol.trim() || undefined)
+        : undefined;
+
       const payload: Partial<FinancialTransaction> = {
         type: 'payable',
         description: description.trim(),
@@ -310,6 +350,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         documentNumber: documentNumber.trim() || undefined,
         supplierOrClientName: beneficiary.trim() || TAX_PRESETS[taxType].defaultBeneficiary,
         taxType,
+        taxUf: taxUf.trim().toUpperCase() || undefined,
         taxCode: taxCode.trim() || undefined,
         taxPeriod: taxPeriod.trim() || undefined,
         taxPrincipalAmount: pVal,
@@ -320,9 +361,17 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
         attachmentUrl: primaryAttachment?.url,
         attachmentName: primaryAttachment?.name,
         attachments: finalAttachments,
+        settledByInstallmentId: isParceladoStatus ? (settledByInstallmentId || undefined) : undefined,
+        settledByInstallmentProtocol: resolvedSettledProtocol,
       };
 
-      await onSave(payload, pendingFiles[0] || undefined);
+      await onSave(
+        payload,
+        pendingFiles[0] || undefined,
+        isParceladoStatus && linkPdfsToInstallment && settledByInstallmentId && finalAttachments.length > 0
+          ? { linkAttachmentsToInstallmentId: settledByInstallmentId }
+          : undefined
+      );
       onClose();
     } catch (err: any) {
       console.error('[TaxManualModal] Erro ao salvar guia:', err);
@@ -334,9 +383,17 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
 
   const totalBoletosCount = existingAttachments.length + pendingFiles.length;
 
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-[880px] max-h-[95vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto"
+      onClick={() => {
+        if (!isSubmitting) onClose();
+      }}
+    >
+      <div
+        className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-[880px] max-h-[95vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Cabeçalho */}
         <div className="flex items-center justify-between px-7 py-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
@@ -436,8 +493,8 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
             </div>
           </div>
 
-          {/* Linha 2: Vencimento, Código do Tributo, Período de Apuração e Nº Documento */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 items-end">
+          {/* Linha 2: Vencimento, UF, Código do Tributo, Período de Apuração e Nº Documento */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-end">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1 whitespace-nowrap">
                 <Calendar className="w-3.5 h-3.5 text-purple-500 shrink-0" />
@@ -448,8 +505,26 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 required
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-bold"
+                className="w-full px-3 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-bold"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 whitespace-nowrap">
+                UF (Estado)
+              </label>
+              <select
+                value={taxUf}
+                onChange={(e) => setTaxUf(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-bold cursor-pointer"
+              >
+                <option value="">Federal / Sem UF</option>
+                {BRAZILIAN_TAX_UFS.map(uf => (
+                  <option key={uf} value={uf}>
+                    {uf}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -461,7 +536,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 value={taxCode}
                 onChange={(e) => setTaxCode(e.target.value)}
                 placeholder="Ex: 5856"
-                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                className="w-full px-3 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
               />
             </div>
 
@@ -474,7 +549,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 value={taxPeriod}
                 onChange={(e) => setTaxPeriod(e.target.value)}
                 placeholder="Ex: 03/2026"
-                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                className="w-full px-3 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
               />
             </div>
 
@@ -487,7 +562,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 value={documentNumber}
                 onChange={(e) => setDocumentNumber(e.target.value)}
                 placeholder="Ex: DARF-9812"
-                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
+                className="w-full px-3 py-2.5 rounded-xl text-xs sm:text-sm border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 font-mono"
               />
             </div>
           </div>
@@ -733,11 +808,14 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as FinancialTransactionStatus)}
-                className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none cursor-pointer"
+                className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none cursor-pointer font-semibold"
               >
                 <option value={FinancialTransactionStatus.Pendente}>Pendente (A recolher)</option>
                 <option value={FinancialTransactionStatus.Pago}>Pago (Já quitado)</option>
                 <option value={FinancialTransactionStatus.Atrasado}>Atrasado (Vencido)</option>
+                <option value={FinancialTransactionStatus.Parcelado}>
+                  Parcelada / Agregada a Parcelamento
+                </option>
               </select>
             </div>
 
@@ -754,7 +832,100 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
                 />
               </div>
             )}
+
+            {status === FinancialTransactionStatus.Parcelado && (
+              <div>
+                <label className="block text-xs font-bold text-violet-700 dark:text-violet-300 mb-1 flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Protocolo do Acordo de Parcelamento (Opcional)</span>
+                </label>
+                <select
+                  value={settledByInstallmentId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSettledByInstallmentId(nextId);
+                    const found = taxInstallments.find(i => i.id === nextId);
+                    setSettledByInstallmentProtocol(found ? found.protocolNumber : '');
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-xs border border-violet-300 dark:border-violet-700 bg-violet-50/70 dark:bg-violet-950/40 text-violet-900 dark:text-violet-100 outline-none cursor-pointer font-semibold"
+                >
+                  <option value="" className="bg-white dark:bg-slate-900">
+                    — Selecionar acordo em Parcelamentos Ativos —
+                  </option>
+                  {taxInstallments.map(inst => (
+                    <option key={inst.id} value={inst.id} className="bg-white dark:bg-slate-900">
+                      [{inst.category}] {inst.protocolNumber} • {formatBrl(inst.monthlyForecastAmount)}/mês ({inst.paidInstallments}/{inst.totalInstallments})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
+
+          {status === FinancialTransactionStatus.Parcelado && (
+            <div className="p-3.5 rounded-2xl bg-violet-50/80 dark:bg-violet-950/35 border border-violet-200 dark:border-violet-800/70 space-y-2.5 text-xs">
+              <div className="flex items-start gap-2.5 text-violet-900 dark:text-violet-200">
+                <Layers className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 mt-0.5" />
+                <div className="space-y-1 flex-1">
+                  <p className="font-bold">
+                    Baixada p/ Acordo de Parcelamento — Sem Duplicidade no Financeiro
+                  </p>
+                  <p className="text-[11px] text-violet-700 dark:text-violet-300 leading-relaxed">
+                    Esta guia sairá automaticamente de <strong>Contas em Atraso</strong>, <strong>Impostos a Pagar</strong> e <strong>A Pagar</strong>, evitando duplicar o débito já contabilizado em <strong>Parcelamentos Ativos</strong>.
+                  </p>
+                </div>
+              </div>
+
+              {!settledByInstallmentId && (
+                <div>
+                  <label className="block text-[11px] font-bold text-violet-800 dark:text-violet-300 mb-1">
+                    Ou informe manualmente o nº do protocolo (opcional):
+                  </label>
+                  <input
+                    type="text"
+                    value={settledByInstallmentProtocol}
+                    onChange={(e) => setSettledByInstallmentProtocol(e.target.value)}
+                    placeholder="Ex.: 13.0699853800-10"
+                    className="w-full px-3 py-1.5 rounded-xl text-xs font-mono border border-violet-300 dark:border-violet-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-violet-500"
+                  />
+                </div>
+              )}
+
+              {settledByInstallmentId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-violet-200/80 dark:border-violet-800/60">
+                  {totalBoletosCount > 0 ? (
+                    <label className="inline-flex items-center gap-2 text-[11.5px] font-semibold text-violet-900 dark:text-violet-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={linkPdfsToInstallment}
+                        onChange={(e) => setLinkPdfsToInstallment(e.target.checked)}
+                        className="w-4 h-4 rounded border-violet-400 text-violet-600 focus:ring-violet-500 cursor-pointer"
+                      />
+                      <span>
+                        Anexar automaticamente os {totalBoletosCount} PDF(s) desta guia nos{' '}
+                        <strong>Anexos de Origem</strong> do acordo selecionado
+                      </span>
+                    </label>
+                  ) : (
+                    <span className="text-[11px] text-violet-700/80 dark:text-violet-300/80">
+                      Dica: anexe um boleto PDF acima para vinculá-lo também aos Anexos de Origem deste acordo.
+                    </span>
+                  )}
+
+                  {onOpenInstallmentDetails && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenInstallmentDetails(settledByInstallmentId)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-600 hover:bg-violet-700 text-white shadow-2xs transition-colors cursor-pointer shrink-0"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Ver Acordo / Anexos</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -799,6 +970,7 @@ export const TaxManualModal: React.FC<TaxManualModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

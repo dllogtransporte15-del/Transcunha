@@ -3,7 +3,7 @@ import {
   X, Upload, FileText, CheckCircle2, AlertCircle, Loader2, 
   Trash2, Copy, Check, Receipt, Calendar, DollarSign, Barcode, Landmark, ShieldCheck, FileSpreadsheet
 } from 'lucide-react';
-import { extractDataFromTaxInvoiceFile, type ExtractedTaxData } from '../../utils/taxInvoiceParser';
+import { BRAZILIAN_TAX_UFS, extractDataFromTaxInvoiceFile, type ExtractedTaxData } from '../../utils/taxInvoiceParser';
 import { uploadInvoiceAttachmentToStorage } from '../../services/financialInvoiceService';
 import type { FinancialTransaction, TaxInstallment, TaxType, User } from '../../types';
 import type { TaxInstallmentApplyResult } from '../../services/taxTransactionService';
@@ -16,16 +16,21 @@ export interface TaxImportItem {
   errorMessage?: string;
   taxType: TaxType;
   taxTypeName: string;
+  taxUf?: string;
   taxCode?: string;
   documentNumber?: string;
   period?: string;
   dueDate?: string;
+  originalAmount?: number;
   principalAmount?: number;
   fineAmount?: number;
   interestAmount?: number;
   totalAmount: number;
   barcode?: string;
   beneficiary?: string;
+  installmentId?: string;
+  installmentProtocol?: string;
+  installmentNumber?: number;
   description: string;
   notes?: string;
 }
@@ -131,6 +136,33 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
     for (const item of newItems) {
       try {
         const extracted = await extractDataFromTaxInvoiceFile(item.file);
+        const extractedOrig = extracted.originalAmount || extracted.principalAmount;
+        const extractedCat = extracted.taxType === 'ICMS' ? 'ICMS' : 'FEDERAL';
+
+        // Tenta auto-vincular ao parcelamento ativo pelo protocolo ou pelo Valor Original da parcela (± R$ 0,20)
+        let matchedInst: TaxInstallment | undefined;
+        if (existingInstallments && existingInstallments.length > 0) {
+          if (extracted.installmentProtocol) {
+            const normP = extracted.installmentProtocol.replace(/\D/g, '');
+            matchedInst = existingInstallments.find(
+              inst =>
+                inst.protocolNumber.replace(/\D/g, '') === normP ||
+                (inst.shortCode && normP.endsWith(inst.shortCode.replace(/\D/g, '')))
+            );
+          }
+          if (!matchedInst && extractedOrig && extractedOrig > 0) {
+            const byOrig = existingInstallments.filter(
+              inst =>
+                inst.category === extractedCat &&
+                inst.originalInstallmentAmount > 0 &&
+                Math.abs(inst.originalInstallmentAmount - extractedOrig) <= 0.2
+            );
+            if (byOrig.length === 1) {
+              matchedInst = byOrig[0];
+            }
+          }
+        }
+
         setItems(current =>
           current.map(c => {
             if (c.id !== item.id) return c;
@@ -139,16 +171,21 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
               status: 'ready',
               taxType: extracted.taxType,
               taxTypeName: extracted.taxTypeName,
+              taxUf: extracted.taxUf,
               taxCode: extracted.taxCode,
               documentNumber: extracted.documentNumber,
               period: extracted.period,
               dueDate: extracted.dueDate || new Date().toISOString().split('T')[0],
-              principalAmount: extracted.principalAmount,
+              originalAmount: extractedOrig,
+              principalAmount: extractedOrig,
               fineAmount: extracted.fineAmount,
               interestAmount: extracted.interestAmount,
               totalAmount: extracted.totalAmount || 0,
               barcode: extracted.barcode,
               beneficiary: extracted.beneficiary || 'Governo / Receita',
+              installmentId: matchedInst?.id,
+              installmentProtocol: matchedInst?.protocolNumber || extracted.installmentProtocol,
+              installmentNumber: extracted.installmentNumber,
               description: extracted.description || extracted.taxTypeName,
               notes: extracted.notes
             };
@@ -362,6 +399,11 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
                               Cód: {item.taxCode}
                             </span>
                           )}
+                          {item.taxUf && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-black bg-cyan-100 text-cyan-800 dark:bg-cyan-950/70 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-700">
+                              UF: {item.taxUf}
+                            </span>
+                          )}
                           {item.period && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                               <Calendar className="w-3 h-3 text-indigo-500" />
@@ -426,7 +468,7 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
                         </div>
 
                         {/* Descrição */}
-                        <div className="col-span-1 sm:col-span-2">
+                        <div className="col-span-1">
                           <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                             Descrição do Lançamento
                           </label>
@@ -437,6 +479,25 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
                             className="w-full text-xs font-medium px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
                             placeholder="Descrição"
                           />
+                        </div>
+
+                        {/* UF (Estado) */}
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                            UF (Estado)
+                          </label>
+                          <select
+                            value={item.taxUf || ''}
+                            onChange={e => handleUpdateItem(item.id, { taxUf: e.target.value || undefined })}
+                            className="w-full text-xs font-bold px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                          >
+                            <option value="">Federal / Sem UF</option>
+                            {BRAZILIAN_TAX_UFS.map(uf => (
+                              <option key={uf} value={uf}>
+                                {uf}
+                              </option>
+                            ))}
+                          </select>
                         </div>
 
                         {/* Mês de Competência / Período de Apuração (PA) */}
@@ -467,7 +528,7 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
                         </div>
 
                         {/* Número da Guia / DARF / DARE */}
-                        <div className="col-span-1 sm:col-span-2">
+                        <div className="col-span-1">
                           <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
                             Nº da Guia / Documento
                           </label>
@@ -480,30 +541,60 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
                           />
                         </div>
 
-                        {/* Valor Principal */}
+                        {/* Vínculo Opcional com Parcelamento Ativo */}
+                        <div className="col-span-1">
+                          <label className="block text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 mb-1">
+                            Vincular Parcelamento (Opcional)
+                          </label>
+                          <select
+                            value={item.installmentId || ''}
+                            onChange={e => {
+                              const selectedId = e.target.value || undefined;
+                              const inst = existingInstallments.find(i => i.id === selectedId);
+                              handleUpdateItem(item.id, {
+                                installmentId: selectedId,
+                                installmentProtocol: inst?.protocolNumber,
+                              });
+                            }}
+                            className="w-full text-xs font-medium px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/30 text-slate-900 dark:text-white"
+                          >
+                            <option value="">Guia Avulsa (Sem Parcelamento)</option>
+                            {existingInstallments.map(inst => (
+                              <option key={inst.id} value={inst.id}>
+                                [{inst.category}] {inst.shortCode || inst.protocolNumber}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Valor Original da Parcela (sem multa/juros/honorários) */}
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                            Principal (R$)
+                          <label className="block text-[11px] font-bold text-cyan-700 dark:text-cyan-300 mb-1" title="Valor Principal / Valor do ICMS / Valores a pagar com reduções legais (sem multa, juros ou honorários)">
+                            Valor Original (s/ juros R$)
                           </label>
                           <input
                             type="number"
                             step="0.01"
-                            value={item.principalAmount || ''}
+                            value={item.originalAmount ?? item.principalAmount ?? ''}
                             onChange={e => {
                               const val = parseFloat(e.target.value) || 0;
-                              handleUpdateItem(item.id, { 
+                              handleUpdateItem(item.id, {
+                                originalAmount: val,
                                 principalAmount: val,
-                                totalAmount: Number((val + (item.fineAmount || 0) + (item.interestAmount || 0)).toFixed(2))
+                                totalAmount: item.totalAmount > 0 && (item.fineAmount || item.interestAmount)
+                                  ? Number((val + (item.fineAmount || 0) + (item.interestAmount || 0)).toFixed(2))
+                                  : (item.totalAmount || val)
                               });
                             }}
-                            className="w-full text-xs font-mono px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                            className="w-full text-xs font-mono font-bold px-2.5 py-1.5 rounded-xl border border-cyan-300 dark:border-cyan-700 bg-cyan-50/40 dark:bg-cyan-950/30 text-cyan-900 dark:text-cyan-200"
+                            placeholder="Ex: 15097.24"
                           />
                         </div>
 
-                        {/* Multa / Juros */}
+                        {/* Multa / Juros / Honorários */}
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                            Multa/Juros (R$)
+                            Multa/Juros/Hon. (R$)
                           </label>
                           <input
                             type="number"
@@ -511,19 +602,21 @@ export const TaxInvoiceImportModal: React.FC<TaxInvoiceImportModalProps> = ({
                             value={(item.fineAmount || 0) + (item.interestAmount || 0) || ''}
                             onChange={e => {
                               const val = parseFloat(e.target.value) || 0;
+                              const baseOrig = item.originalAmount ?? item.principalAmount ?? 0;
                               handleUpdateItem(item.id, { 
                                 fineAmount: val,
-                                totalAmount: Number(((item.principalAmount || 0) + val).toFixed(2))
+                                interestAmount: 0,
+                                totalAmount: baseOrig > 0 ? Number((baseOrig + val).toFixed(2)) : item.totalAmount
                               });
                             }}
                             className="w-full text-xs font-mono px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
                           />
                         </div>
 
-                        {/* Valor Total a Pagar */}
+                        {/* Valor Total Atualizado a Pagar */}
                         <div className="col-span-1 sm:col-span-2">
                           <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                            Valor Total a Pagar (R$) *
+                            Valor Atualizado a Pagar (R$) *
                           </label>
                           <input
                             type="number"

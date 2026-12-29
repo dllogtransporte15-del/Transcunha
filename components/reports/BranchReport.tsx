@@ -6,6 +6,7 @@ import { Building2, TrendingUp, TrendingDown, DollarSign, Package } from 'lucide
 import type { StayRecord } from '../../utils/toolStorage';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { getShipmentCte, isCteApplicableForStatus, isStayForShipment } from '../../utils';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 
 interface BranchReportProps {
   shipments: Shipment[];
@@ -99,8 +100,20 @@ const BranchReport: React.FC<BranchReportProps> = ({ shipments, cargos, branches
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div className="bg-gradient-to-br from-primary to-blue-700 p-5 rounded-2xl text-white shadow-lg shadow-primary/20">
-          <p className="text-[10px] uppercase font-bold opacity-80 mb-1">Lucro Total Período</p>
+        <div className="relative bg-gradient-to-br from-primary to-blue-700 p-5 rounded-2xl text-white shadow-lg shadow-primary/20">
+          <CalcInfoTooltip
+            title="Lucro Total do Período (Filiais)"
+            formula="Σ (Lucro Líquido do Embarque + Margem Líquida de Estadias) de Todas as Filiais"
+            placement="top-right"
+            tone="dark"
+            items={[
+              { label: 'Faturamento Bruto', value: formatCurrency(totals.billed), sign: 'info', highlight: 'cyan' },
+              { label: 'Embarques c/ CT-e', value: `${totals.count} (${totals.weight.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} t)`, sign: 'info', highlight: 'slate' },
+              { label: 'Lucro Total Consolidado', value: formatCurrency(totals.margin), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Considera exclusivamente embarques ativos (não cancelados) com CT-e emitido atribuídos a alguma filial."
+          />
+          <p className="text-[10px] uppercase font-bold opacity-80 mb-1 pr-6">Lucro Total Período</p>
           <h3 className="text-2xl font-black">{formatCurrency(totals.margin)}</h3>
           <div className="mt-2 flex items-center gap-2 text-xs opacity-90">
             <DollarSign className="w-3 h-3" />
@@ -108,8 +121,19 @@ const BranchReport: React.FC<BranchReportProps> = ({ shipments, cargos, branches
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm">
-          <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1">Margem Média Geral</p>
+        <div className="relative bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm">
+          <CalcInfoTooltip
+            title="Margem Média Geral (Filiais)"
+            formula="(Lucro Total do Período ÷ Faturamento Bruto Total) × 100"
+            placement="top-right"
+            items={[
+              { label: 'Lucro Total', value: formatCurrency(totals.margin), sign: 'info', highlight: 'emerald' },
+              { label: 'Faturamento Bruto', value: formatCurrency(totals.billed), sign: 'info', highlight: 'cyan' },
+              { label: 'Margem Média', value: `${avgMargin.toFixed(2)}%`, sign: '=', highlight: avgMargin >= 10 ? 'emerald' : 'amber' },
+            ]}
+            description="Margem operacional ponderada consolidando todas as filiais no período selecionado."
+          />
+          <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 pr-6">Margem Média Geral</p>
           <h3 className={`text-2xl font-black ${avgMargin >= 10 ? 'text-emerald-500 dark:text-emerald-400' : 'text-orange-500 dark:text-orange-400'}`}>{avgMargin.toFixed(1)}%</h3>
           <div className="mt-2 flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
             <TrendingUp className="w-3 h-3" />
@@ -117,9 +141,24 @@ const BranchReport: React.FC<BranchReportProps> = ({ shipments, cargos, branches
           </div>
         </div>
 
-        <div className="bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex items-center justify-between">
+        <div className="relative bg-white dark:bg-gray-800/90 p-5 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm flex items-center justify-between">
+          <CalcInfoTooltip
+            title="Melhor Filial (Ranking)"
+            formula="argmax(Margem Líquida Total por Filial)"
+            placement="top-left"
+            items={
+              branchData[0]
+                ? [
+                    { label: 'Filial Líder', value: branchData[0].name, sign: 'info', highlight: 'cyan' },
+                    { label: 'Margem Líquida', value: formatCurrency(branchData[0].totalMargin), sign: '=', highlight: 'emerald' },
+                    { label: '% Margem', value: `${branchData[0].marginPercent.toFixed(1)}%`, sign: 'info', highlight: 'indigo' },
+                  ]
+                : undefined
+            }
+            description="Filial classificada em 1º lugar no período pelo maior lucro líquido acumulado."
+          />
           <div>
-            <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1">Melhor Filial</p>
+            <p className="text-[10px] uppercase font-bold text-gray-500 dark:text-gray-300 mb-1 pl-6">Melhor Filial</p>
             <h3 className="text-lg font-bold text-primary dark:text-blue-400 truncate max-w-[120px]">{branchData[0]?.name || 'N/A'}</h3>
           </div>
           <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center text-primary dark:text-blue-400">

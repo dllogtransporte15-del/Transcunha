@@ -5,6 +5,7 @@ import { Shipment, Cargo, Client, ClientBranchCnpj, ShipmentStatus, User, Produc
 import { isDemoUser } from '../../auth';
 import { getShipmentCte, getShipmentCteCount, getShipmentCteEmissionDate, getShipmentEffectiveDate, hasCteAttached, getShipmentCiotNumber, normalizeWeightTonnage, getShipmentCteRemetente, StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { calculateRoadDistanceKm } from '../../utils/distance';
 import { calculateTacTaxDeductions, getShipmentPixAdvanceAndBalance, isDriverFreightPlusToll } from '../../utils/freightCalculation';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
@@ -4813,7 +4814,19 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
 
         {/* LINHA 2: CARDS DE KPIS */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2 bg-slate-50 dark:bg-slate-950/70 p-2 sm:p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
-          <div className="px-2.5 py-1 border-r border-slate-200 dark:border-slate-800/80">
+          <div className="relative px-2.5 py-1 pr-7 border-r border-slate-200 dark:border-slate-800/80">
+            <CalcInfoTooltip
+              title="Frete Bruto Empresa"
+              formula="Σ Frete Bruto Empresa dos Embarques Filtrados na Planilha"
+              placement="top-right"
+              items={[
+                { label: 'CT-es Ativos', value: `${filteredCtesCount} CT-e(s)`, sign: 'info', highlight: 'cyan' },
+                { label: 'Viagens Filtradas', value: `${filteredRows.length} viagem(ns)`, sign: 'info', highlight: 'slate' },
+                { label: 'Peso Total', value: `${totalTonnage.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} t`, sign: 'info', highlight: 'indigo' },
+                { label: 'Total Frete Bruto', value: formatCurrency(totalFreteEmpresa), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Soma do valor bruto cobrado do cliente (CT-e) de todas as linhas exibidas pelos filtros ativos na Planilha de Embarques."
+            />
             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">Frete Bruto Empresa</span>
             <div className="flex items-baseline gap-1.5 mt-0.5">
               <span className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{formatCurrency(totalFreteEmpresa)}</span>
@@ -4826,7 +4839,22 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
             </div>
           </div>
 
-          <div className="px-2.5 py-1 border-r border-slate-200 dark:border-slate-800/80">
+          <div className="relative px-2.5 py-1 pr-7 border-r border-slate-200 dark:border-slate-800/80">
+            <CalcInfoTooltip
+              title="Custo Motorista"
+              formula="Σ Frete Motorista dos Embarques Filtrados | % = (Custo ÷ Frete Bruto) × 100"
+              placement="top-right"
+              items={[
+                { label: 'Custo Motorista', value: formatCurrency(totalFreteMotorista), sign: '=', highlight: 'rose' },
+                {
+                  label: '% sobre Frete Bruto',
+                  value: `${totalFreteEmpresa > 0 ? ((totalFreteMotorista / totalFreteEmpresa) * 100).toFixed(1) : '0.0'}%`,
+                  sign: 'info',
+                  highlight: 'amber',
+                },
+              ]}
+              description="Total contratado para pagamento aos motoristas/transportadores nas viagens filtradas, com percentual de comprometimento sobre o faturamento bruto."
+            />
             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">Custo Motorista</span>
             <div className="flex items-baseline gap-1.5 mt-0.5">
               <span className="text-sm sm:text-base font-black text-rose-600 dark:text-rose-400">{formatCurrency(totalFreteMotorista)}</span>
@@ -4836,7 +4864,18 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
             </div>
           </div>
 
-          <div className="px-2.5 py-1 border-r border-slate-200 dark:border-slate-800/80">
+          <div className="relative px-2.5 py-1 pr-7 border-r border-slate-200 dark:border-slate-800/80">
+            <CalcInfoTooltip
+              title="Margem Retida (Bruta)"
+              formula="Frete Bruto Empresa − Custo Motorista"
+              placement="top-right"
+              items={[
+                { label: 'Frete Bruto Empresa', value: formatCurrency(totalFreteEmpresa), sign: '+', highlight: 'cyan' },
+                { label: 'Custo Motorista', value: formatCurrency(totalFreteMotorista), sign: '-', highlight: 'rose' },
+                { label: `Margem Retida (${margemPercent.toFixed(1)}%)`, value: formatCurrency(margemBruta), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Spread bruto retido pela transportadora antes da dedução de impostos, pedágios, seguros, GR e comissões."
+            />
             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">Margem Retida</span>
             <div className="flex items-baseline gap-1.5 mt-0.5">
               <span className="text-sm sm:text-base font-black text-emerald-600 dark:text-emerald-400">{formatCurrency(margemBruta)}</span>
@@ -4844,7 +4883,18 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
             </div>
           </div>
 
-          <div className="px-2.5 py-1 border-r border-slate-200 dark:border-slate-800/80">
+          <div className="relative px-2.5 py-1 pr-7 border-r border-slate-200 dark:border-slate-800/80">
+            <CalcInfoTooltip
+              title="Acertos Motoristas"
+              formula="Σ Adiantamentos (PIX) e Σ Saldos Líquidos das Viagens Filtradas"
+              placement="top-right"
+              items={[
+                { label: 'Adiantamentos (Ad)', value: formatCurrency(totalAdiantamentos), sign: '+', highlight: 'cyan' },
+                { label: 'Saldos (Sld)', value: formatCurrency(totalSaldos), sign: '+', highlight: 'indigo' },
+                { label: 'Total Acertos Líquidos', value: formatCurrency(totalAdiantamentos + totalSaldos), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Soma líquida dos repasses de adiantamento e saldo devidos aos motoristas (já descontados pedágio direto, INSS/SEST-SENAT PF e retenções)."
+            />
             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">Acertos Motoristas</span>
             <div className="flex items-center justify-between text-xs font-mono font-bold mt-0.5 gap-1">
               <span className="text-blue-600 dark:text-blue-400 truncate" title="Adiantamentos">Ad: {formatCurrency(totalAdiantamentos)}</span>
@@ -4856,7 +4906,7 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
           <button
             type="button"
             onClick={handleToggleOverdueFilter}
-            className={`px-2.5 py-1 rounded-lg text-left transition-all cursor-pointer ${
+            className={`relative px-2.5 py-1 pr-7 rounded-lg text-left transition-all cursor-pointer ${
               isOverdueFilterActive
                 ? 'bg-rose-500/15 ring-1 ring-rose-500/60'
                 : 'hover:bg-rose-500/10'
@@ -4867,6 +4917,36 @@ export const ControlShipmentsTab: React.FC<ControlShipmentsTabProps> = ({
                 : 'Títulos vencidos em aberto acumulados até o período selecionado. Clique para filtrar VENCIDO na planilha.'
             }
           >
+            <CalcInfoTooltip
+              title="Vencidos Acumulados"
+              formula="Σ Títulos Vencidos do Período + Títulos Vencidos de Anos Anteriores em Aberto"
+              placement="top-right"
+              items={[
+                ...(effectiveOverdueSummary.priorYearsCount > 0
+                  ? [
+                      {
+                        label: `Anos Anteriores (${effectiveOverdueSummary.priorYearsCount} tít.)`,
+                        value: formatCurrency(effectiveOverdueSummary.priorYearsAmount),
+                        sign: '+' as const,
+                        highlight: 'amber' as const,
+                      },
+                      {
+                        label: `Período Atual (${effectiveOverdueSummary.count - effectiveOverdueSummary.priorYearsCount} tít.)`,
+                        value: formatCurrency(effectiveOverdueSummary.amount - effectiveOverdueSummary.priorYearsAmount),
+                        sign: '+' as const,
+                        highlight: 'rose' as const,
+                      },
+                    ]
+                  : []),
+                {
+                  label: `Total Vencido (${effectiveOverdueSummary.count} tít.)`,
+                  value: formatCurrency(effectiveOverdueSummary.amount),
+                  sign: '=',
+                  highlight: 'rose',
+                },
+              ]}
+              description="Espelho exato do card Vencidos do Financeiro: inclui todos os títulos vencidos ainda não recebidos, inclusive de anos anteriores."
+            />
             <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 uppercase tracking-wider flex items-center gap-1">
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500"></span>
               <span>Vencidos</span>

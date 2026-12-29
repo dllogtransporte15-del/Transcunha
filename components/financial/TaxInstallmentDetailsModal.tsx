@@ -49,6 +49,7 @@ export interface LiveInstallmentMetrics {
   liveOriginalAmount: number;
   liveInterestAmount: number;
   liveRemainingBalance: number;
+  liveOriginalInstallmentAmount: number;
   liveMonthlyForecast: number;
   liveAbatedTotal: number;
   newlyPaidCount: number;
@@ -69,6 +70,7 @@ export interface LinkedInstallmentParcelPreview {
   dueDate: string;
   paymentDate?: string;
   taxPeriod?: string;
+  taxPrincipalAmount?: number;
   totalAmount?: number;
   payableAmount: number;
   paidAmount?: number;
@@ -238,6 +240,9 @@ export const TaxInstallmentDetailsModal: React.FC<TaxInstallmentDetailsModalProp
   const liveOriginal = liveMetrics ? liveMetrics.liveOriginalAmount : originalAmountBase;
   const liveInterest = liveMetrics ? liveMetrics.liveInterestAmount : Number(installment.interestAmount || 0);
   const liveBalance = liveMetrics ? liveMetrics.liveRemainingBalance : Number(installment.remainingBalance || 0);
+  const liveOriginalInstallment = liveMetrics
+    ? liveMetrics.liveOriginalInstallmentAmount
+    : Number(installment.originalInstallmentAmount || 0);
   const liveMonthly = liveMetrics ? liveMetrics.liveMonthlyForecast : Number(installment.monthlyForecastAmount || 0);
   const totalPayable =
     installment.totalAmount && installment.totalAmount > 0
@@ -492,8 +497,8 @@ export const TaxInstallmentDetailsModal: React.FC<TaxInstallmentDetailsModalProp
           </button>
         </div>
 
-        {/* Faixa Financeira em Tempo Real — Destaque no Valor Original + Botão Direto de Anexos */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 grid grid-cols-2 lg:grid-cols-5 gap-3">
+        {/* Faixa Financeira em Tempo Real — Destaque no Valor Original + Parcela Original vs Parcela Mensal */}
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 grid grid-cols-2 lg:grid-cols-6 gap-3">
           {/* Valor Original em destaque com atalho imediato para anexar PDFs */}
           <div className="col-span-2 lg:col-span-1 p-3 rounded-2xl bg-indigo-600/10 dark:bg-indigo-950/50 border-2 border-indigo-400/60 dark:border-indigo-500/60 flex flex-col justify-between">
             <div>
@@ -555,6 +560,18 @@ export const TaxInstallmentDetailsModal: React.FC<TaxInstallmentDetailsModalProp
             </span>
           </div>
 
+          <div className="p-3 rounded-2xl bg-white dark:bg-slate-800/80 border border-cyan-200/90 dark:border-cyan-800/70">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300 block">
+              Parcela Original
+            </span>
+            <strong className="text-base font-black font-mono text-cyan-800 dark:text-cyan-200 block mt-0.5">
+              {formatBrl(liveOriginalInstallment)}
+            </strong>
+            <span className="text-[10px] text-slate-400 block mt-0.5">
+              Sem juros / multa
+            </span>
+          </div>
+
           <div className="p-3 rounded-2xl bg-white dark:bg-slate-800/80 border border-emerald-200/80 dark:border-emerald-900/60">
             <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">
               Parcela Mensal
@@ -563,7 +580,9 @@ export const TaxInstallmentDetailsModal: React.FC<TaxInstallmentDetailsModalProp
               {formatBrl(liveMonthly)}
             </strong>
             <span className="text-[10px] text-slate-400 block mt-0.5">
-              Orig.: {formatBrl(installment.originalInstallmentAmount)}
+              {liveMonthly > liveOriginalInstallment && liveOriginalInstallment > 0
+                ? `+${formatBrl(liveMonthly - liveOriginalInstallment)} juros/enc.`
+                : 'Atualizada a pagar'}
             </span>
           </div>
         </div>
@@ -1102,7 +1121,8 @@ export const TaxInstallmentDetailsModal: React.FC<TaxInstallmentDetailsModalProp
                         <th className="py-3 px-4">Parcela / Guia</th>
                         <th className="py-3 px-3 text-center whitespace-nowrap">Competência</th>
                         <th className="py-3 px-3 whitespace-nowrap">Vencimento</th>
-                        <th className="py-3 px-3 text-right whitespace-nowrap">Valor a Pagar</th>
+                        <th className="py-3 px-3 text-right whitespace-nowrap">Valor Original</th>
+                        <th className="py-3 px-3 text-right whitespace-nowrap">Valor Atualizado</th>
                         <th className="py-3 px-3 text-center">Status</th>
                         <th className="py-3 px-3 text-center">Documentos (Boleto • Barra • Comprovante)</th>
                         <th className="py-3 px-4 text-right">Ações</th>
@@ -1111,7 +1131,7 @@ export const TaxInstallmentDetailsModal: React.FC<TaxInstallmentDetailsModalProp
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredModalParcels.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-10 text-center text-slate-400">
+                          <td colSpan={8} className="py-10 text-center text-slate-400">
                             Nenhuma guia encontrada para este filtro neste parcelamento.
                           </td>
                         </tr>
@@ -1181,16 +1201,50 @@ export const TaxInstallmentDetailsModal: React.FC<TaxInstallmentDetailsModalProp
                                 )}
                               </td>
 
-                              {/* 4. Valor */}
+                              {/* 4. Valor Original (sem juros/multa) */}
                               <td className="py-3 px-3 text-right whitespace-nowrap">
-                                <strong className="font-mono font-black text-sm text-emerald-600 dark:text-emerald-400 block">
-                                  {formatBrl(isP && p.paidAmount ? p.paidAmount : p.payableAmount)}
-                                </strong>
-                                {p.totalAmount && p.totalAmount !== p.payableAmount && (
-                                  <span className="text-[10px] text-slate-400 font-mono block">
-                                    Orig.: {formatBrl(p.totalAmount)}
-                                  </span>
-                                )}
+                                {(() => {
+                                  const origVal = Number(
+                                    p.taxPrincipalAmount && p.taxPrincipalAmount > 0
+                                      ? p.taxPrincipalAmount
+                                      : installment.originalInstallmentAmount || p.payableAmount
+                                  );
+                                  return (
+                                    <div>
+                                      <strong className="font-mono font-bold text-xs sm:text-sm text-cyan-700 dark:text-cyan-300 block">
+                                        {formatBrl(origVal)}
+                                      </strong>
+                                      <span className="text-[9.5px] text-slate-400 block">
+                                        sem juros
+                                      </span>
+                                    </div>
+                                  );
+                                })()}
+                              </td>
+
+                              {/* 5. Valor Atualizado (a pagar / pago com juros/multa/honorários) */}
+                              <td className="py-3 px-3 text-right whitespace-nowrap">
+                                {(() => {
+                                  const origVal = Number(
+                                    p.taxPrincipalAmount && p.taxPrincipalAmount > 0
+                                      ? p.taxPrincipalAmount
+                                      : installment.originalInstallmentAmount || 0
+                                  );
+                                  const updatedVal = Number(isP && p.paidAmount ? p.paidAmount : p.payableAmount);
+                                  const encDelta = origVal > 0 ? Number((updatedVal - origVal).toFixed(2)) : 0;
+                                  return (
+                                    <div>
+                                      <strong className="font-mono font-black text-sm text-emerald-600 dark:text-emerald-400 block">
+                                        {formatBrl(updatedVal)}
+                                      </strong>
+                                      {encDelta > 0.01 && (
+                                        <span className="text-[9.5px] text-amber-600 dark:text-amber-400 font-mono font-semibold block">
+                                          +{formatBrl(encDelta)} enc.
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
 
                               {/* 5. Status + Auditado OFX */}

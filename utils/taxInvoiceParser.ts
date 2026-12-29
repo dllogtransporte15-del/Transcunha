@@ -4,21 +4,120 @@ import { extractTextFromPdfBuffer, parseCurrencyPtBr } from './fiscalDocParser';
 import { convertBrDateToIso } from './invoiceExtractionService';
 import type { TaxType } from '../types';
 
+export const BRAZILIAN_TAX_UFS = [
+  'AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA',
+  'MG', 'MS', 'MT', 'PA', 'PB', 'PE', 'PI', 'PR', 'RJ', 'RN',
+  'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO',
+] as const;
+
+const VALID_UF_SET = new Set<string>(BRAZILIAN_TAX_UFS);
+
+const STATE_NAME_TO_UF: Array<[RegExp, string]> = [
+  [/\bMATO\s+GROSSO\s+DO\s+SUL\b/, 'MS'],
+  [/\bMATO\s+GROSSO\b/, 'MT'],
+  [/\bMINAS\s+GERAIS\b/, 'MG'],
+  [/\bSAO\s+PAULO\b/, 'SP'],
+  [/\bRIO\s+GRANDE\s+DO\s+SUL\b/, 'RS'],
+  [/\bRIO\s+GRANDE\s+DO\s+NORTE\b/, 'RN'],
+  [/\bRIO\s+DE\s+JANEIRO\b/, 'RJ'],
+  [/\bSANTA\s+CATARINA\b/, 'SC'],
+  [/\bESPIRITO\s+SANTO\b/, 'ES'],
+  [/\bDISTRITO\s+FEDERAL\b/, 'DF'],
+  [/\bGOIAS\b/, 'GO'],
+  [/\bPARANA\b/, 'PR'],
+  [/\bBAHIA\b/, 'BA'],
+  [/\bTOCANTINS\b/, 'TO'],
+  [/\bPERNAMBUCO\b/, 'PE'],
+  [/\bCEARA\b/, 'CE'],
+  [/\bMARANHAO\b/, 'MA'],
+  [/\bPARAIBA\b/, 'PB'],
+  [/\bALAGOAS\b/, 'AL'],
+  [/\bSERGIPE\b/, 'SE'],
+  [/\bPIAUI\b/, 'PI'],
+  [/\bAMAZONAS\b/, 'AM'],
+  [/\bRONDONIA\b/, 'RO'],
+  [/\bRORAIMA\b/, 'RR'],
+  [/\bAMAPA\b/, 'AP'],
+  [/\bACRE\b/, 'AC'],
+  [/\bPARA\b/, 'PA'],
+];
+
+/**
+ * Normaliza ou detecta automaticamente a UF (sigla de 2 letras) a partir de um campo explícito
+ * ou dos textos de uma guia tributária (descrição, beneficiário, observações, arquivo, etc.).
+ */
+export function detectTaxUfFromFields(input: {
+  taxUf?: string | null;
+  description?: string | null;
+  beneficiary?: string | null;
+  notes?: string | null;
+  documentNumber?: string | null;
+  attachmentName?: string | null;
+  rawText?: string | null;
+}): string {
+  const explicit = String(input.taxUf || '').trim().toUpperCase();
+  if (VALID_UF_SET.has(explicit)) return explicit;
+
+  const combined = [
+    input.description,
+    input.beneficiary,
+    input.notes,
+    input.attachmentName,
+    input.documentNumber,
+    input.rawText,
+  ]
+    .filter(Boolean)
+    .join(' | ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+  if (!combined) return '';
+
+  // 1. Padrões explícitos de guias estaduais e órgãos fazendários (DARE-SP, DAE-MG, SEFAZ-GO, GNRE BA, UF: MG, Filial PR...)
+  const explicitPatterns = [
+    /\b(?:DARE|DAE|GNRE|SEFAZ|SEF|SEFA|GR|GARE|DUA|DARJ|ICMS|FILIAL|UF|ESTADO)\s*[-/:]?\s*(AC|AL|AM|AP|BA|CE|DF|ES|GO|MA|MG|MS|MT|PA|PB|PE|PI|PR|RJ|RN|RO|RR|RS|SC|SE|SP|TO)\b/,
+    /\bFAZENDA(?:\s+E\s+PLANEJAMENTO)?\s*(?:DE|DO|DA|-|\/)\s*(AC|AL|AM|AP|BA|CE|DF|ES|GO|MA|MG|MS|MT|PA|PB|PE|PI|PR|RJ|RN|RO|RR|RS|SC|SE|SP|TO)\b/,
+    /\(\s*(AC|AL|AM|AP|BA|CE|DF|ES|GO|MA|MG|MS|MT|PA|PB|PE|PI|PR|RJ|RN|RO|RR|RS|SC|SE|SP|TO)\s*\)/,
+    /(?:^|[\s|/])-\s*(AC|AL|AM|AP|BA|CE|DF|ES|GO|MA|MG|MS|MT|PA|PB|PE|PI|PR|RJ|RN|RO|RR|RS|SC|SE|SP|TO)(?:\b|$)/,
+  ];
+
+  for (const rx of explicitPatterns) {
+    const m = combined.match(rx);
+    if (m && m[1] && VALID_UF_SET.has(m[1])) {
+      return m[1];
+    }
+  }
+
+  // 2. Nome completo do estado (ex.: "MINAS GERAIS", "SÃO PAULO", "GOIÁS", "PARANÁ")
+  for (const [rx, uf] of STATE_NAME_TO_UF) {
+    if (rx.test(combined)) return uf;
+  }
+
+  return '';
+}
+
 export interface ExtractedTaxData {
   taxType: TaxType;
   taxTypeName: string;
+  taxUf?: string;
   taxCode?: string;
   documentNumber?: string;
   period?: string;
   dueDate?: string; // YYYY-MM-DD
+  /** Valor base/original da guia sem multa, juros ou honorários (ex.: Valor Principal, Valor do ICMS, Valores a pagar com reduções legais) */
+  originalAmount?: number;
   principalAmount?: number;
   fineAmount?: number;
   interestAmount?: number;
+  honorariosAmount?: number;
   totalAmount: number;
   barcode?: string;
   beneficiary?: string;
   contributorName?: string;
   contributorCnpj?: string;
+  installmentProtocol?: string;
+  installmentNumber?: number;
   description?: string;
   notes?: string;
   rawText?: string;
@@ -60,13 +159,29 @@ export function parseTaxDocumentText(text: string): ExtractedTaxData | null {
   let principalAmount: number | undefined;
   let fineAmount: number | undefined;
   let interestAmount: number | undefined;
+  let honorariosAmount: number | undefined;
   let totalAmount: number | undefined;
   let barcode: string | undefined;
   let beneficiary: string | undefined;
   let contributorName: string | undefined = 'Transcunha Transportes e Logistica Ltda';
   let contributorCnpj: string | undefined = '36.203.306/0001-92';
+  let installmentProtocol: string | undefined;
+  let installmentNumber: number | undefined;
   let description: string | undefined;
   let notes: string | undefined;
+
+  // Extrai eventual número de protocolo de parcelamento (Federal 0211.00012... ou ICMS 13.064.../62.072...)
+  const federalProtoMatch = text.match(/\b(\d{4}\.\d{5}\.\d{6,}\.\d{2}-\d{2})\b/);
+  const icmsProtoMatch = text.match(/(?:Parcelamento|PTA|Protocolo|Termo)\s*(?:n[º°o.]?\s*|:?\s*)(\d{2}\.\d{8,10}-\d{2})/i) ||
+                         text.match(/\b((?:13|62)\.\d{8,10}-\d{2})\b/);
+  if (federalProtoMatch) installmentProtocol = federalProtoMatch[1];
+  else if (icmsProtoMatch) installmentProtocol = icmsProtoMatch[1];
+
+  const parcNumMatch = text.match(/(?:Parcela|Quota|Prestação)\s*(?:n[º°o.]?\s*|:?\s*)(\d{1,3})(?:\s*(?:\/|de)\s*\d{1,3})?/i);
+  if (parcNumMatch) {
+    const n = parseInt(parcNumMatch[1], 10);
+    if (n > 0 && n <= 360) installmentNumber = n;
+  }
 
   // 1. Extração de CNPJ do Contribuinte se presente
   const cnpjMatch = text.match(/\b(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})\b/);
@@ -83,52 +198,94 @@ export function parseTaxDocumentText(text: string): ExtractedTaxData | null {
   }
 
   // ==========================================
-  // CASO A: DARE-SP / GNRE (ICMS)
+  // CASO A: DARE-SP / DAE-MG / GNRE / SEFAZ (ICMS & Parcelamento ICMS)
   // ==========================================
   if (
     upper.includes('DARE-SP') ||
+    upper.includes('DARE ') ||
+    upper.includes('DAE-MG') ||
+    upper.includes('DOCUMENTO DE ARRECADAÇÃO ESTADUAL') ||
+    upper.includes('DOCUMENTO DE ARRECADACAO ESTADUAL') ||
     upper.includes('GNRE') ||
     upper.includes('DOCUMENTO DE ARRECADAÇÃO DE RECEITAS ESTADUAIS') ||
+    upper.includes('DOCUMENTO DE ARRECADACAO DE RECEITAS ESTADUAIS') ||
     upper.includes('GUIA NACIONAL DE RECOLHIMENTO DE TRIBUTOS ESTADUAIS') ||
-    upper.includes('SECRETARIA DA FAZENDA E PLANEJAMENTO') ||
+    upper.includes('SECRETARIA DA FAZENDA') ||
+    upper.includes('SECRETARIA DE ESTADO DE FAZENDA') ||
+    upper.includes('SEFAZ') ||
+    upper.includes('VALOR DO ICMS') ||
     upper.includes('ICMS – TRANSPORTE') ||
     upper.includes('ICMS - TRANSPORTE')
   ) {
     taxType = 'ICMS';
-    taxTypeName = 'ICMS Transporte (DARE/GNRE)';
-    beneficiary = 'Secretaria da Fazenda e Planejamento - SP';
+    const isIcmsInstallment = upper.includes('PARCELAMENTO') || Boolean(icmsProtoMatch);
+    taxTypeName = isIcmsInstallment
+      ? 'Parcelamento ICMS (DAE/DARE/SEFAZ)'
+      : 'ICMS Transporte (DARE/DAE/GNRE)';
+    beneficiary = upper.includes('MINAS GERAIS') || upper.includes('DAE-MG') || upper.includes('SEF/MG') || upper.includes('SEF-MG')
+      ? 'Secretaria de Estado de Fazenda de Minas Gerais (SEF-MG)'
+      : upper.includes('GOIAS') || upper.includes('GOIÁS')
+      ? 'Secretaria da Economia de Goiás (SEFAZ-GO)'
+      : upper.includes('PARANA') || upper.includes('PARANÁ')
+      ? 'Secretaria da Fazenda do Paraná (SEFAZ-PR)'
+      : 'Secretaria da Fazenda e Planejamento - SP';
 
-    // Código de Receita (ex: 111-9 ou 10003-0)
+    // Código de Receita (ex: 111-9, 10003-0, 212-1, 315-2)
     const codMatch = text.match(/(?:Código\s+de\s+Receita[^\d]*|Receita\s*[:.\s]*)(\d{3}-\d|\d{5}-\d)/i) ||
                      text.match(/\b(111-9)\b/) ||
                      text.match(/\b(10003-0)\b/);
     if (codMatch) taxCode = codMatch[1];
 
-    // Número do DARE (ex: 260590051707152)
-    const dareNumMatch = text.match(/(?:Número\s+do\s+DARE|Nº\s+do\s+Documento|Nº\s+do\s+DARE)\s*[:.\s\n]*(\d{10,25})/i) ||
+    // Número do DARE / DAE / Nosso Número (ex: 260590051707152)
+    const dareNumMatch = text.match(/(?:Número\s+do\s+DARE|Número\s+do\s+DAE|Nosso\s+Número|Nº\s+do\s+Documento|Nº\s+do\s+DARE|Nº\s+do\s+DAE)\s*[:.\s\n]*(\d{10,25})/i) ||
                          text.match(/\b(\d{15})\b/);
     if (dareNumMatch) documentNumber = dareNumMatch[1];
 
     // Data de Vencimento (ex: 30/03/2026)
-    const dueMatch = text.match(/(?:Data\s+de\s+Vencimento|Vencimento)\s*[:.\s\n]*(\d{2}\/\d{2}\/\d{4})/i);
+    const dueMatch = text.match(/(?:Data\s+de\s+Vencimento|Data\s+Limite|Vencimento|Pagar\s+at[ée])\s*[:.\s\n]*(\d{2}\/\d{2}\/\d{4})/i);
     if (dueMatch) dueDate = convertBrDateToIso(dueMatch[1]);
 
     // Referência (ex: 02/2026)
-    const refMatch = text.match(/(?:Referência|Período\s+de\s+Referência)\s*[:.\s\n]*(\d{2}\/\d{4})/i) ||
+    const refMatch = text.match(/(?:Referência|Período\s+de\s+Referência|Competência)\s*[:.\s\n]*(\d{2}\/\d{4})/i) ||
                      text.match(/\b(0[1-9]|1[0-2])\/(20\d{2})\b/);
-    if (refMatch) period = refMatch[0];
+    if (refMatch) period = refMatch[1] && refMatch[2] ? `${refMatch[1]}/${refMatch[2]}` : (refMatch[1] || refMatch[0]);
 
-    // Valores
-    const recMatch = text.match(/(?:Valor\s+da\s+Receita|Principal)\s*[:.\s\n]*(?:R\$\s*)?([\d.,]+)/i);
-    if (recMatch) principalAmount = cleanAndParseAmount(recMatch[1]);
+    // Valor Original (SEM multa, juros ou honorários):
+    // Prioridade 1: Bloco "Valores a pagar com as reduções legais" (DAE-MG / Parcelamento ICMS)
+    const reducoesBlockMatch = text.match(/Valores\s+a\s+pagar\s+com\s+as\s+redu[çc][õo]es\s+legais([\s\S]{0,450})/i);
+    if (reducoesBlockMatch) {
+      const block = reducoesBlockMatch[1];
+      const icmsInBlock =
+        block.match(/(?:Valor\s+do\s+ICMS|ICMS\s+Principal|Principal|Receita|Valor\s+Original)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i) ||
+        block.match(/(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/);
+      if (icmsInBlock) principalAmount = cleanAndParseAmount(icmsInBlock[1]);
+    }
 
-    const jurMatch = text.match(/(?:Juros\s+de\s+Mora|Juros)\s*[:.\s\n]*(?:R\$\s*)?([\d.,]+)/i);
+    // Prioridade 2: Campos explícitos "Valor do ICMS", "Valor da Receita", "Valor Principal", "Valor Original"
+    if (!principalAmount || principalAmount <= 0) {
+      const recMatch =
+        text.match(/(?:Valor\s+do\s+ICMS|Valor\s+da\s+Receita|Valor\s+do\s+Principal|Valor\s+Principal|Valor\s+Origin[áa]rio|Valor\s+Original|Principal)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i) ||
+        text.match(/(?:Valor\s+da\s+Receita|Principal)\s*[:.\s\n]*(?:R\$\s*)?([\d.,]+)/i);
+      if (recMatch) principalAmount = cleanAndParseAmount(recMatch[1]);
+    }
+
+    const jurMatch = text.match(/(?:Juros\s+de\s+Mora|Valor\s+dos\s+Juros|Juros)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2}|[\d.,]+)/i);
     if (jurMatch) interestAmount = cleanAndParseAmount(jurMatch[1]);
 
-    const mulMatch = text.match(/(?:Multa\s+de\s+Mora|Multa\s+Por\s+Infração|Multa)\s*[:.\s\n]*(?:R\$\s*)?([\d.,]+)/i);
+    const mulMatch = text.match(/(?:Multa\s+de\s+Mora|Multa\s+Por\s+Infração|Multa\s+de\s+Revalidação|Multa\s+Isolada|Valor\s+da\s+Multa|Multa)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2}|[\d.,]+)/i);
     if (mulMatch) fineAmount = cleanAndParseAmount(mulMatch[1]);
 
-    const totMatch = text.match(/(?:Valor\s+Total|Total)\s*[:.\s\n]*(?:R\$\s*)?([\d.,]+)/i);
+    const honMatch = text.match(/(?:Honor[áa]rios(?:\s+Advocat[íi]cios)?|Encargos\s+Legais)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i);
+    if (honMatch) {
+      honorariosAmount = cleanAndParseAmount(honMatch[1]);
+      if (honorariosAmount && honorariosAmount > 0) {
+        interestAmount = Number(((interestAmount || 0) + honorariosAmount).toFixed(2));
+      }
+    }
+
+    const totMatch =
+      text.match(/(?:Valor\s+Total\s+a\s+Recolher|Total\s+a\s+Recolher|Valor\s+Total\s+a\s+Pagar|Total\s+a\s+Pagar|Valor\s+Total\s+do\s+Documento|Valor\s+Total)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2}|[\d.,]+)/i) ||
+      text.match(/\bTotal\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i);
     if (totMatch) totalAmount = cleanAndParseAmount(totMatch[1]);
 
     // Observações
@@ -137,7 +294,56 @@ export function parseTaxDocumentText(text: string): ExtractedTaxData | null {
       notes = obsMatch[1].replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     }
 
-    description = `ICMS Transporte${period ? ` (Ref: ${period})` : ''}${documentNumber ? ` • DARE ${documentNumber}` : ''}`;
+    description = isIcmsInstallment && installmentProtocol
+      ? `Parcelamento ICMS ${installmentProtocol}${installmentNumber ? ` • Parc. ${installmentNumber}` : ''}${period ? ` (Ref: ${period})` : ''}`
+      : `ICMS Transporte${period ? ` (Ref: ${period})` : ''}${documentNumber ? ` • DARE ${documentNumber}` : ''}`;
+  }
+
+  // ==========================================
+  // CASO A2: DARF PARCELAMENTO FEDERAL (Cód. 1124 / Parcelamento RFB)
+  // ==========================================
+  else if (
+    (upper.includes('DOCUMENTO DE ARRECADAÇÃO DE RECEITAS FEDERAIS') || upper.includes('DOCUMENTO DE ARRECADACAO DE RECEITAS FEDERAIS') || upper.includes('RECEITA FEDERAL') || upper.includes('DARF')) &&
+    (/\b1124\b/.test(upper) || upper.includes('PARCELAMENTO') || Boolean(federalProtoMatch))
+  ) {
+    taxType = 'PIS_COFINS';
+    taxTypeName = 'Parcelamento Federal (DARF 1124)';
+    taxCode = '1124';
+    beneficiary = 'Receita Federal do Brasil (RFB)';
+
+    const docNumMatch = text.match(/(?:Número\s+do\s+Documento|Número)\s*[:.\s\n]*([0-9.\-]{15,25})/i);
+    if (docNumMatch) documentNumber = docNumMatch[1].trim();
+
+    const payUntilMatch = text.match(/(?:Pagar\s+este\s+documento\s+at[ée]|Data\s+de\s+Vencimento|Vencimento)\s*[:.\s\n]*(\d{2}\/\d{2}\/\d{4})/i);
+    if (payUntilMatch) dueDate = convertBrDateToIso(payUntilMatch[1]);
+
+    const paMatch = text.match(/(?:Período\s+de\s+Apuração|PA)\s*[:.\s\n]*(\d{2}\/\d{2}\/\d{4}|\d{2}\/\d{4})/i);
+    if (paMatch) period = paMatch[1].trim();
+
+    // Linha tabular típica de DARF: "1124 ... <Principal> <Multa> <Juros> <Total>"
+    const line1124 = text.match(/1124[^\n\r]*?([\d]{1,3}(?:\.\d{3})*,\d{2})\s+([\d]{1,3}(?:\.\d{3})*,\d{2})\s+([\d]{1,3}(?:\.\d{3})*,\d{2})\s+([\d]{1,3}(?:\.\d{3})*,\d{2})/);
+    if (line1124) {
+      principalAmount = cleanAndParseAmount(line1124[1]);
+      fineAmount = cleanAndParseAmount(line1124[2]);
+      interestAmount = cleanAndParseAmount(line1124[3]);
+      totalAmount = cleanAndParseAmount(line1124[4]);
+    } else {
+      const princMatch = text.match(/(?:Valor\s+do\s+Principal|Valor\s+Principal|Principal|Valor\s+Original)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i);
+      if (princMatch) principalAmount = cleanAndParseAmount(princMatch[1]);
+
+      const multMatch = text.match(/(?:Valor\s+da\s+Multa|Multa)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i);
+      if (multMatch) fineAmount = cleanAndParseAmount(multMatch[1]);
+
+      const jurMatch = text.match(/(?:Valor\s+dos\s+Juros|Juros\s*\/?\s*Encargos|Juros)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i);
+      if (jurMatch) interestAmount = cleanAndParseAmount(jurMatch[1]);
+
+      const totMatch = text.match(/(?:Valor\s+Total\s+do\s+Documento|Valor\s+Total|Total\s+a\s+Pagar|Totais)\s*[:.\s\n]*(?:R\$\s*)?([\d]{1,3}(?:\.\d{3})*,\d{2})/i);
+      if (totMatch) totalAmount = cleanAndParseAmount(totMatch[1]);
+    }
+
+    description = installmentProtocol
+      ? `Parcelamento Federal ${installmentProtocol}${installmentNumber ? ` • Parc. ${installmentNumber}` : ''}${period ? ` (PA: ${period})` : ''}`
+      : `Parcelamento Federal DARF 1124${period ? ` (PA: ${period})` : ''}${documentNumber ? ` • ${documentNumber}` : ''}`;
   }
 
   // ==========================================
@@ -360,23 +566,42 @@ export function parseTaxDocumentText(text: string): ExtractedTaxData | null {
     }
   }
 
+  // Garante originalAmount consistente (Valor Principal / ICMS sem multa, juros ou honorários)
+  if ((!principalAmount || principalAmount <= 0) && totalAmount && totalAmount > 0 && ((fineAmount || 0) > 0 || (interestAmount || 0) > 0)) {
+    const inferredOrig = Number((totalAmount - (fineAmount || 0) - (interestAmount || 0)).toFixed(2));
+    if (inferredOrig > 0) principalAmount = inferredOrig;
+  }
+
   // Validação mínima: é uma guia válida se temos pelo menos taxType e algum valor ou vencimento
   if (taxType !== 'OUTROS' || (totalAmount && totalAmount > 0) || barcode) {
+    const detectedUf = detectTaxUfFromFields({
+      description: description || taxTypeName,
+      beneficiary,
+      notes,
+      documentNumber,
+      rawText: text,
+    });
+    const effectiveOriginalAmount = principalAmount && principalAmount > 0 ? principalAmount : undefined;
     return {
       taxType,
       taxTypeName,
+      taxUf: detectedUf || undefined,
       taxCode,
       documentNumber,
       period,
       dueDate,
-      principalAmount,
+      originalAmount: effectiveOriginalAmount,
+      principalAmount: effectiveOriginalAmount,
       fineAmount,
       interestAmount,
+      honorariosAmount,
       totalAmount: totalAmount || 0,
       barcode,
       beneficiary,
       contributorName,
       contributorCnpj,
+      installmentProtocol,
+      installmentNumber,
       description: description || taxTypeName,
       notes,
       rawText: text
@@ -425,13 +650,17 @@ CAMPOS A RETORNAR:
 4. "documentNumber": Número do documento DARF ou DARE (ex: "07.01.26232.2637915-0", "260590051707152").
 5. "period": Período de apuração / referência (ex: "02/2026", "30/06/2026", "setembro/2026").
 6. "dueDate": Data limite de pagamento / vencimento no formato AAAA-MM-DD.
-7. "principalAmount": Valor principal em decimal (ex: 9447.14).
-8. "fineAmount": Valor de multa se houver (ex: 810.56).
-9. "interestAmount": Valor de juros se houver (ex: 94.47).
-10. "totalAmount": Valor total do documento em decimal (ex: 10352.17).
-11. "barcode": Linha digitável ou código de barras completo de 48 dígitos (iniciando em 8...).
-12. "beneficiary": Órgão arrecadador (ex: "Receita Federal do Brasil" ou "Secretaria da Fazenda de São Paulo").
-13. "description": Descrição resumida da guia.
+7. "originalAmount": Valor original / base da parcela SEM multa, juros ou honorários — capture exatamente o "Valor Principal", "Valor do ICMS" ou o valor base em "Valores a pagar com as reduções legais" (ex: 15097.24, 7443.49, 2959.04).
+8. "principalAmount": Mesmo valor de "originalAmount" (valor principal sem encargos).
+9. "fineAmount": Valor de multa se houver (ex: 810.56).
+10. "interestAmount": Valor de juros + honorários advocatícios/encargos se houver (ex: 94.47).
+11. "totalAmount": Valor final atualizado total a pagar do documento em decimal (ex: 19538.11, 10940.68, 3282.16).
+12. "barcode": Linha digitável ou código de barras completo de 48 dígitos (iniciando em 8...).
+13. "beneficiary": Órgão arrecadador (ex: "Receita Federal do Brasil" ou "Secretaria de Estado de Fazenda de MG").
+14. "description": Descrição resumida da guia.
+15. "taxUf": Sigla de 2 letras da UF/Estado da guia quando for tributo estadual ou houver UF explícita (ex: "SP", "MG", "GO", "PR", "MT", "BA", "TO"); deixe "" se for tributo estritamente federal sem UF estadual.
+16. "installmentProtocol": Número do protocolo/termo do parcelamento se constar na guia (ex: "13.064788700-41" ou "0211.00012.0039877866.26-88").
+17. "installmentNumber": Número inteiro da parcela se constar na guia (ex: 11).
 
 ${extractedText ? `Texto extraído da camada digital para validação:\n${extractedText.slice(0, 10000)}\n` : ''}
 
@@ -443,13 +672,17 @@ Retorne ESTRITAMENTE um JSON válido no formato abaixo, sem tags markdown:
   "documentNumber": "07.01.26232.2637915-0",
   "period": "30/06/2026",
   "dueDate": "2026-08-21",
+  "originalAmount": 9447.14,
   "principalAmount": 9447.14,
   "fineAmount": 810.56,
   "interestAmount": 94.47,
   "totalAmount": 10352.17,
   "barcode": "858100001036521703852625330701262320263791504353",
   "beneficiary": "Receita Federal do Brasil",
-  "description": "COFINS Não Cumulativa - PA 30/06/2026"
+  "description": "COFINS Não Cumulativa - PA 30/06/2026",
+  "taxUf": "",
+  "installmentProtocol": "",
+  "installmentNumber": null
 }`;
 
     const modelsToTry = [
@@ -499,19 +732,32 @@ Retorne ESTRITAMENTE um JSON válido no formato abaixo, sem tags markdown:
       .trim();
 
     const parsed = JSON.parse(cleanedJson);
+    const detectedUf = detectTaxUfFromFields({
+      taxUf: parsed.taxUf,
+      description: parsed.description || parsed.taxTypeName,
+      beneficiary: parsed.beneficiary,
+      notes: parsed.notes,
+      documentNumber: parsed.documentNumber,
+      rawText: extractedText,
+    });
+    const parsedOrig = Number(parsed.originalAmount || parsed.principalAmount || 0) || undefined;
     return {
       taxType: parsed.taxType || 'OUTROS',
       taxTypeName: parsed.taxTypeName || 'Guia de Imposto',
+      taxUf: detectedUf || undefined,
       taxCode: parsed.taxCode,
       documentNumber: parsed.documentNumber,
       period: parsed.period,
       dueDate: parsed.dueDate,
-      principalAmount: parsed.principalAmount ? Number(parsed.principalAmount) : undefined,
+      originalAmount: parsedOrig,
+      principalAmount: parsedOrig,
       fineAmount: parsed.fineAmount ? Number(parsed.fineAmount) : undefined,
       interestAmount: parsed.interestAmount ? Number(parsed.interestAmount) : undefined,
       totalAmount: Number(parsed.totalAmount || 0),
       barcode: parsed.barcode,
       beneficiary: parsed.beneficiary,
+      installmentProtocol: parsed.installmentProtocol || undefined,
+      installmentNumber: parsed.installmentNumber ? Number(parsed.installmentNumber) : undefined,
       description: parsed.description || parsed.taxTypeName,
       notes: parsed.notes
     };
@@ -564,8 +810,18 @@ export async function extractDataFromTaxInvoiceFile(file: File): Promise<Extract
     );
 
     if (geminiResult && geminiResult.totalAmount > 0) {
+      const resolvedOriginal =
+        geminiResult.originalAmount ||
+        geminiResult.principalAmount ||
+        localResult?.originalAmount ||
+        localResult?.principalAmount;
       return {
         ...geminiResult,
+        originalAmount: resolvedOriginal,
+        principalAmount: resolvedOriginal,
+        taxUf: geminiResult.taxUf || localResult?.taxUf || detectTaxUfFromFields({ attachmentName: file.name }) || undefined,
+        installmentProtocol: geminiResult.installmentProtocol || localResult?.installmentProtocol,
+        installmentNumber: geminiResult.installmentNumber || localResult?.installmentNumber,
         barcode: geminiResult.barcode || localResult?.barcode,
         documentNumber: geminiResult.documentNumber || localResult?.documentNumber,
         period: geminiResult.period || localResult?.period,

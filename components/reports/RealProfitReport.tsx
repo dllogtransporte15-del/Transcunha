@@ -29,6 +29,7 @@ import { getShipmentCte, getShipmentCteCount, getShipmentEffectiveDate, isCteApp
 import CteCostAutomationPanel from '../CteCostAutomationPanel';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { addPdfLogo } from '../../utils/pdfGenerator';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { extractCteNumberFromStay, type StayRecord } from '../../utils/toolStorage';
 
 interface RealProfitReportProps {
@@ -1023,7 +1024,17 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
       <div className={`grid grid-cols-2 sm:grid-cols-3 ${canViewFinalNetProfit ? 'lg:grid-cols-4 xl:grid-cols-7' : 'lg:grid-cols-3 xl:grid-cols-6'} gap-3 w-full`}>
         {/* Frete Bruto Empresa */}
         <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-1.5">
+          <CalcInfoTooltip
+            title="Frete Empresa (Bruto)"
+            formula="Σ (Frete Bruto CT-e + Estadias Aprovadas) dos Embarques Filtrados"
+            placement="top-left"
+            items={[
+              { label: 'CT-es / Embarques', value: `${totals.totalCtes} CT-es (${totals.totalShipments} emb.)`, sign: 'info', highlight: 'cyan' },
+              { label: 'Receita Bruta Total', value: `R$ ${totals.sumCompanyFreight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '=', highlight: 'emerald' },
+            ]}
+            description="Soma de todo o faturamento bruto da transportadora nos embarques retornados pelos filtros ativos."
+          />
+          <div className="flex items-center justify-between mb-1.5 pl-6">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 dark:text-gray-400">
               Frete Empresa
             </span>
@@ -1039,7 +1050,22 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
 
         {/* Frete Motorista / Carreteiro */}
         <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-1.5">
+          <CalcInfoTooltip
+            title="Frete Motorista"
+            formula="Σ Frete Contratado Motorista (Líq. Pedágio = Frete Mot. − Pedágio Incluso)"
+            placement="top-left"
+            items={[
+              { label: 'Frete Motorista Bruto', value: `R$ ${totals.sumDriverFreight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '=', highlight: 'amber' },
+              ...(totals.sumToll > 0
+                ? [
+                    { label: 'Pedágios Inclusos', value: `R$ ${totals.sumToll.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '-' as const, highlight: 'cyan' as const },
+                    { label: 'Líquido de Pedágio', value: `R$ ${totals.sumDriverFreightNetToll.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '=' as const, highlight: 'slate' as const },
+                  ]
+                : []),
+            ]}
+            description="Custo total dos fretes contratados com carreteiros/transportadores nos embarques filtrados."
+          />
+          <div className="flex items-center justify-between mb-1.5 pl-6">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 dark:text-gray-400">
               Frete Motorista
             </span>
@@ -1057,7 +1083,18 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
 
         {/* Diferença de Frete */}
         <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-1.5">
+          <CalcInfoTooltip
+            title="Diferença de Frete Bruta"
+            formula="Frete Empresa − Frete Motorista | % = (Dif. Frete ÷ Frete Empresa) × 100"
+            placement="top-left"
+            items={[
+              { label: 'Frete Empresa', value: `R$ ${totals.sumCompanyFreight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '+', highlight: 'cyan' },
+              { label: 'Frete Motorista', value: `R$ ${totals.sumDriverFreight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '-', highlight: 'amber' },
+              { label: `Dif. Bruta (${totals.consolidatedFreightMargin.toFixed(1)}%)`, value: `R$ ${totals.sumFreightDiff.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '=', highlight: 'indigo' },
+            ]}
+            description="Spread bruto obtido antes das despesas operacionais, impostos, seguros e comissões."
+          />
+          <div className="flex items-center justify-between mb-1.5 pl-6">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 dark:text-gray-400">
               Dif. Frete Bruta
             </span>
@@ -1075,8 +1112,19 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
 
         {/* Total de Despesas Operacionais */}
         <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs relative overflow-hidden flex flex-col justify-between">
+          <CalcInfoTooltip
+            title="Despesas Operacionais"
+            formula="Imposto Federal (PIS/COFINS/CSLL/IR) + ICMS + Seguros + CIOT + GR + INSS + Custo Fixo"
+            placement="top-left"
+            items={[
+              { label: 'Imposto Federal', value: `R$ ${totals.sumFederalTax.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '+', highlight: 'rose' },
+              { label: 'Taxas + Risco + Demais', value: `R$ ${totals.sumOtherExpenses.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '+', highlight: 'amber' },
+              { label: 'Total Despesas Operac.', value: `R$ ${totals.sumExpenses.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '=', highlight: 'rose' },
+            ]}
+            description="Consolida todas as deduções fiscais e operacionais apuradas individualmente em cada embarque filtrado."
+          />
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between mb-1.5 pl-6">
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
                 Despesas Operac.
               </span>
@@ -1107,7 +1155,18 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
 
         {/* Lucro Real Consolidado */}
         <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border-2 border-emerald-500/50 dark:border-emerald-500/40 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between mb-1.5">
+          <CalcInfoTooltip
+            title="Lucro Real da Operação"
+            formula="Frete Empresa − Frete Motorista − Despesas Operacionais (+ Margem Estadias)"
+            placement="top-left"
+            items={[
+              { label: 'Dif. Frete Bruta', value: `R$ ${totals.sumFreightDiff.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '+', highlight: 'indigo' },
+              { label: 'Despesas Operacionais', value: `R$ ${totals.sumExpenses.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '-', highlight: 'rose' },
+              { label: `Lucro Real (${totals.consolidatedMargin.toFixed(1)}%)`, value: `R$ ${totals.sumNetProfit.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '=', highlight: totals.sumNetProfit >= 0 ? 'emerald' : 'rose' },
+            ]}
+            description="Resultado líquido operacional apurado antes do abatimento das comissões comerciais e de agência."
+          />
+          <div className="flex items-center justify-between mb-1.5 pl-6">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
               Lucro Real
             </span>
@@ -1126,7 +1185,18 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
         {/* NOVO CARD: Lucro Líquido Real Pós Comissões (Visível para Comercial, Admin, Diretor e Financeiro) */}
         {canViewFinalNetProfit && (
           <div className="p-3 bg-gradient-to-br from-teal-500/10 via-emerald-500/5 to-cyan-500/10 dark:from-teal-950/40 dark:to-emerald-950/30 rounded-xl border-2 border-teal-500/60 dark:border-teal-400/50 shadow-xs relative overflow-hidden">
-            <div className="flex items-center justify-between mb-1.5">
+            <CalcInfoTooltip
+              title="Líquido Real Final (Pós-Comissões)"
+              formula="Lucro Real − Total de Comissões (Agência + Embarcador + Vendedor)"
+              placement="top-left"
+              items={[
+                { label: 'Lucro Real', value: `R$ ${totals.sumNetProfit.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '+', highlight: 'emerald' },
+                { label: 'Comissões Abatidas', value: `R$ ${totals.sumCommissions.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '-', highlight: 'rose' },
+                { label: `Líquido Final (${totals.consolidatedMarginWithCommissions.toFixed(1)}%)`, value: `R$ ${totals.sumNetProfitWithCommissions.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, sign: '=', highlight: totals.sumNetProfitWithCommissions >= 0 ? 'emerald' : 'rose' },
+              ]}
+              description="Lucro líquido final retido pela empresa após o desconto de todas as comissões de agenciamento, embarcador e vendas."
+            />
+            <div className="flex items-center justify-between mb-1.5 pl-6">
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-teal-700 dark:text-teal-300">
                 Líquido Real Final
               </span>
@@ -1148,7 +1218,18 @@ export const RealProfitReport: React.FC<RealProfitReportProps> = ({
           className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs relative overflow-hidden"
           title={`${totals.totalCtes} CT-es ativos em ${totals.totalShipments} embarques`}
         >
-          <div className="flex items-center justify-between mb-1.5">
+          <CalcInfoTooltip
+            title="CT-es / Embarques Apurados"
+            formula="Σ CT-es Ativos (incl. Sub-CT-es) e Quantidade com Comprovante OCR"
+            placement="top-left"
+            items={[
+              { label: 'Total de CT-es', value: `${totals.totalCtes} CT-e(s)`, sign: '=', highlight: 'indigo' },
+              { label: 'Embarques Filtrados', value: `${totals.totalShipments}`, sign: 'info', highlight: 'slate' },
+              { label: 'Com Comprovante OCR', value: `${totals.countOcr}`, sign: 'info', highlight: 'emerald' },
+            ]}
+            description="Contagem de CT-es emitidos (considerando embarques multi-CT-e) e cobertura de leitura OCR nos filtros ativos."
+          />
+          <div className="flex items-center justify-between mb-1.5 pl-6">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
               CT-es / Embarques
             </span>

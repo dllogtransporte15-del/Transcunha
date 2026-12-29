@@ -30,6 +30,7 @@ import {
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { addPdfLogo } from '../../utils/pdfGenerator';
+import { CalcInfoTooltip, type CalcInfoTooltipProps } from '../common/CalcInfoTooltip';
 
 interface CommercialReportProps {
   shipments: Shipment[];
@@ -52,19 +53,22 @@ const StatCard: React.FC<{
   icon: React.ReactElement;
   subtitleColor?: string;
   isCurrency?: boolean;
+  calcInfo?: Omit<CalcInfoTooltipProps, 'placement'>;
 }> = ({
   title,
   value,
   subtitle,
   icon,
   subtitleColor = "text-blue-600 dark:text-blue-400",
-  isCurrency = true
+  isCurrency = true,
+  calcInfo,
 }) => {
     return (
-      <div className="flex flex-col justify-between p-5 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm transition-all hover:shadow-md">
+      <div className="relative flex flex-col justify-between p-5 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-200/80 dark:border-gray-700/80 shadow-sm transition-all hover:shadow-md">
+        {calcInfo && <CalcInfoTooltip placement="top-left" {...calcInfo} />}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider leading-snug">{title}</p>
+            <p className={`text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider leading-snug ${calcInfo ? 'pl-6' : ''}`}>{title}</p>
             <p className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white mt-1.5">
               {isCurrency ? value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : `${value} ${value === 1 ? 'embarque' : 'embarques'}`}
             </p>
@@ -864,6 +868,14 @@ const SupervisorReport: React.FC<CommercialReportProps> = ({
             isCurrency={false}
             icon={<Briefcase className="w-6 h-6 text-purple-500 dark:text-purple-400" />}
             subtitleColor="text-purple-600 dark:text-purple-300 font-bold"
+            calcInfo={{
+              title: isCurrentUserAgenciadorEmbarque ? 'Meus Embarques Elegíveis' : 'Embarques da Agência',
+              formula: 'Contagem de Embarques Elegíveis com CT-e Emitido no Período',
+              items: [{ label: 'Total de Embarques', value: `${currentAgencyShipmentCount}`, sign: '=', highlight: 'indigo' }],
+              description: isCurrentUserAgenciadorEmbarque
+                ? 'Embarques operados por você com CT-e anexado e status elegível a comissão (exclui cancelados).'
+                : 'Soma dos embarques elegíveis do líder e dos operadores vinculados à agência no período selecionado.',
+            }}
           />
 
           <StatCard
@@ -872,6 +884,12 @@ const SupervisorReport: React.FC<CommercialReportProps> = ({
             value={currentAgencyProfit}
             icon={<TrendingUp className="w-6 h-6 text-emerald-500 dark:text-emerald-400" />}
             subtitleColor="text-emerald-600 dark:text-emerald-300 font-bold"
+            calcInfo={{
+              title: 'Lucro Real Gerado (Base Comissão)',
+              formula: 'Σ max(0, Lucro Líquido + Estadia Líquida − Comissão Embarcador)',
+              items: [{ label: 'Lucro Real Base', value: currentAgencyProfit.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '=', highlight: 'emerald' }],
+              description: 'Lucro operacional líquido dos embarques elegíveis após deduções fiscais, operacionais e comissão de embarcador.',
+            }}
           />
 
           <StatCard
@@ -882,6 +900,17 @@ const SupervisorReport: React.FC<CommercialReportProps> = ({
             value={currentAgencyCommission}
             icon={<ShieldCheck className="w-6 h-6 text-emerald-500 dark:text-emerald-400" />}
             subtitleColor="text-emerald-600 dark:text-emerald-300 font-bold"
+            calcInfo={{
+              title: 'Comissão Efetivada de Agenciamento',
+              formula: `Lucro Real Elegível × ${isCurrentUserAgenciadorEmbarque ? currentOperatorRate : (leaderUser?.agencyCommissionPercentage ?? 30)}%`,
+              items: [
+                { label: 'Comissão Efetivada', value: currentAgencyCommission.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '=', highlight: 'emerald' },
+                ...(canViewPredictedCommission(currentUser) && currentAgencyPredictedCommission > 0
+                  ? [{ label: 'Comissão Prevista (em trânsito)', value: currentAgencyPredictedCommission.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: 'info' as const, highlight: 'amber' as const }]
+                  : []),
+              ],
+              description: 'Apurada sobre embarques em status elegível com CT-e emitido no período.',
+            }}
           />
         </div>
       ) : (
@@ -892,6 +921,15 @@ const SupervisorReport: React.FC<CommercialReportProps> = ({
             value={fatBrutoMatriz}
             icon={<Building2 className="w-6 h-6 text-blue-500 dark:text-blue-400" />}
             subtitleColor="text-blue-600 dark:text-blue-300 font-bold"
+            calcInfo={{
+              title: 'Faturamento Matriz & Comissão Gerencial',
+              formula: 'Fat. Matriz = Σ Frete Bruto (CT-es da Matriz) | Com. = Fat. Matriz × 0,20%',
+              items: [
+                { label: 'Faturamento Bruto Matriz', value: fatBrutoMatriz.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '=', highlight: 'cyan' },
+                { label: 'Comissão Gerencial (0,20%)', value: comissaoMatrizDefault.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: 'info', highlight: 'emerald' },
+              ],
+              description: 'Soma do faturamento bruto dos embarques com CT-e atribuídos à filial Matriz no período selecionado.',
+            }}
           />
 
           <StatCard
@@ -900,6 +938,15 @@ const SupervisorReport: React.FC<CommercialReportProps> = ({
             value={totalFiliaisGross}
             icon={<TrendingUp className="w-6 h-6 text-indigo-500 dark:text-indigo-400" />}
             subtitleColor="text-indigo-600 dark:text-indigo-300 font-bold"
+            calcInfo={{
+              title: 'Faturamento Filiais & Comissão Gerencial',
+              formula: 'Fat. Filiais = Σ Frete Bruto (Demais Filiais) | Com. = Fat. Filiais × 0,10%',
+              items: [
+                { label: 'Faturamento Bruto Filiais', value: totalFiliaisGross.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '=', highlight: 'indigo' },
+                { label: 'Comissão Gerencial (0,10%)', value: comissaoFiliaisDefault.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: 'info', highlight: 'emerald' },
+              ],
+              description: 'Soma do faturamento bruto dos embarques com CT-e das filiais regionais (excluindo a Matriz).',
+            }}
           />
 
           <StatCard
@@ -908,6 +955,17 @@ const SupervisorReport: React.FC<CommercialReportProps> = ({
             value={comissaoTotalCalculadaDefault + totalGlobalAgencyCommission}
             icon={<ShieldCheck className="w-6 h-6 text-emerald-500 dark:text-emerald-400" />}
             subtitleColor="text-emerald-600 dark:text-emerald-300 font-bold"
+            calcInfo={{
+              title: 'Comissão Total Comercial & Agências',
+              formula: 'Comissão Gerência (Matriz 0,20% + Filiais 0,10%) + Comissões de Agenciamento',
+              items: [
+                { label: 'Comissão Matriz (0,20%)', value: comissaoMatrizDefault.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '+', highlight: 'cyan' },
+                { label: 'Comissão Filiais (0,10%)', value: comissaoFiliaisDefault.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '+', highlight: 'indigo' },
+                { label: 'Comissões de Agências', value: totalGlobalAgencyCommission.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '+', highlight: 'amber' },
+                { label: 'Total Consolidado', value: (comissaoTotalCalculadaDefault + totalGlobalAgencyCommission).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), sign: '=', highlight: 'emerald' },
+              ],
+              description: 'Total consolidado de comissões gerenciais e de agenciamento efetivadas no período.',
+            }}
           />
         </div>
       )}

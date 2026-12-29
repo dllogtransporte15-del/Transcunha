@@ -23,6 +23,7 @@ import {
   getStandardPeriodRange,
 } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import {
   calculateTacTaxDeductions,
   getShipmentPixAdvanceAndBalance,
@@ -1489,7 +1490,8 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         if (
           tx.type !== 'payable' ||
           isLegacyMockFinancialTx(tx) ||
-          tx.status === FinancialTransactionStatus.Cancelado
+          tx.status === FinancialTransactionStatus.Cancelado ||
+          tx.status === FinancialTransactionStatus.Parcelado
         ) {
           continue;
         }
@@ -2208,8 +2210,18 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
         {/* KPIs de Referência (Somente Leitura) + Termômetro de Evolução */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* KPI 1: Faturamento Bruto (Ref.) */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80">
-            <div className="flex items-center justify-between gap-2">
+          <div className="relative p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80">
+            <CalcInfoTooltip
+              title="Faturamento Bruto (Referência)"
+              formula="Σ Frete Bruto Empresa dos CT-es Emitidos no Período"
+              placement="top-left"
+              items={[
+                { label: 'CT-es Emitidos', value: `${calc.refCtesCount} CT-e(s)`, sign: 'info', highlight: 'cyan' },
+                { label: 'Faturamento Bruto', value: fmtCurrency(calc.refFaturamentoBruto), sign: '=', highlight: 'indigo' },
+              ]}
+              description="Referência gerencial sincronizada com Planilha Embarque e 1º Resultado. Não entra na soma direta do saldo bancário."
+            />
+            <div className="flex items-center justify-between gap-2 pl-6">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Faturamento Bruto (Ref.)
               </span>
@@ -2226,8 +2238,19 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
           </div>
 
           {/* KPI 2: Lucro Bruto Operacional (Pós-Etapa 2) */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80">
-            <div className="flex items-center justify-between gap-2">
+          <div className="relative p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80">
+            <CalcInfoTooltip
+              title="Lucro Bruto Operacional (Pós-Etapa 2)"
+              formula="Lucro Pós-Impostos (Etapa 1) − Despesas Operacionais Reais (Etapa 2)"
+              placement="top-left"
+              items={[
+                { label: 'Faturamento Bruto', value: fmtCurrency(calc.refFaturamentoBruto), sign: 'info', highlight: 'cyan' },
+                { label: 'Lucro Operacional Real', value: fmtCurrency(calc.refLucroOperacionalEtapa2), sign: '=', highlight: calc.refLucroOperacionalEtapa2 >= 0 ? 'emerald' : 'rose' },
+                { label: 'Margem Operacional', value: `${calc.refMargemOperacionalPercent.toFixed(1)}%`, sign: 'info', highlight: 'indigo' },
+              ]}
+              description="Espelho exato do 2º Resultado Financeiro para o período e CNPJ selecionados, mantido isolado do fluxo de caixa real."
+            />
+            <div className="flex items-center justify-between gap-2 pl-6">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Lucro Bruto Operacional (Pós-Etapa 2)
               </span>
@@ -2245,13 +2268,23 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
           {/* KPI 3: Termômetro de Evolução (Mês a Mês) */}
           <div
-            className={`p-3.5 rounded-2xl border ${
+            className={`relative p-3.5 rounded-2xl border ${
               calc.evolutionDiff >= 0
                 ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/70'
                 : 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/70'
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <CalcInfoTooltip
+              title="Termômetro de Evolução (Mês a Mês)"
+              formula={calc.hasPrevSnapshot ? 'Caixa Real Atual − Snapshot do Mês Anterior' : 'Fluxo Líquido Atual − Fluxo Líquido do Mês Anterior'}
+              placement="top-left"
+              items={[
+                { label: 'Variação Absoluta', value: `${calc.evolutionDiff >= 0 ? '+' : ''}${fmtCurrency(calc.evolutionDiff)}`, sign: '=', highlight: calc.evolutionDiff >= 0 ? 'emerald' : 'rose' },
+                { label: 'Variação Percentual', value: `${calc.evolutionPct >= 0 ? '+' : ''}${calc.evolutionPct.toFixed(1)}%`, sign: 'info', highlight: 'cyan' },
+              ]}
+              description="Compara o desempenho de caixa do período selecionado com o mês imediatamente anterior."
+            />
+            <div className="flex items-center justify-between gap-2 pl-6">
               <span
                 className={`text-[10px] font-black uppercase tracking-wider ${
                   calc.evolutionDiff >= 0
@@ -2584,8 +2617,24 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
           </div>
 
           {/* Consolidado: Total em Caixa (Saldo Real) */}
-          <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-100 block">
+          <div className="relative p-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md">
+            <CalcInfoTooltip
+              title="Total em Caixa (Saldo Real)"
+              formula="Σ Saldos Atuais de Todas as Contas Bancárias"
+              placement="top-right"
+              tone="dark"
+              items={[
+                ...config.bankAccounts.slice(0, 6).map(b => ({
+                  label: getLabel(b.id, b.name),
+                  value: fmtCurrency(b.balance),
+                  sign: '+' as const,
+                  highlight: 'cyan' as const,
+                })),
+                { label: 'Total em Caixa', value: fmtCurrency(calc.totalEmCaixa), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Soma automática de todas as contas bancárias cadastradas acima. Não inclui limites de crédito."
+            />
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-100 block pr-6">
               Total em Caixa (Saldo Real)
             </span>
             <div className="text-2xl font-black mt-0.5">{fmtCurrency(calc.totalEmCaixa)}</div>
@@ -2669,8 +2718,20 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
               );
             })}
 
-            <div className="p-3.5 rounded-2xl bg-slate-900 dark:bg-slate-950 text-white border border-indigo-500/40">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block">
+            <div className="relative p-3.5 rounded-2xl bg-slate-900 dark:bg-slate-950 text-white border border-indigo-500/40">
+              <CalcInfoTooltip
+                title="Disponível Total (Caixa + Limites)"
+                formula="Total em Caixa (Saldo Real) + Σ Limites de Crédito Disponíveis"
+                placement="top-right"
+                tone="dark"
+                items={[
+                  { label: 'Total em Caixa (Saldo Real)', value: fmtCurrency(calc.totalEmCaixa), sign: '+', highlight: 'emerald' },
+                  { label: 'Total de Limites / Crédito', value: fmtCurrency(calc.totalLimites), sign: '+', highlight: 'indigo' },
+                  { label: 'Disponível Total', value: fmtCurrency(calc.disponivelTotal), sign: '=', highlight: 'cyan' },
+                ]}
+                description="Liquidez imediata máxima considerando os saldos reais em conta somados às linhas de crédito disponíveis."
+              />
+              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block pr-6">
                 Disponível Total (Caixa + Limites)
               </span>
               <div className="text-xl font-black text-white mt-0.5">{fmtCurrency(calc.disponivelTotal)}</div>
@@ -2730,9 +2791,19 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                     <button
                       type="button"
                       onClick={() => openAudit('Boletos A Vencer', 'Boletos em aberto (Portador 15 / BOLETO) com vencimento a partir de hoje (CreditoAVencer)', 'blue', calc.recBoletoAVencer)}
-                      className="group text-left p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-blue-400 transition-all cursor-pointer"
+                      className="relative group text-left p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-blue-400 transition-all cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-1">
+                      <CalcInfoTooltip
+                        title="A Receber — Boletos (A Vencer)"
+                        formula="Σ Títulos em Aberto (Portador 15 / BOLETO) com Vencimento ≥ Hoje"
+                        placement="top-left"
+                        items={[
+                          { label: 'Qtd. Boletos', value: `${calc.recBoletoAVencer.length} título(s)`, sign: 'info', highlight: 'cyan' },
+                          { label: 'Total Boletos A Vencer', value: fmtCurrency(calc.totalReceberBoletoAVencer), sign: '=', highlight: 'cyan' },
+                        ]}
+                        description="Classificado pelo portador do relatório Atua (15 / BOLETO). Exclui títulos já baixados ou vencidos."
+                      />
+                      <div className="flex items-center justify-between gap-1 pl-6">
                         <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 truncate">
                           A Receber (Boletos)
                         </span>
@@ -2746,9 +2817,19 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
                     <div
                       onClick={() => openAudit('Faturas A Vencer', 'Faturas / Depósito em Conta (Portador 12 / DEPOSIT) em aberto com vencimento a partir de hoje (CreditoAVencer)', 'blue', calc.recFaturaAVencer)}
-                      className="group text-left p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-blue-400 transition-all cursor-pointer"
+                      className="relative group text-left p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-blue-400 transition-all cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-1">
+                      <CalcInfoTooltip
+                        title="A Receber — Faturas (A Vencer)"
+                        formula="Σ Títulos em Aberto (Portador 12 / DEPOSIT) com Vencimento ≥ Hoje"
+                        placement="top-left"
+                        items={[
+                          { label: 'Qtd. Faturas', value: `${calc.recFaturaAVencer.length} título(s)`, sign: 'info', highlight: 'indigo' },
+                          { label: 'Total Faturas A Vencer', value: fmtCurrency(calc.totalReceberFaturaAVencer), sign: '=', highlight: 'indigo' },
+                        ]}
+                        description="Classificado pelo portador do relatório Atua (12 / DEPOSIT — depósito em conta / fatura)."
+                      />
+                      <div className="flex items-center justify-between gap-1 pl-6">
                         <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 truncate">
                           A Receber (Faturas)
                         </span>
@@ -2782,9 +2863,20 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                           ...calc.recFaturaAVencer,
                         ].sort((a, b) => (a.date || '').localeCompare(b.date || '')))
                       }
-                      className="group text-left p-3 rounded-2xl bg-violet-50/90 dark:bg-violet-950/40 border border-violet-300 dark:border-violet-700 hover:border-violet-500 transition-all cursor-pointer"
+                      className="relative group text-left p-3 rounded-2xl bg-violet-50/90 dark:bg-violet-950/40 border border-violet-300 dark:border-violet-700 hover:border-violet-500 transition-all cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-1">
+                      <CalcInfoTooltip
+                        title="Total A Vencer (Bol. + Fat.)"
+                        formula="Boletos A Vencer + Faturas A Vencer"
+                        placement="top-left"
+                        items={[
+                          { label: `Boletos (${calc.recBoletoAVencer.length})`, value: fmtCurrency(calc.totalReceberBoletoAVencer), sign: '+', highlight: 'cyan' },
+                          { label: `Faturas (${calc.recFaturaAVencer.length})`, value: fmtCurrency(calc.totalReceberFaturaAVencer), sign: '+', highlight: 'indigo' },
+                          { label: 'Total A Vencer', value: fmtCurrency(calc.totalReceberAVencerGeral), sign: '=', highlight: 'indigo' },
+                        ]}
+                        description="Espelho exato do card A Vencer do Financeiro (Relatório CreditoAVencer)."
+                      />
+                      <div className="flex items-center justify-between gap-1 pl-6">
                         <span className="text-[10px] font-black uppercase text-violet-700 dark:text-violet-300 truncate">
                           Total A Vencer (Bol. + Fat.)
                         </span>
@@ -2848,9 +2940,21 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                           ...calc.recFaturaVencido,
                         ])
                       }
-                      className="group text-left p-3 rounded-2xl bg-rose-600 text-white shadow-sm hover:bg-rose-500 transition-all cursor-pointer"
+                      className="relative group text-left p-3 rounded-2xl bg-rose-600 text-white shadow-sm hover:bg-rose-500 transition-all cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-1">
+                      <CalcInfoTooltip
+                        title="Total Vencido a Receber"
+                        formula="Boletos Vencidos + Faturas Vencidas (Em Aberto < Hoje)"
+                        placement="top-left"
+                        tone="dark"
+                        items={[
+                          { label: `Boletos Vencidos (${calc.recBoletoVencido.length})`, value: fmtCurrency(calc.totalReceberBoletoVencido), sign: '+', highlight: 'amber' },
+                          { label: `Faturas Vencidas (${calc.recFaturaVencido.length})`, value: fmtCurrency(calc.totalReceberFaturaVencido), sign: '+', highlight: 'rose' },
+                          { label: 'Total Vencido a Receber', value: fmtCurrency(calc.totalReceberVencidoGeral), sign: '=', highlight: 'rose' },
+                        ]}
+                        description="Acumulado de títulos vencidos ainda não recebidos (inclui anos anteriores)."
+                      />
+                      <div className="flex items-center justify-between gap-1 pl-6">
                         <span className="text-[10px] font-black uppercase text-rose-100 truncate">
                           Total Vencido (Bol. + Fat.)
                         </span>
@@ -2884,11 +2988,23 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                       ].sort((a, b) => (a.date || '').localeCompare(b.date || ''))
                     )
                   }
-                  className="group w-full text-left p-4 rounded-2xl bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 text-white border border-blue-400/40 shadow-md hover:brightness-110 transition-all cursor-pointer flex flex-col justify-between gap-3"
+                  className="relative group w-full text-left p-4 rounded-2xl bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 text-white border border-blue-400/40 shadow-md hover:brightness-110 transition-all cursor-pointer flex flex-col justify-between gap-3"
                   title="Clique para auditar todos os recebíveis em aberto (A Vencer + Vencidos)"
                 >
+                  <CalcInfoTooltip
+                    title="Total Consolidado (A Receber + Vencidos)"
+                    formula="Total A Vencer (Bol. + Fat.) + Total Vencido a Receber (Bol. + Fat.)"
+                    placement="top-left"
+                    tone="dark"
+                    items={[
+                      { label: `A Vencer (${calc.recBoletoAVencer.length + calc.recFaturaAVencer.length} tít.)`, value: fmtCurrency(calc.totalReceberAVencerGeral), sign: '+', highlight: 'cyan' },
+                      { label: `Vencidos (${calc.recBoletoVencido.length + calc.recFaturaVencido.length} tít.)`, value: fmtCurrency(calc.totalReceberVencidoGeral), sign: '+', highlight: 'rose' },
+                      { label: 'Recebíveis Totais em Aberto', value: fmtCurrency(calc.totalRecebiveisProjecao), sign: '=', highlight: 'emerald' },
+                    ]}
+                    description="Soma exata de todos os recebíveis futuros e vencidos que entram na Projeção de Fechamento do Mês."
+                  />
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center justify-between gap-1.5 pl-6">
                       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-white/15 text-blue-100 border border-white/20">
                         Consolidado • Projeção
                       </span>
@@ -3003,9 +3119,21 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                     ...calc.vencidosFatura,
                   ])
                 }
-                className="group text-left p-3.5 rounded-2xl bg-rose-600 text-white shadow-sm hover:bg-rose-500 transition-all cursor-pointer"
+                className="relative group text-left p-3.5 rounded-2xl bg-rose-600 text-white shadow-sm hover:bg-rose-500 transition-all cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-1">
+                <CalcInfoTooltip
+                  title="Total Vencido a Pagar"
+                  formula="Boletos a Pagar Vencidos + Faturas / Guias / Fretes Vencidos"
+                  placement="top-left"
+                  tone="dark"
+                  items={[
+                    { label: `Boletos Vencidos (${calc.vencidosBoleto.length})`, value: fmtCurrency(calc.totalVencidoBoleto), sign: '+', highlight: 'amber' },
+                    { label: `Faturas/Guias/Fretes (${calc.vencidosFatura.length})`, value: fmtCurrency(calc.totalVencidoFatura), sign: '+', highlight: 'rose' },
+                    { label: 'Total Vencido a Pagar', value: fmtCurrency(calc.totalVencidoGeral), sign: '=', highlight: 'rose' },
+                  ]}
+                  description="Todas as obrigações vencidas em aberto no período (desconsidera itens já baixados ou cancelados)."
+                />
+                <div className="flex items-center justify-between gap-1 pl-6">
                   <span className="text-[10px] font-black uppercase text-rose-100 truncate">
                     Total Vencido a Pagar (Boleto + Fatura)
                   </span>
@@ -3049,9 +3177,21 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                     ...calc.aVencerTodos,
                   ])
                 }
-                className="group text-left p-3.5 rounded-2xl bg-slate-900 dark:bg-slate-950 text-white border border-rose-500/40 hover:border-rose-400 transition-all cursor-pointer"
+                className="relative group text-left p-3.5 rounded-2xl bg-slate-900 dark:bg-slate-950 text-white border border-rose-500/40 hover:border-rose-400 transition-all cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-1">
+                <CalcInfoTooltip
+                  title="Total Geral a Pagar"
+                  formula="Total Vencido a Pagar + Total a Vencer (No Prazo)"
+                  placement="top-left"
+                  tone="dark"
+                  items={[
+                    { label: 'Total Vencido a Pagar', value: fmtCurrency(calc.totalVencidoGeral), sign: '+', highlight: 'rose' },
+                    { label: 'Total a Vencer', value: fmtCurrency(calc.totalAVencer), sign: '+', highlight: 'amber' },
+                    { label: 'Passivo Aberto Total', value: fmtCurrency(calc.totalGeralAPagar), sign: '=', highlight: 'rose' },
+                  ]}
+                  description="Consolida todas as contas a pagar abertas (Fretes, Guias Tributárias, Notas Fiscais, Avulsos e Folha)."
+                />
+                <div className="flex items-center justify-between gap-1 pl-6">
                   <span className="text-[10px] font-black uppercase text-rose-300 truncate">
                     Total Geral a Pagar (Vencido + A Vencer)
                   </span>
@@ -3147,9 +3287,21 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                 ...calc.recFaturaPago,
               ])
             }
-            className="group text-left p-3.5 rounded-2xl bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 transition-all cursor-pointer"
+            className="relative group text-left p-3.5 rounded-2xl bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 transition-all cursor-pointer"
           >
-            <div className="flex items-center justify-between gap-1">
+            <CalcInfoTooltip
+              title="Total Recebido no Período (Demonstrativo)"
+              formula="Total Boleto Recebido + Total Fatura Recebida"
+              placement="top-left"
+              tone="dark"
+              items={[
+                { label: `Boletos Recebidos (${calc.recBoletoPago.length})`, value: fmtCurrency(calc.totalRecebidoBoleto), sign: '+', highlight: 'emerald' },
+                { label: `Faturas Recebidas (${calc.recFaturaPago.length})`, value: fmtCurrency(calc.totalRecebidoFatura), sign: '+', highlight: 'cyan' },
+                { label: 'Total Recebido', value: fmtCurrency(calc.totalRecebidoGeral), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Bloco demonstrativo das entradas já liquidadas no período; não entra na soma de recebíveis futuros da projeção."
+            />
+            <div className="flex items-center justify-between gap-1 pl-6">
               <span className="text-[10px] font-black uppercase text-emerald-100 truncate">
                 Total Recebido no Período
               </span>
@@ -3207,8 +3359,22 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
                   ...calc.outDespesasGerais3,
                 ])
               }
-              className="px-4 py-2 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-right cursor-pointer transition-all shadow-sm"
+              className="relative pl-8 px-4 py-2 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-right cursor-pointer transition-all shadow-sm"
             >
+              <CalcInfoTooltip
+                title="Total Pago no Período (Saídas Efetivadas)"
+                formula="Adiantamentos + Saldos + Especial + Reforma + Impostos + Desp. Gerais (1, 2 e 3)"
+                placement="top-left"
+                tone="dark"
+                items={[
+                  { label: 'Adiantamentos + Saldos', value: fmtCurrency(calc.totalOutAdiantamentos + calc.totalOutSaldos), sign: '+', highlight: 'amber' },
+                  { label: 'Especial + Reforma', value: fmtCurrency(calc.totalOutEspecial + calc.totalOutReforma), sign: '+', highlight: 'cyan' },
+                  { label: 'Impostos Pagos (Guias)', value: fmtCurrency(calc.totalOutImpostos), sign: '+', highlight: 'indigo' },
+                  { label: 'Despesas Gerais (1+2+3)', value: fmtCurrency(calc.totalOutDesp1 + calc.totalOutDesp2 + calc.totalOutDesp3), sign: '+', highlight: 'rose' },
+                  { label: 'Total Pago no Período', value: fmtCurrency(calc.totalPagoPeriodo), sign: '=', highlight: 'rose' },
+                ]}
+                description="Soma de todos os pagamentos efetivamente quitados no período, sincronizado com a Planilha de Embarques e Contas a Pagar."
+              />
               <span className="text-[9.5px] font-black uppercase text-rose-100 block">
                 Total Pago no Período (Sincronizado Financeiro)
               </span>
@@ -3292,8 +3458,24 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Caixa Real Atual */}
-          <div className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-1.5">
-            <span className="text-[11px] font-black uppercase tracking-wider text-indigo-300 block">
+          <div className="relative p-5 rounded-2xl bg-white/5 border border-white/10 space-y-1.5">
+            <CalcInfoTooltip
+              title="1. Caixa Real Atual"
+              formula="Σ Saldos Atuais das Contas Bancárias da Tesouraria"
+              placement="top-right"
+              tone="dark"
+              items={[
+                ...config.bankAccounts.slice(0, 6).map(b => ({
+                  label: getLabel(b.id, b.name),
+                  value: fmtCurrency(b.balance),
+                  sign: '+' as const,
+                  highlight: 'emerald' as const,
+                })),
+                { label: 'Caixa Real Atual', value: fmtCurrency(calc.caixaRealAtual), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Representa exatamente o valor atual disponível somado nas contas bancárias da empresa (sem somar valores já recebidos anteriormente para não duplicar o saldo)."
+            />
+            <span className="text-[11px] font-black uppercase tracking-wider text-indigo-300 block pr-6">
               1. Caixa Real Atual
             </span>
             <div
@@ -3310,13 +3492,26 @@ export const FinancialManagementTab: React.FC<FinancialManagementTabProps> = ({
 
           {/* Projeção de Fechamento do Mês */}
           <div
-            className={`p-5 rounded-2xl border space-y-1.5 ${
+            className={`relative p-5 rounded-2xl border space-y-1.5 ${
               calc.projecaoFechamentoMes >= 0
                 ? 'bg-emerald-500/15 border-emerald-400/40'
                 : 'bg-rose-500/15 border-rose-400/40'
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <CalcInfoTooltip
+              title="2. Projeção de Fechamento do Mês"
+              formula="Total em Caixa (Saldo Real) + A Vencer (Bol.+Fat.) + Vencidos a Receber (Bol.+Fat.)"
+              placement="top-left"
+              tone="dark"
+              items={[
+                { label: 'Total em Caixa (Saldo Real)', value: fmtCurrency(calc.totalEmCaixa), sign: '+', highlight: 'emerald' },
+                { label: 'A Vencer (Boletos + Faturas)', value: fmtCurrency(calc.totalReceberAVencerGeral), sign: '+', highlight: 'cyan' },
+                { label: 'Vencidos a Receber (Bol. + Fat.)', value: fmtCurrency(calc.totalReceberVencidoGeral), sign: '+', highlight: 'amber' },
+                { label: 'Projeção de Receita Total', value: fmtCurrency(calc.projecaoFechamentoMes), sign: '=', highlight: calc.projecaoFechamentoMes >= 0 ? 'emerald' : 'rose' },
+              ]}
+              description="Projeção pura de receita em caixa somando o saldo atual bancário com todos os recebíveis em aberto (a vencer e vencidos), sem deduções de contas a pagar."
+            />
+            <div className="flex items-center justify-between gap-2 pl-6">
               <span className="text-[11px] font-black uppercase tracking-wider text-white block">
                 2. Projeção de Fechamento do Mês (Saldo Líquido)
               </span>

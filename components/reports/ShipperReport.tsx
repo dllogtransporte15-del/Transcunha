@@ -28,6 +28,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { addPdfLogo } from '../../utils/pdfGenerator';
 import MultiSelectDropdown from '../MultiSelectDropdown';
+import { CalcInfoTooltip, type CalcInfoTooltipProps } from '../common/CalcInfoTooltip';
 import { 
   hasCteAttached, 
   isCteApplicableForStatus, 
@@ -68,12 +69,14 @@ const StatCard: React.FC<{
     icon: React.ReactElement; 
     accentColor?: string;
     subtext?: string;
-}> = ({ title, value, icon, accentColor = 'blue', subtext }) => {
+    calcInfo?: Omit<CalcInfoTooltipProps, 'placement'>;
+}> = ({ title, value, icon, accentColor = 'blue', subtext, calcInfo }) => {
     return (
         <div className="relative overflow-hidden p-4 bg-white dark:bg-gray-800/90 rounded-2xl border border-gray-100 dark:border-gray-700/80 shadow-xs hover:shadow-md transition-all duration-200 group">
+            {calcInfo && <CalcInfoTooltip placement="top-left" {...calcInfo} />}
             <div className="flex items-center justify-between">
                 <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider truncate mb-1">
+                    <p className={`text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider truncate mb-1 ${calcInfo ? 'pl-6' : ''}`}>
                         {title}
                     </p>
                     <p className="text-xl font-black text-gray-900 dark:text-white tracking-tight truncate">
@@ -598,8 +601,16 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
 
             {/* Consolidated Executive KPIs */}
             <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-                <div className="p-4 bg-gradient-to-br from-blue-500 to-indigo-600 text-white rounded-2xl shadow-sm">
-                    <div className="flex items-center justify-between opacity-90 mb-1">
+                <div className="relative p-4 bg-gradient-to-br from-blue-500 to-indigo-600 text-white rounded-2xl shadow-sm">
+                    <CalcInfoTooltip
+                      title="Embarcadores Ativos"
+                      formula="Contagem de Operadores / Embarcadores com Embarques no Período"
+                      placement="top-left"
+                      tone="dark"
+                      items={[{ label: 'Operadores Ativos', value: `${globalSummary.totalOperators}`, sign: '=', highlight: 'cyan' }]}
+                      description="Total de operadores que registraram ao menos um embarque dentro dos filtros ativos."
+                    />
+                    <div className="flex items-center justify-between opacity-90 mb-1 pl-6">
                         <span className="text-[11px] font-bold uppercase tracking-wider">Embarcadores</span>
                         <UserCheck className="w-4 h-4" />
                     </div>
@@ -607,8 +618,19 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                     <p className="text-[11px] text-blue-100 mt-0.5">Operadores com movimentação</p>
                 </div>
 
-                <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+                    <CalcInfoTooltip
+                      title="Embarques Auditados"
+                      formula="Finalizados + Em Trânsito + Cancelados dos Embarcadores Filtrados"
+                      placement="top-left"
+                      items={[
+                        { label: 'Finalizados', value: `${globalSummary.finalizedShipments}`, sign: '+', highlight: 'emerald' },
+                        { label: 'Em Trânsito / Andamento', value: `${globalSummary.inProgressShipments}`, sign: '+', highlight: 'amber' },
+                        { label: 'Total Auditado', value: `${globalSummary.totalShipments}`, sign: '=', highlight: 'cyan' },
+                      ]}
+                      description="Soma de todos os embarques operados pela equipe de embarcadores no período."
+                    />
+                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                         <span className="text-[11px] font-bold uppercase tracking-wider">Embarques Auditados</span>
                         <TruckIcon className="w-4 h-4 text-blue-500" />
                     </div>
@@ -620,8 +642,15 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                     </p>
                 </div>
 
-                <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+                    <CalcInfoTooltip
+                      title="Volume Efetivado (t)"
+                      formula="Σ Tonelagem dos Embarques Elegíveis com CT-e Emitido"
+                      placement="top-left"
+                      items={[{ label: 'Volume Efetivado', value: `${globalSummary.effectiveTonnage.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} t`, sign: '=', highlight: 'emerald' }]}
+                      description="Soma da tonelagem efetivamente embarcada com CT-e válido (base de cálculo da comissão por tonelada)."
+                    />
+                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                         <span className="text-[11px] font-bold uppercase tracking-wider">Volume Efetivado</span>
                         <Scale className="w-4 h-4 text-teal-500" />
                     </div>
@@ -631,8 +660,19 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                     <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">Cargas com CT-e emitido</p>
                 </div>
 
-                <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+                    <CalcInfoTooltip
+                      title="Taxa de Conclusão"
+                      formula="(Embarques Finalizados ÷ Total de Embarques Auditados) × 100"
+                      placement="top-left"
+                      items={[
+                        { label: 'Finalizados', value: `${globalSummary.finalizedShipments}`, sign: 'info', highlight: 'emerald' },
+                        { label: 'Total Auditado', value: `${globalSummary.totalShipments}`, sign: 'info', highlight: 'slate' },
+                        { label: 'Taxa de Conclusão', value: `${globalCompletionRate.toFixed(1)}%`, sign: '=', highlight: 'emerald' },
+                      ]}
+                      description="Percentual de embarques operados pela equipe que já foram finalizados."
+                    />
+                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                         <span className="text-[11px] font-bold uppercase tracking-wider">Taxa de Conclusão</span>
                         <TrendingUp className="w-4 h-4 text-emerald-500" />
                     </div>
@@ -647,8 +687,19 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                     </div>
                 </div>
 
-                <div className="p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
-                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1">
+                <div className="relative p-4 bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-xs">
+                    <CalcInfoTooltip
+                      title="Comissão Total (Embarcadores)"
+                      formula="Σ (Tonelagem Elegível × Taxa R$/ton do Embarcador)"
+                      placement="top-left"
+                      items={
+                        canViewCommission
+                          ? [{ label: 'Comissão Efetivada', value: formatCurrency(globalSummary.totalCommission), sign: '=', highlight: 'emerald' }]
+                          : undefined
+                      }
+                      description="Soma das comissões efetivadas dos embarcadores sobre embarques elegíveis com CT-e emitido."
+                    />
+                    <div className="flex items-center justify-between text-gray-500 dark:text-gray-400 mb-1 pl-6">
                         <span className="text-[11px] font-bold uppercase tracking-wider">Comissão Total</span>
                         <DollarSignIcon className="w-4 h-4 text-emerald-500" />
                     </div>
@@ -761,32 +812,48 @@ const ShipperReport: React.FC<ShipperReportProps> = ({ shipments, cargos, client
                                         title="Total Embarques" 
                                         value={stats.total} 
                                         icon={<TruckIcon className="w-6 h-6 text-blue-500"/>} 
+                                        calcInfo={{ title: 'Total de Embarques', formula: 'Finalizados + Em Trânsito + Cancelados', description: 'Total de embarques atribuídos a este embarcador no período.' }}
                                     />
                                     <StatCard 
                                         title="Finalizados" 
                                         value={stats.finalizado} 
                                         icon={<CheckCircleIcon className="w-6 h-6 text-emerald-500"/>} 
+                                        calcInfo={{ title: 'Finalizados', formula: 'Contagem com Status = Finalizado', description: `Taxa individual de conclusão: ${stats.completionRate.toFixed(1)}%.` }}
                                     />
                                     <StatCard 
                                         title="Em Trânsito" 
                                         value={stats.emAndamento} 
                                         icon={<ClockIcon className="w-6 h-6 text-amber-500"/>} 
+                                        calcInfo={{ title: 'Em Trânsito / Andamento', formula: 'Total − Finalizados − Cancelados', description: 'Embarques ativos ainda em andamento operacional.' }}
                                     />
                                     <StatCard 
                                         title="Cancelados" 
                                         value={stats.cancelado} 
                                         icon={<XCircleIcon className="w-6 h-6 text-rose-500"/>} 
+                                        calcInfo={{ title: 'Cancelados', formula: 'Contagem com Status = Cancelado', description: 'Embarques cancelados (não entram na comissão).' }}
                                     />
                                     <StatCard 
                                         title="Toneladas Efetivadas" 
                                         value={`${stats.effectiveTonnage.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} t`} 
                                         icon={<Scale className="w-6 h-6 text-teal-500"/>} 
+                                        calcInfo={{ title: 'Toneladas Efetivadas', formula: 'Σ Tonelagem dos Embarques Elegíveis com CT-e', description: `${stats.efetivadosCount} embarque(s) efetivado(s) considerados na comissão.` }}
                                     />
                                     <StatCard 
                                         title="Comissão Total" 
                                         value={canViewCommission ? formatCurrency(stats.commission) : '***'} 
                                         icon={<DollarSignIcon className="w-6 h-6 text-emerald-500"/>} 
                                         subtext={!canViewCommission ? 'Sem permissão' : undefined}
+                                        calcInfo={{
+                                          title: `Comissão — ${stats.name}`,
+                                          formula: `Toneladas Elegíveis × Taxa/ton (ou valor configurado por embarque)`,
+                                          items: canViewCommission
+                                            ? [
+                                                { label: 'Efetivada', value: formatCurrency(stats.commission), sign: '=', highlight: 'emerald' },
+                                                ...(stats.predictedCommission > 0 ? [{ label: 'Prevista (em trânsito)', value: formatCurrency(stats.predictedCommission), sign: 'info' as const, highlight: 'amber' as const }] : []),
+                                              ]
+                                            : undefined,
+                                          description: 'Apurada sobre embarques com comissão de embarcador habilitada e CT-e emitido.',
+                                        }}
                                     />
                                 </div>
                             </div>

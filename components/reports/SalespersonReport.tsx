@@ -7,6 +7,7 @@ import { PackageIcon } from '../icons/PackageIcon';
 import { StayRecord } from '../../utils/toolStorage';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
 import { isStayForShipment } from '../../utils';
+import { CalcInfoTooltip, type CalcInfoTooltipProps } from '../common/CalcInfoTooltip';
 
 interface SalespersonReportProps {
   shipments: Shipment[];
@@ -24,15 +25,16 @@ interface SalespersonStats {
   totalTonnage: number;
 }
 
-const StatCard: React.FC<{ title: string, value: string | number, icon: React.ReactElement, formatAsCurrency?: boolean }> = ({ title, value, icon, formatAsCurrency=false }) => {
+const StatCard: React.FC<{ title: string; value: string | number; icon: React.ReactElement; formatAsCurrency?: boolean; calcInfo?: Omit<CalcInfoTooltipProps, 'placement'> }> = ({ title, value, icon, formatAsCurrency=false, calcInfo }) => {
     const displayValue = formatAsCurrency && typeof value === 'number'
         ? value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
         : value;
 
     return (
-        <div className="flex items-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+        <div className="relative flex items-center p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            {calcInfo && <CalcInfoTooltip placement="top-right" {...calcInfo} />}
             {icon}
-            <div className="ml-4">
+            <div className="ml-4 pr-5">
                 <p className="text-sm font-medium text-gray-500 dark:text-gray-400">{title}</p>
                 <p className="text-xl font-bold text-gray-900 dark:text-white">{displayValue}</p>
             </div>
@@ -113,10 +115,10 @@ const SalespersonReport: React.FC<SalespersonReportProps> = ({ shipments, cargos
             <div key={stats.id} className="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-md">
               <h3 className="text-xl font-bold text-primary dark:text-blue-400 mb-4">{stats.name}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <StatCard title="Valor Bruto Faturado" value={stats.grossBilled} icon={<DollarSignIcon className="w-8 h-8 text-blue-500"/>} formatAsCurrency />
-                <StatCard title="Valor Líquido Faturado (-ICMS)" value={stats.netBilled} icon={<DollarSignIcon className="w-8 h-8 text-gray-500"/>} formatAsCurrency />
-                <StatCard title="Lucro Operacional Estimado" value={stats.profitMargin} icon={<DollarSignIcon className="w-8 h-8 text-blue-400"/>} formatAsCurrency />
-                <StatCard title="Volume Transportado" value={`${stats.totalTonnage.toLocaleString('pt-BR')} ton`} icon={<PackageIcon className="w-8 h-8 text-gray-400"/>} />
+                <StatCard title="Valor Bruto Faturado" value={stats.grossBilled} icon={<DollarSignIcon className="w-8 h-8 text-blue-500"/>} formatAsCurrency calcInfo={{ title: 'Valor Bruto Faturado', formula: 'Σ (Frete Empresa + Estadias Aprovadas)', description: 'Soma dos embarques carregados vinculados às cargas criadas por este comercial.' }} />
+                <StatCard title="Valor Líquido Faturado (-ICMS)" value={stats.netBilled} icon={<DollarSignIcon className="w-8 h-8 text-gray-500"/>} formatAsCurrency calcInfo={{ title: 'Valor Líquido (-ICMS)', formula: 'Frete Empresa − ICMS do Embarque', description: 'Receita líquida após dedução do ICMS incidente sobre os fretes faturados.' }} />
+                <StatCard title="Lucro Operacional Estimado" value={stats.profitMargin} icon={<DollarSignIcon className="w-8 h-8 text-blue-400"/>} formatAsCurrency calcInfo={{ title: 'Lucro Operacional Estimado', formula: 'Σ (Lucro Líquido do Embarque + Margem Líquida de Estadias)', description: 'Resultado líquido após frete motorista, impostos e despesas operacionais.' }} />
+                <StatCard title="Volume Transportado" value={`${stats.totalTonnage.toLocaleString('pt-BR')} ton`} icon={<PackageIcon className="w-8 h-8 text-gray-400"/>} calcInfo={{ title: 'Volume Transportado', formula: 'Σ Tonelagem dos Embarques Carregados', description: 'Peso total embarcado nas cargas sob responsabilidade deste comercial.' }} />
               </div>
             </div>
           ))}

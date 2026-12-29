@@ -19,6 +19,7 @@ import {
 import { financialInvoiceService } from '../../services/financialInvoiceService';
 import { canUnreconcileTransaction, isDemoUser } from '../../auth';
 import { recordFinancialAuditLog, formatBrlAudit } from '../../services/financialAuditLogService';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { 
   UploadCloud, 
   CheckCircle2, 
@@ -1012,8 +1013,19 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
           {/* 3. CARDS MÉTRICOS COMPARATIVOS */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Saldo Líquido do Extrato */}
-            <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Saldo Extrato Bancário</span>
+            <div className="relative bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <CalcInfoTooltip
+                title="Saldo Extrato Bancário (OFX)"
+                formula="Total de Créditos (OFX) − Total de Débitos (OFX)"
+                placement="top-right"
+                items={[
+                  { label: 'Total Créditos (Entradas)', value: formatBrl(totalCredits), sign: '+', highlight: 'emerald' },
+                  { label: 'Total Débitos (Saídas)', value: formatBrl(totalDebits), sign: '-', highlight: 'rose' },
+                  { label: 'Saldo Líquido do Extrato', value: formatBrl(netExtractBalance), sign: '=', highlight: netExtractBalance >= 0 ? 'emerald' : 'rose' },
+                ]}
+                description="Movimentação líquida apurada diretamente a partir dos lançamentos contidos no arquivo OFX importado."
+              />
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider pr-6 block">Saldo Extrato Bancário</span>
               <div className={`text-xl font-black mt-1.5 ${netExtractBalance >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                 {formatBrl(netExtractBalance)}
               </div>
@@ -1024,8 +1036,18 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
             </div>
 
             {/* Saldo Conciliado no ERP */}
-            <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Saldo ERP Conciliado</span>
+            <div className="relative bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <CalcInfoTooltip
+                title="Saldo ERP Conciliado"
+                formula="Σ Valores Líquidos dos Títulos do ERP Vinculados ao Extrato"
+                placement="top-right"
+                items={[
+                  { label: 'Títulos Conciliados', value: `${autoMatchResults.reconciled.length} título(s)`, sign: 'info', highlight: 'cyan' },
+                  { label: 'Saldo Conciliado ERP', value: formatBrl(totalReconciledErp), sign: '=', highlight: totalReconciledErp >= 0 ? 'cyan' : 'rose' },
+                ]}
+                description="Soma líquida (entradas menos saídas) dos lançamentos do sistema que já tiveram conciliação confirmada com o extrato bancário."
+              />
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider pr-6 block">Saldo ERP Conciliado</span>
               <div className={`text-xl font-black mt-1.5 ${totalReconciledErp >= 0 ? 'text-blue-600 dark:text-blue-400' : 'text-rose-600'}`}>
                 {formatBrl(totalReconciledErp)}
               </div>
@@ -1035,8 +1057,19 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
             </div>
 
             {/* Diferença Contábil */}
-            <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Diferença de Saldo</span>
+            <div className="relative bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <CalcInfoTooltip
+                title="Diferença de Saldo (OFX vs ERP)"
+                formula="Saldo Extrato Bancário − Saldo ERP Conciliado"
+                placement="top-right"
+                items={[
+                  { label: 'Saldo Extrato Bancário', value: formatBrl(netExtractBalance), sign: '+', highlight: 'emerald' },
+                  { label: 'Saldo ERP Conciliado', value: formatBrl(totalReconciledErp), sign: '-', highlight: 'cyan' },
+                  { label: 'Diferença a Conciliar', value: formatBrl(balanceDifference), sign: '=', highlight: Math.abs(balanceDifference) < 0.01 ? 'emerald' : 'amber' },
+                ]}
+                description="Quando igual a R$ 0,00 indica que 100% do movimento financeiro do extrato OFX está refletido e conciliado no ERP."
+              />
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider pr-6 block">Diferença de Saldo</span>
               <div className={`text-xl font-black mt-1.5 flex items-center gap-2 ${
                 Math.abs(balanceDifference) < 0.01 
                   ? 'text-emerald-600 dark:text-emerald-400' 
@@ -1055,8 +1088,19 @@ export const OfxReconciliationTab: React.FC<OfxReconciliationTabProps> = ({
             </div>
 
             {/* Progresso de Conciliação */}
-            <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Status Geral</span>
+            <div className="relative bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+              <CalcInfoTooltip
+                title="Progresso de Conciliação"
+                formula="(Transações Conciliadas ÷ Total de Transações do OFX) × 100"
+                placement="top-right"
+                items={[
+                  { label: 'Conciliadas', value: `${importLog.reconciledCount}`, sign: 'info', highlight: 'emerald' },
+                  { label: 'Total no Extrato', value: `${importLog.totalTransactions}`, sign: 'info', highlight: 'slate' },
+                  { label: 'Percentual Concluído', value: `${Math.round((importLog.reconciledCount / (importLog.totalTransactions || 1)) * 100)}%`, sign: '=', highlight: 'emerald' },
+                ]}
+                description="Percentual de itens do arquivo OFX que já possuem vínculo fechado com lançamentos do Financeiro."
+              />
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider pr-6 block">Status Geral</span>
               <div className="text-xl font-black text-slate-900 dark:text-white mt-1.5">
                 {importLog.reconciledCount} / {importLog.totalTransactions}
                 <span className="text-xs text-slate-400 font-normal ml-2">

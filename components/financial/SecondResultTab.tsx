@@ -16,6 +16,7 @@ import {
   getStandardPeriodRange,
 } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { computeFinancialParityReport } from '../../utils/financialParityChecker';
 import { FinancialParityBanner } from './FinancialParityBanner';
 import { calculateShipmentExpenses } from '../../utils/operationalExpensesCalculator';
@@ -881,8 +882,20 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
             </p>
           </div>
           <div className="flex flex-col items-end gap-2.5 shrink-0">
-            <div className="text-right bg-white/10 backdrop-blur-md px-5 py-3.5 rounded-2xl border border-white/10">
-              <span className="text-xs text-indigo-200 font-semibold block">
+            <div className="relative text-right bg-white/10 backdrop-blur-md px-5 py-3.5 rounded-2xl border border-white/10">
+              <CalcInfoTooltip
+                title="Lucro Operacional Bruto Real (2ª Etapa)"
+                formula="Lucro Pós-Impostos (Etapa 1) − Despesas Operacionais Reais (Etapa 2)"
+                placement="top-left"
+                tone="dark"
+                items={[
+                  { label: 'Lucro Pós-Impostos (Etapa 1)', value: formatCurrency(calc.lucroBrutoDepoisImpostos), sign: '+', highlight: 'cyan' },
+                  { label: 'Despesas Operacionais (Etapa 2)', value: formatCurrency(calc.totalDespesasOperacionais), sign: '-', highlight: 'rose' },
+                  { label: `Resultado Final (${calc.margemOperacionalRealPercent.toFixed(2)}%)`, value: formatCurrency(calc.lucroOperacionalBrutoReal), sign: '=', highlight: calc.lucroOperacionalBrutoReal >= 0 ? 'emerald' : 'rose' },
+                ]}
+                description="Margem operacional líquida após impostos (PIS/COFINS, INSS, ICMS 80%), acertos líquidos aos motoristas, seguros desvinculados, pedágio, GR, CIOT e comissões."
+              />
+              <span className="text-xs text-indigo-200 font-semibold block pl-6">
                 Lucro Operacional Bruto Real (2ª Etapa)
               </span>
               <span
@@ -1009,8 +1022,18 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
               Apuração Fiscal, Encargos e Pagamentos Líquidos
             </h3>
           </div>
-          <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 px-4 py-2.5 rounded-2xl text-right">
-            <div className="flex items-center justify-end gap-1.5">
+          <div className="relative bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 px-4 py-2.5 rounded-2xl text-right">
+            <CalcInfoTooltip
+              title="Faturamento Bruto (Etapa 1)"
+              formula="Σ Frete Bruto Empresa de Todos os CT-es Emitidos no Período"
+              placement="top-left"
+              items={[
+                { label: 'CT-es Emitidos', value: `${calc.ctesCount} CT-e(s)`, sign: 'info', highlight: 'cyan' },
+                { label: 'Faturamento Bruto', value: formatCurrency(calc.faturamentoBruto), sign: '=', highlight: 'indigo' },
+              ]}
+              description="Base inicial da cascata do 2º Resultado, sincronizada 100% com a Planilha Controladoria e o 1º Resultado."
+            />
+            <div className="flex items-center justify-end gap-1.5 pl-6">
               <span className="text-[10px] uppercase font-bold text-blue-600 dark:text-blue-400">
                 (+) Faturamento Bruto (Todas Filiais)
               </span>
@@ -1037,8 +1060,15 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <div className="flex items-center justify-between gap-1">
+            <div className="relative p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <CalcInfoTooltip
+                title="Débito PIS / COFINS"
+                formula="Σ Imposto Federal dos CT-es + Tributos Federais sobre Estadias"
+                placement="top-left"
+                items={[{ label: 'Total Débito PIS/COFINS', value: formatCurrency(calc.debitoPisCofins), sign: '=', highlight: 'rose' }]}
+                description="Débito fiscal federal apurado sobre o faturamento bruto dos embarques com CT-e e estadias no período."
+              />
+              <div className="flex items-center justify-between gap-1 pl-6">
                 <span className="text-[10px] font-bold uppercase text-slate-400">Débito PIS/COFINS</span>
                 {renderDrilldownBtn('debito_piscofins', 'Débito PIS/COFINS', 'Imposto Federal')}
               </div>
@@ -1046,8 +1076,19 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                 {formatCurrency(calc.debitoPisCofins)}
               </span>
             </div>
-            <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <div className="flex items-center justify-between gap-1">
+            <div className="relative p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <CalcInfoTooltip
+                title="Crédito PIS / COFINS Total"
+                formula="Crédito Gerado no Período + Sobra de Crédito do Mês Anterior"
+                placement="top-left"
+                items={[
+                  { label: 'Crédito do Período', value: formatCurrency(calc.creditoPisCofinsPeriodo), sign: '+', highlight: 'emerald' },
+                  { label: `Sobra Mês Anterior (${prevMonthKey})`, value: formatCurrency(calc.sobraMesAnterior), sign: '+', highlight: 'cyan' },
+                  { label: 'Crédito Total Disponível', value: formatCurrency(calc.creditoPisCofinsTotal), sign: '=', highlight: 'emerald' },
+                ]}
+                description="Créditos fiscais disponíveis para abatimento do débito de PIS/COFINS na competência atual."
+              />
+              <div className="flex items-center justify-between gap-1 pl-6">
                 <span className="text-[10px] font-bold uppercase text-slate-400">
                   Crédito PIS/COFINS {calc.sobraMesAnterior > 0 ? '(Período + Anterior)' : ''}
                 </span>
@@ -1062,8 +1103,19 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
                 </span>
               )}
             </div>
-            <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900">
-              <span className="text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 block">
+            <div className="relative p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900">
+              <CalcInfoTooltip
+                title="PIS / COFINS Líquido a Pagar"
+                formula="max(0, Débito PIS/COFINS − Crédito PIS/COFINS Total)"
+                placement="top-right"
+                items={[
+                  { label: 'Débito PIS/COFINS', value: formatCurrency(calc.debitoPisCofins), sign: '+', highlight: 'rose' },
+                  { label: 'Crédito Total', value: formatCurrency(calc.creditoPisCofinsTotal), sign: '-', highlight: 'emerald' },
+                  { label: 'Líquido a Recolher', value: formatCurrency(calc.pisCofinsAPagar), sign: '=', highlight: 'rose' },
+                ]}
+                description="Valor efetivo a pagar quando o débito supera o crédito acumulado."
+              />
+              <span className="text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400 block pr-6">
                 (-) PIS/COFINS a Pagar
               </span>
               <span className="text-base font-black text-rose-700 dark:text-rose-300 mt-0.5 block">
@@ -1071,13 +1123,24 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
               </span>
             </div>
             <div
-              className={`p-3 rounded-xl border ${
+              className={`relative p-3 rounded-xl border ${
                 calc.sobraCreditoProximoMes > 0
                   ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700'
                   : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
               }`}
             >
-              <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300 block">
+              <CalcInfoTooltip
+                title="Sobra de Crédito p/ Próximo Mês"
+                formula="max(0, Crédito PIS/COFINS Total − Débito PIS/COFINS)"
+                placement="top-right"
+                items={[
+                  { label: 'Crédito Total', value: formatCurrency(calc.creditoPisCofinsTotal), sign: '+', highlight: 'emerald' },
+                  { label: 'Débito PIS/COFINS', value: formatCurrency(calc.debitoPisCofins), sign: '-', highlight: 'rose' },
+                  { label: 'Crédito Excedente', value: formatCurrency(calc.sobraCreditoProximoMes), sign: '=', highlight: 'emerald' },
+                ]}
+                description="Saldo credor remanescente que pode ser transportado para abater o PIS/COFINS da competência seguinte."
+              />
+              <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300 block pr-6">
                 Sobra de Crédito p/ Próximo Mês
               </span>
               <span className="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5 block">
@@ -1203,8 +1266,20 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
               </div>
             ))}
 
-            <div className="p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1.5">
-              <div className="flex items-center justify-between gap-1">
+            <div className="relative p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1.5">
+              <CalcInfoTooltip
+                title="Total ICMS Líquido (Todas UFs)"
+                formula="Líquido A Pagar = (ICMS Bruto − Guias Antecipadas) × 80% (20% Crédito Presumido)"
+                placement="top-left"
+                items={[
+                  { label: 'Total ICMS Bruto (100%)', value: formatCurrency(calc.totalIcmsBruto), sign: 'info', highlight: 'slate' },
+                  { label: 'Líquido A Pagar (80%)', value: formatCurrency(calc.totalIcmsLiquidoAPagar), sign: '+', highlight: 'rose' },
+                  { label: 'Guia Antecipada Já Paga (80%)', value: formatCurrency(calc.icmsGuiaAntecipadaLiquido), sign: '+', highlight: 'emerald' },
+                  { label: 'Custo ICMS Efetivo na DRE', value: formatCurrency(calc.totalIcmsLiquido), sign: '=', highlight: 'amber' },
+                ]}
+                description="Aplica o crédito presumido de 20% sobre o ICMS bruto. Guias já pagas antecipadamente são excluídas do saldo A Pagar mas seguem compondo o custo fiscal da DRE."
+              />
+              <div className="flex items-center justify-between gap-1 pl-6">
                 <span className="text-[11px] font-black text-rose-800 dark:text-rose-200">
                   {renderEditableLabel('icms_total', 'Total ICMS (Todas UFs)')}
                 </span>
@@ -1310,7 +1385,22 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
         </div>
 
         {/* Card Destaque Subtotal 1 */}
-        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-700 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative p-5 rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-700 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <CalcInfoTooltip
+            title="Subtotal Etapa 1 — Lucro Pós-Impostos"
+            formula="Fat. Bruto − PIS/COFINS − INSS Pat. − INSS/SEST PF − Adiant. Líq. − Saldo Líq. − ICMS Líq."
+            placement="top-right"
+            tone="dark"
+            items={[
+              { label: 'Faturamento Bruto', value: formatCurrency(calc.faturamentoBruto), sign: '+', highlight: 'cyan' },
+              { label: 'PIS/COFINS a Pagar', value: formatCurrency(calc.pisCofinsAPagar), sign: '-', highlight: 'rose' },
+              { label: 'INSS Patronal + INSS/SEST PF', value: formatCurrency(calc.inssPatronalTotal + calc.inssSestSenatPfTotal), sign: '-', highlight: 'rose' },
+              { label: 'Adiantamento + Saldo Líquidos', value: formatCurrency(calc.adiantamentoLiquidoTotal + calc.saldoLiquidoTotal), sign: '-', highlight: 'amber' },
+              { label: 'ICMS Líquido Total (80%)', value: formatCurrency(calc.totalIcmsLiquido), sign: '-', highlight: 'rose' },
+              { label: 'Lucro Bruto Pós-Impostos', value: formatCurrency(calc.lucroBrutoDepoisImpostos), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Resultado intermediário após todos os impostos líquidos e repasses diretos ao motorista, antes das despesas operacionais da Etapa 2."
+          />
           <div>
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-100 block">
               Subtotal Etapa 1
@@ -1349,7 +1439,21 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
               Despesas Operacionais Reais & Seguros Desvinculados
             </h3>
           </div>
-          <div className="text-right">
+          <div className="relative text-right pr-7">
+            <CalcInfoTooltip
+              title="Total Despesas Operacionais (Etapa 2)"
+              formula="Pedágio + Seguros (RCV+Acid.+Roubo+Amb.) + CIOT + GR + Bônus + Prejuízo + Comissões"
+              placement="top-right"
+              items={[
+                { label: 'Pedágio Empresa', value: formatCurrency(calc.pedagioTotal), sign: '+', highlight: 'amber' },
+                { label: 'Seguros (RCV + Acid. + Roubo + Amb.)', value: formatCurrency(calc.seguroRcvTotal + calc.seguroAcidenteTotal + calc.seguroRouboTotal + calc.seguroAmbiental), sign: '+', highlight: 'cyan' },
+                { label: 'CIOT + GR', value: formatCurrency(calc.ciotTotal + calc.grTotal), sign: '+', highlight: 'indigo' },
+                { label: 'Bônus + Prejuízo', value: formatCurrency(calc.bonusPorVeiculoTotal + calc.prejuizoTotal), sign: '+', highlight: 'rose' },
+                { label: 'Total Comissões', value: formatCurrency(calc.totalComissoes), sign: '+', highlight: 'amber' },
+                { label: 'Total Despesas Etapa 2', value: formatCurrency(calc.totalDespesasOperacionais), sign: '=', highlight: 'rose' },
+              ]}
+              description="Soma das despesas operacionais reais deduzidas do Lucro Bruto Depois dos Impostos para apurar o Lucro Operacional Bruto Real."
+            />
             <span className="text-[10px] uppercase font-bold text-slate-400 block">
               Total Despesas Operacionais (Etapa 2)
             </span>
@@ -1530,12 +1634,24 @@ export const SecondResultTab: React.FC<SecondResultTabProps> = ({
 
         {/* Card Destaque Final */}
         <div
-          className={`p-5 rounded-2xl text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          className={`relative p-5 rounded-2xl text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
             calc.lucroOperacionalBrutoReal >= 0
               ? 'bg-gradient-to-r from-emerald-600 to-teal-700'
               : 'bg-gradient-to-r from-rose-600 to-red-700'
           }`}
         >
+          <CalcInfoTooltip
+            title="Lucro Operacional Bruto Real (2ª Etapa)"
+            formula="Subtotal Etapa 1 − Total Despesas Operacionais (Etapa 2)"
+            placement="top-right"
+            tone="dark"
+            items={[
+              { label: 'Lucro Pós-Impostos (Etapa 1)', value: formatCurrency(calc.lucroBrutoDepoisImpostos), sign: '+', highlight: 'cyan' },
+              { label: 'Despesas Operacionais (Etapa 2)', value: formatCurrency(calc.totalDespesasOperacionais), sign: '-', highlight: 'rose' },
+              { label: `Lucro Real (${calc.margemOperacionalRealPercent.toFixed(2)}%)`, value: formatCurrency(calc.lucroOperacionalBrutoReal), sign: '=', highlight: calc.lucroOperacionalBrutoReal >= 0 ? 'emerald' : 'rose' },
+            ]}
+            description="Fechamento final do 2º Resultado Financeiro após impostos líquidos, pagamentos aos motoristas e despesas operacionais reais."
+          />
           <div>
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/80 block">
               Resultado Final — 2ª Etapa

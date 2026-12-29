@@ -12,6 +12,7 @@ import { FinancialTransactionStatus, ShipmentStatus } from '../../types';
 import { isDemoUser } from '../../auth';
 import { StandardPeriodFilter, getStandardPeriodRange } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { 
   Plus, 
   Search, 
@@ -2217,15 +2218,26 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         {/* Total a Receber (Em Aberto: A Vencer + Vencidos do período — igual ao card A RECEBER do cabeçalho) */}
         <div
           onClick={() => setStatusFilter(prev => prev === 'Aberto' ? 'all' : 'Aberto')}
-          className={`bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
+          className={`relative bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
             statusFilter === 'Aberto'
               ? 'border-sky-500 ring-2 ring-sky-500/30 shadow-md'
               : 'border-slate-200 dark:border-slate-700 shadow-sm'
           }`}
           title="Clique para filtrar todos os títulos a receber em aberto do período"
         >
+          <CalcInfoTooltip
+            title="A Receber (Pendente)"
+            formula="Títulos A Vencer (Pendentes) + Vencidos em Atraso"
+            placement="top-left"
+            items={[
+              { label: 'A Vencer (Pendentes)', value: formatBrl(Math.max(0, kpiPending - kpiOverdue)), sign: '+', highlight: 'indigo' },
+              { label: `Vencidos (${kpiOverdueCount} tít.)`, value: formatBrl(kpiOverdue), sign: '+', highlight: 'rose' },
+              { label: 'Total Em Aberto', value: formatBrl(kpiPending), sign: '=', highlight: 'cyan' },
+            ]}
+            description="Soma de todos os títulos ainda não recebidos (Faturas Atua 1:N, CT-es individuais sem agrupamento e recebíveis avulsos), respeitando o filtro de período."
+          />
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
               <Clock className="w-3.5 h-3.5 text-sky-500" />
               A Receber (Pendente)
             </span>
@@ -2244,15 +2256,30 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         {/* Total Recebido */}
         <div
           onClick={() => setStatusFilter(prev => prev === 'Recebido' ? 'all' : 'Recebido')}
-          className={`bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
+          className={`relative bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
             statusFilter === 'Recebido'
               ? 'border-emerald-500 ring-2 ring-emerald-500/30 shadow-md'
               : 'border-slate-200 dark:border-slate-700 shadow-sm'
           }`}
           title="Clique para filtrar apenas títulos recebidos"
         >
+          <CalcInfoTooltip
+            title="Total Recebido"
+            formula="Σ Títulos com Status = Recebido no Período"
+            placement="top-left"
+            items={[
+              { label: 'Total Recebido', value: formatBrl(kpiReceived), sign: '=', highlight: 'emerald' },
+              {
+                label: 'Taxa de Liquidação',
+                value: `${kpiTotal > 0 ? ((kpiReceived / kpiTotal) * 100).toFixed(1) : '0,0'}%`,
+                sign: 'info',
+                highlight: 'cyan',
+              },
+            ]}
+            description="Soma de todos os títulos já baixados (pagos pelos clientes) cuja data de pagamento ou vencimento esteja no período selecionado."
+          />
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
               Total Recebido
             </span>
@@ -2271,15 +2298,25 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         {/* Vencidos */}
         <div
           onClick={() => setStatusFilter(prev => prev === 'Atrasado' ? 'all' : 'Atrasado')}
-          className={`bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
+          className={`relative bg-white dark:bg-slate-800 p-5 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md flex items-center justify-between ${
             statusFilter === 'Atrasado'
               ? 'border-rose-500 ring-2 ring-rose-500/30 shadow-md'
               : 'border-slate-200 dark:border-slate-700 shadow-sm'
           }`}
           title="Clique para filtrar apenas títulos vencidos"
         >
+          <CalcInfoTooltip
+            title="Vencidos / Atrasados"
+            formula="Σ Títulos em Aberto com Vencimento < Hoje"
+            placement="top-left"
+            items={[
+              { label: 'Qtd. de Títulos', value: `${kpiOverdueCount} título(s)`, sign: 'info', highlight: 'amber' },
+              { label: 'Total Vencido', value: formatBrl(kpiOverdue), sign: '=', highlight: 'rose' },
+            ]}
+            description="Acumulado de títulos não recebidos com data de vencimento anterior a hoje (inclui pendências de anos anteriores ainda em aberto)."
+          />
           <div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5 pl-6">
               <AlertCircle className="w-3.5 h-3.5 text-rose-500" />
               Vencidos / Atrasados
             </span>
@@ -2296,8 +2333,20 @@ export const AccountsReceivableTab: React.FC<AccountsReceivableTabProps> = ({
         </div>
 
         {/* Composição */}
-        <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
+        <div className="relative bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between">
+          <CalcInfoTooltip
+            title="Composição da Carteira"
+            formula="Faturas Atua (1:N) + CT-es Individuais + Recebíveis Avulsos"
+            placement="top-right"
+            items={[
+              { label: 'Faturas Atua (1:N)', value: formatBrl(subtotalAtuaGroups), sign: '+', highlight: 'indigo' },
+              { label: 'CT-e por Cliente', value: formatBrl(subtotalCtes), sign: '+', highlight: 'cyan' },
+              { label: 'Recebíveis Avulsos', value: formatBrl(subtotalManuals), sign: '+', highlight: 'slate' },
+              { label: 'Carteira Total (Aberto + Recebido)', value: formatBrl(kpiTotal), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Distribuição total dos recebíveis filtrados por origem do título, com barra de progresso indicando o percentual liquidado (Recebido ÷ Carteira Total)."
+          />
+          <div className="flex items-center justify-between pr-6">
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
               Composição da Carteira
             </span>

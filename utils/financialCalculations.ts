@@ -185,7 +185,7 @@ export function calculateSecondResult(
   let administrativeExpenses = 0;
 
   for (const t of transactions) {
-    if (t.type !== 'payable' || t.status === 'Cancelado') continue;
+    if (t.type !== 'payable' || t.status === 'Cancelado' || t.status === 'Parcelado') continue;
     const desc = (t.category + ' ' + t.description).toLowerCase();
 
     if (desc.includes('pessoal') || desc.includes('salário') || desc.includes('folha') || desc.includes('inss') || desc.includes('fgts')) {
@@ -236,7 +236,7 @@ export function calculateThirdResult(
   next30d.setDate(now.getDate() + 30);
 
   for (const t of transactions) {
-    if (t.status === 'Cancelado') continue;
+    if (t.status === 'Cancelado' || t.status === 'Parcelado') continue;
 
     if (t.type === 'payable') {
       const desc = (t.category + ' ' + t.description).toLowerCase();

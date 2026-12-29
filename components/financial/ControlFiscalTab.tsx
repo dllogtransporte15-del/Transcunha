@@ -28,6 +28,7 @@ import { DocumentPreviewModal } from '../DocumentPreviewModal';
 import { FiscalHomologationModal } from './FiscalHomologationModal';
 import { FinancialAuditLogButton } from './FinancialAuditLogModal';
 import { recordFinancialAuditLog } from '../../services/financialAuditLogService';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { useToast } from '../../hooks/useToast';
 import { supabase } from '../../supabase';
 import { isDemoUser } from '../../auth';
@@ -923,14 +924,27 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
         {/* Total */}
         <div 
           onClick={() => setAlertFilter('all')}
-          className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+          className={`relative p-3.5 rounded-2xl border transition-all cursor-pointer ${
             alertFilter === 'all' 
               ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-400 shadow-sm ring-2 ring-indigo-500/20' 
               : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300'
           }`}
         >
+          <CalcInfoTooltip
+            title="Total de Documentos Fiscais"
+            formula="Vencidos + Críticos (≤10d) + Atenção (≤30d) + Em Dia (>30d)"
+            placement="top-left"
+            items={[
+              { label: 'Vencidos', value: `${kpis.expired}`, sign: '+', highlight: 'rose' },
+              { label: 'Crítico (≤ 10d)', value: `${kpis.critical}`, sign: '+', highlight: 'rose' },
+              { label: 'Atenção (≤ 30d)', value: `${kpis.warning}`, sign: '+', highlight: 'amber' },
+              { label: 'Em Dia (> 30d)', value: `${kpis.ok}`, sign: '+', highlight: 'emerald' },
+              { label: 'Total Cadastrados', value: `${kpis.total}`, sign: '=', highlight: 'indigo' },
+            ]}
+            description="Contagem total de certidões, apólices e documentos fiscais ativos sob monitoramento."
+          />
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
-            <span>Total Cadastrados</span>
+            <span className="pl-6">Total Cadastrados</span>
             <Layers className="w-4 h-4 text-indigo-500" />
           </div>
           <div className="mt-1 flex items-baseline justify-between">
@@ -942,14 +956,21 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
         {/* Vencidos */}
         <div 
           onClick={() => setAlertFilter('expired')}
-          className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+          className={`relative p-3.5 rounded-2xl border transition-all cursor-pointer ${
             alertFilter === 'expired' 
               ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-500 shadow-sm ring-2 ring-rose-500/20' 
               : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-rose-300'
           }`}
         >
+          <CalcInfoTooltip
+            title="Documentos Vencidos"
+            formula="Contagem onde Data de Validade < Hoje (Dias Restantes < 0)"
+            placement="top-left"
+            items={[{ label: 'Vencidos', value: `${kpis.expired} doc(s)`, sign: '=', highlight: 'rose' }]}
+            description="Documentos fiscais, certidões ou apólices cujo prazo de validade já expirou."
+          />
           <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 text-xs font-semibold">
-            <span>Vencidos</span>
+            <span className="pl-6">Vencidos</span>
             <AlertCircle className="w-4 h-4 text-rose-600" />
           </div>
           <div className="mt-1 flex items-baseline justify-between">
@@ -963,14 +984,21 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
         {/* Críticos */}
         <div 
           onClick={() => setAlertFilter('critical')}
-          className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+          className={`relative p-3.5 rounded-2xl border transition-all cursor-pointer ${
             alertFilter === 'critical' 
               ? 'bg-red-50 dark:bg-red-950/50 border-red-500 shadow-sm ring-2 ring-red-500/20' 
               : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-red-300'
           }`}
         >
+          <CalcInfoTooltip
+            title="Alerta Crítico"
+            formula="Contagem onde 0 ≤ Dias até Vencimento ≤ 10 dias"
+            placement="top-left"
+            items={[{ label: 'Críticos (≤ 10d)', value: `${kpis.critical} doc(s)`, sign: '=', highlight: 'rose' }]}
+            description="Documentos próximos do vencimento imediato (até 10 dias restantes) que requerem renovação urgente."
+          />
           <div className="flex items-center justify-between text-red-600 dark:text-red-400 text-xs font-semibold">
-            <span className="flex items-center gap-1">
+            <span className="flex items-center gap-1 pl-6">
               <span className="w-2 h-2 rounded-full bg-red-600 animate-ping inline-block" />
               Crítico
             </span>
@@ -987,14 +1015,21 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
         {/* Atenção */}
         <div 
           onClick={() => setAlertFilter('warning')}
-          className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+          className={`relative p-3.5 rounded-2xl border transition-all cursor-pointer ${
             alertFilter === 'warning' 
               ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-500 shadow-sm ring-2 ring-amber-500/20' 
               : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-amber-300'
           }`}
         >
+          <CalcInfoTooltip
+            title="Alerta de Atenção"
+            formula="Contagem onde 11 ≤ Dias até Vencimento ≤ 30 dias"
+            placement="top-left"
+            items={[{ label: 'Atenção (11 a 30d)', value: `${kpis.warning} doc(s)`, sign: '=', highlight: 'amber' }]}
+            description="Documentos com vencimento previsto entre 11 e 30 dias a partir da data atual."
+          />
           <div className="flex items-center justify-between text-amber-700 dark:text-amber-400 text-xs font-semibold">
-            <span>Atenção</span>
+            <span className="pl-6">Atenção</span>
             <AlertTriangle className="w-4 h-4 text-amber-600" />
           </div>
           <div className="mt-1 flex items-baseline justify-between">
@@ -1008,14 +1043,21 @@ export const ControlFiscalTab: React.FC<ControlFiscalTabProps> = ({
         {/* Em Dia */}
         <div 
           onClick={() => setAlertFilter('ok')}
-          className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+          className={`relative p-3.5 rounded-2xl border transition-all cursor-pointer ${
             alertFilter === 'ok' 
               ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 shadow-sm ring-2 ring-emerald-500/20' 
               : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-emerald-300'
           }`}
         >
+          <CalcInfoTooltip
+            title="Documentos Em Dia"
+            formula="Contagem onde Dias até Vencimento > 30 dias (ou Vigência Indeterminada)"
+            placement="top-left"
+            items={[{ label: 'Em Dia', value: `${kpis.ok} doc(s)`, sign: '=', highlight: 'emerald' }]}
+            description="Documentos vigentes com folga superior a 30 dias antes do vencimento."
+          />
           <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400 text-xs font-semibold">
-            <span>Em Dia</span>
+            <span className="pl-6">Em Dia</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="mt-1 flex items-baseline justify-between">

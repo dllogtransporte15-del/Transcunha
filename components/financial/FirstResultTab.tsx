@@ -57,6 +57,7 @@ import {
   normalizeWeightTonnage
 } from '../../utils';
 import { PeriodFilterBar } from '../common/PeriodFilterBar';
+import { CalcInfoTooltip } from '../common/CalcInfoTooltip';
 import { computeFinancialParityReport } from '../../utils/financialParityChecker';
 import { FinancialParityBanner } from './FinancialParityBanner';
 import { FinancialAuditLogButton } from './FinancialAuditLogModal';
@@ -1442,8 +1443,19 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       {/* ========================================================= */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {/* Card 1: Frete Empresa */}
-        <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-blue-200/80 dark:border-blue-800/60 p-4 shadow-sm hover:shadow-md transition-all">
-          <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="relative bg-white dark:bg-slate-900/90 rounded-2xl border border-blue-200/80 dark:border-blue-800/60 p-4 shadow-sm hover:shadow-md transition-all">
+          <CalcInfoTooltip
+            title="Frete Empresa (1º Resultado)"
+            formula="Σ Frete Bruto (CT-e) dos Embarques Ativos com CT-e Emitido no Período"
+            placement="top-right"
+            items={[
+              { label: 'CT-es Ativos', value: `${calculated.resumoTranscunha.ctesCount} CT-e(s)`, sign: 'info', highlight: 'cyan' },
+              { label: 'Viagens Faturadas', value: `${calculated.resumoTranscunha.vehiclesCount} viagem(ns)`, sign: 'info', highlight: 'slate' },
+              { label: 'Total Frete Empresa', value: formatCurrency(calculated.resumoTranscunha.freteEmpresa), sign: '=', highlight: 'emerald' },
+            ]}
+            description="Mesma regra única da Planilha Controladoria: soma o valor bruto de frete dos embarques não cancelados com CT-e emitido no período."
+          />
+          <div className="flex items-center justify-between gap-2 mb-2.5 pr-6">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                 <Building2 className="w-4 h-4" />
@@ -1488,8 +1500,21 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         </div>
 
         {/* Card 2: Frete Motorista */}
-        <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-amber-200/80 dark:border-amber-700/60 p-4 shadow-sm hover:shadow-md transition-all">
-          <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="relative bg-white dark:bg-slate-900/90 rounded-2xl border border-amber-200/80 dark:border-amber-700/60 p-4 shadow-sm hover:shadow-md transition-all">
+          <CalcInfoTooltip
+            title="Frete Motorista (1º Resultado)"
+            formula="Σ Frete Motorista Líquido Sincronizado | % = (Frete Mot. ÷ Frete Empresa) × 100"
+            placement="top-right"
+            items={[
+              { label: 'Frete Motorista Total', value: formatCurrency(calculated.resumoTranscunha.freteMotorista), sign: '=', highlight: 'amber' },
+              ...(calculated.resumoTranscunha.offSystemDriverPaid > 0
+                ? [{ label: 'Pago por Fora (Atua)', value: formatCurrency(calculated.resumoTranscunha.offSystemDriverPaid), sign: 'info' as const, highlight: 'cyan' as const }]
+                : []),
+              { label: '% sobre Frete Empresa', value: formatPercent(calculated.resumoTranscunha.percFreteMotorista), sign: 'info', highlight: 'rose' },
+            ]}
+            description="Total de fretes pagos/devidos aos motoristas nos embarques com CT-e do período, sincronizado com o padrão Atua e separado de valores pagos por fora."
+          />
+          <div className="flex items-center justify-between gap-2 mb-2.5 pr-6">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Truck className="w-4 h-4" />
@@ -1526,8 +1551,25 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         </div>
 
         {/* Card 3: Peso Carregado */}
-        <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-purple-200/80 dark:border-purple-800/60 p-4 shadow-sm hover:shadow-md transition-all">
-          <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="relative bg-white dark:bg-slate-900/90 rounded-2xl border border-purple-200/80 dark:border-purple-800/60 p-4 shadow-sm hover:shadow-md transition-all">
+          <CalcInfoTooltip
+            title="Peso Carregado (Tonelagem)"
+            formula="Σ Tonelagem Carregada dos Embarques Faturados | Média = Total ÷ Viagens"
+            placement="top-right"
+            items={[
+              { label: 'Peso Total Carregado', value: `${calculated.resumoTranscunha.pesoCarregado.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t`, sign: '=', highlight: 'indigo' },
+              {
+                label: 'Média por Viagem',
+                value: calculated.resumoTranscunha.vehiclesCount > 0
+                  ? `${(calculated.resumoTranscunha.pesoCarregado / calculated.resumoTranscunha.vehiclesCount).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} t`
+                  : '0,00 t',
+                sign: 'info',
+                highlight: 'cyan',
+              },
+            ]}
+            description="Soma normalizada (em toneladas) do peso carregado nos embarques efetivamente faturados no período."
+          />
+          <div className="flex items-center justify-between gap-2 mb-2.5 pr-6">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-purple-500/15 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
                 <Scale className="w-4 h-4" />
@@ -1568,7 +1610,20 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
         
         {/* Card 1: Faturamento (Filiais) */}
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 shadow-sm flex flex-col justify-between">
+        <div className="relative lg:col-span-5 bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 shadow-sm flex flex-col justify-between">
+          <CalcInfoTooltip
+            title="Faturamento por Filial e CNPJ"
+            formula="Total = Matriz (MG) + Filial SP + Filial GO + Filial PR (CT-es Emitidos)"
+            placement="top-right"
+            items={[
+              { label: `Matriz MG (${calculated.faturamentoPorCnpj.ctesMg} CT-es)`, value: formatCurrency(calculated.faturamentoPorCnpj.mg), sign: '+', highlight: 'slate' },
+              { label: `Filial SP (${calculated.faturamentoPorCnpj.ctesSp} CT-es)`, value: formatCurrency(calculated.faturamentoPorCnpj.sp), sign: '+', highlight: 'cyan' },
+              { label: `Filial GO (${calculated.faturamentoPorCnpj.ctesGo} CT-es)`, value: formatCurrency(calculated.faturamentoPorCnpj.go), sign: '+', highlight: 'emerald' },
+              { label: `Filial PR (${calculated.faturamentoPorCnpj.ctesPr} CT-es)`, value: formatCurrency(calculated.faturamentoPorCnpj.pr), sign: '+', highlight: 'amber' },
+              { label: 'Faturamento Total', value: formatCurrency(calculated.faturamento.total), sign: '=', highlight: 'indigo' },
+            ]}
+            description="Na linha superior, Ag. SP / GO / PR exibem a comissão de agência do Relatório Comercial e Total soma o faturamento global. Abaixo, o rateio fiscal exato pelo CNPJ faturador do CT-e."
+          />
           <div>
             <div className="flex items-center gap-2 mb-2.5">
               <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
@@ -1828,8 +1883,21 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         </div>
 
         {/* Card 2: Margem Bruta (Compacto) */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center gap-1.5 mb-2">
+        <div className="relative lg:col-span-2 bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 shadow-sm flex flex-col justify-between">
+          <CalcInfoTooltip
+            title="Margem Bruta (1º Resultado)"
+            formula="Faturamento Total − Impostos/Custos − Acertos Motoristas − Comissões"
+            placement="top-right"
+            items={[
+              { label: 'Faturamento Total', value: formatCurrency(calculated.faturamento.total), sign: '+', highlight: 'cyan' },
+              { label: 'Impostos / Custos / Ded.', value: formatCurrency(calculated.impostosCustos.total), sign: '-', highlight: 'rose' },
+              { label: 'Acertos Motorista (PIX)', value: formatCurrency(calculated.resultado.adiantamentoESaldo), sign: '-', highlight: 'amber' },
+              { label: 'Comissões', value: formatCurrency(calculated.comissoes.total), sign: '-', highlight: 'rose' },
+              { label: `Margem (${formatPercent(calculated.margemBruta.percent)})`, value: formatCurrency(calculated.margemBruta.value), sign: '=', highlight: calculated.margemBruta.value >= 0 ? 'emerald' : 'rose' },
+            ]}
+            description="Margem de contribuição operacional do 1º Resultado após deduzir tributos diretos, pagamentos líquidos ao motorista e comissões."
+          />
+          <div className="flex items-center gap-1.5 mb-2 pr-6">
             <div className={`w-6 h-6 rounded-full text-white flex items-center justify-center font-black text-[11px] shrink-0 ${calculated.margemBruta.value >= 0 ? 'bg-emerald-600' : 'bg-rose-600'}`}>
               %
             </div>
@@ -1855,9 +1923,19 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         </div>
 
         {/* Card 3: Demonstrativo (Compacto) */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 shadow-sm flex flex-col justify-between">
+        <div className="relative lg:col-span-2 bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-3.5 shadow-sm flex flex-col justify-between">
+          <CalcInfoTooltip
+            title="Demonstrativo de Mercadorias (NF)"
+            formula="NF Valor = Σ Valor da NF-e | NF + 18% = NF Valor × 1,18"
+            placement="top-right"
+            items={[
+              { label: 'NF Valor (Mercadoria)', value: formatCurrency(calculated.demonstrativo.nfValor), sign: 'info', highlight: 'cyan' },
+              { label: 'NF Valor + 18% (Base Export.)', value: formatCurrency(calculated.demonstrativo.nfValorPlus18), sign: '=', highlight: 'indigo' },
+            ]}
+            description="Base de valor das notas fiscais transportadas nos embarques faturados; o acréscimo de 18% serve de referência para base de seguro/exportação."
+          />
           <div>
-            <div className="flex items-center gap-2 mb-2.5">
+            <div className="flex items-center gap-2 mb-2.5 pr-6">
               <div className="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
                 <FileText className="w-3.5 h-3.5" />
               </div>
@@ -1899,8 +1977,18 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         {/* Card 4 & 5: Crédito PIS/COFINS + Prejuízos (Divididos: Período vs Acumulado Meses) */}
         <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
           {/* Crédito PIS/COFINS */}
-          <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/50 p-3 shadow-sm flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="relative bg-white dark:bg-slate-900/90 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/50 p-3 shadow-sm flex flex-col justify-between gap-2">
+            <CalcInfoTooltip
+              title="Crédito PIS/COFINS"
+              formula="Σ Crédito Gerado por Embarque Faturado (Período vs Acumulado)"
+              placement="top-right"
+              items={[
+                { label: 'Crédito no Período', value: formatCurrency(calculated.creditoPisCofins), sign: 'info', highlight: 'emerald' },
+                { label: 'Acumulado Todos os Meses', value: formatCurrency(calculated.creditoPisCofinsAcumulado), sign: '=', highlight: 'cyan' },
+              ]}
+              description="Crédito fiscal de PIS/COFINS gerado nas operações elegíveis (subcontratação/exportação) para compensação no 2º Resultado."
+            />
+            <div className="flex items-center justify-between gap-2 min-w-0 pr-6">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
                   <Sparkles className="w-3.5 h-3.5" />
@@ -1928,8 +2016,18 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
           </div>
 
           {/* Prejuízos (Custos Extras / Prejuízos) */}
-          <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-rose-200/80 dark:border-rose-800/50 p-3 shadow-sm flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="relative bg-white dark:bg-slate-900/90 rounded-2xl border border-rose-200/80 dark:border-rose-800/50 p-3 shadow-sm flex flex-col justify-between gap-2">
+            <CalcInfoTooltip
+              title="Prejuízos / Custos Extras"
+              formula="Σ max(Custo Adicional, |Lucro Líquido Negativo|) por Embarque"
+              placement="top-right"
+              items={[
+                { label: `Período (${calculated.prejuizos.count} emb.)`, value: formatCurrency(calculated.prejuizos.total), sign: 'info', highlight: 'rose' },
+                { label: `Acumulado (${calculated.prejuizos.acumuladoCount} emb.)`, value: formatCurrency(calculated.prejuizos.acumulado), sign: '=', highlight: 'amber' },
+              ]}
+              description="Embarques com margem líquida negativa (incluindo estadias) ou com custos adicionais/avarias lançados."
+            />
+            <div className="flex items-center justify-between gap-2 min-w-0 pr-6">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-6 h-6 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
                   <TrendingDown className="w-3.5 h-3.5" />
@@ -1965,7 +2063,21 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
       {/* ========================================================= */}
       {/* 3. SEÇÃO 2: IMPOSTOS / CUSTOS / DESCONTOS (14 CARDS)       */}
       {/* ========================================================= */}
-      <div className="bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm">
+      <div className="relative bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-sm">
+        <CalcInfoTooltip
+          title="Impostos / Custos / Descontos"
+          formula="ICMS (MG+GO+PR+SP) + PIS/COFINS + Pedágio + INSS + GR + Seguros + CIOT + Custo Fixo + IN22 + Extras"
+          placement="top-right"
+          items={[
+            { label: 'ICMS Total (4 Filiais)', value: formatCurrency(calculated.impostosCustos.icmsMg + calculated.impostosCustos.icmsGo + calculated.impostosCustos.icmsPr + calculated.impostosCustos.icmsSp), sign: '+', highlight: 'indigo' },
+            { label: 'PIS / COFINS', value: formatCurrency(calculated.impostosCustos.pisCofins), sign: '+', highlight: 'cyan' },
+            { label: 'Pedágio Empresa', value: formatCurrency(calculated.impostosCustos.pedagio), sign: '+', highlight: 'amber' },
+            { label: 'INSS + IN 22 (PF)', value: formatCurrency(calculated.impostosCustos.inss + calculated.impostosCustos.in2277), sign: '+', highlight: 'rose' },
+            { label: 'Seguros (RCV+Acid.+Roubo) + GR', value: formatCurrency(calculated.impostosCustos.seguroRcf + calculated.impostosCustos.acidente + calculated.impostosCustos.roubo + calculated.impostosCustos.ir), sign: '+', highlight: 'amber' },
+            { label: 'Total Impostos / Custos', value: formatCurrency(calculated.impostosCustos.total), sign: '=', highlight: 'rose' },
+          ]}
+          description="Consolida todas as deduções fiscais e operacionais diretas por embarque (Seguro RCV = R$ 5,00/veíc.; Acidente e Roubo = 0,0125%; CIOT = 0,20%; Custo Fixo = 0,35%)."
+        />
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-purple-600 text-white flex items-center justify-center shrink-0">
@@ -2330,7 +2442,19 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 mt-3.5 items-stretch">
           
           {/* Card Esquerdo: Total de Comissões (Compacto) */}
-          <div className="lg:col-span-4 bg-blue-50/70 border border-blue-200/80 dark:bg-blue-950/30 dark:border-blue-800/70 rounded-2xl p-3 flex items-center justify-between gap-3">
+          <div className="relative lg:col-span-4 bg-blue-50/70 border border-blue-200/80 dark:bg-blue-950/30 dark:border-blue-800/70 rounded-2xl p-3 flex items-center justify-between gap-3">
+            <CalcInfoTooltip
+              title="Total de Comissões"
+              formula="Agências (SP+GO+PR) + Comercial + Unidade + Embarcador + Cliente + Vendedor"
+              placement="top-right"
+              items={[
+                { label: 'Agências (SP + GO + PR)', value: formatCurrency(calculated.comissoes.agSp + calculated.comissoes.agGo + calculated.comissoes.agPr), sign: '+', highlight: 'cyan' },
+                { label: 'Comercial + Unidade (0,35%)', value: formatCurrency(calculated.comissoes.comercial + calculated.comissoes.unidade), sign: '+', highlight: 'indigo' },
+                { label: 'Embarcador + Cliente + Vend.', value: formatCurrency(calculated.comissoes.embarcador + calculated.comissoes.cliente + calculated.comissoes.vendedor), sign: '+', highlight: 'amber' },
+                { label: `Total (${formatPercent(calculated.comissoes.percentSobreFat)} s/ Fat.)`, value: formatCurrency(calculated.comissoes.total), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Soma de todos os canais de comissionamento comercial e operacional no período filtrado."
+            />
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <Coins className="w-4 h-4" />
@@ -2425,7 +2549,17 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-1.5">
           
           {/* Card 1: Total pg Adiantamento */}
-          <div className="bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+          <div className="relative bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-3 pr-8 flex items-center justify-between gap-2.5 shadow-xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
+            <CalcInfoTooltip
+              title="Total pg Adiantamento"
+              formula="Σ PIX de Adiantamento Líquido | % = (Adiantamento ÷ Total Acertos) × 100"
+              placement="top-right"
+              items={[
+                { label: 'Total Adiantamento', value: formatCurrency(calculated.resultado.pgAdiantamento), sign: '=', highlight: 'cyan' },
+                { label: '% do Total Pago ao Motorista', value: formatPercent(calculated.resultado.percAdiantamento), sign: 'info', highlight: 'indigo' },
+              ]}
+              description="Soma dos adiantamentos líquidos depositados aos motoristas (sem pedágio incluso e retenções PF)."
+            />
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm">
                 A
@@ -2448,7 +2582,17 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
           </div>
 
           {/* Card 2: Total pg Saldo */}
-          <div className="bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs">
+          <div className="relative bg-slate-50/70 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl p-3 pr-8 flex items-center justify-between gap-2.5 shadow-xs">
+            <CalcInfoTooltip
+              title="Total pg Saldo"
+              formula="Σ PIX de Saldo Líquido | % = (Saldo ÷ Total Acertos) × 100"
+              placement="top-right"
+              items={[
+                { label: 'Total Saldo', value: formatCurrency(calculated.resultado.pgSaldo), sign: '=', highlight: 'indigo' },
+                { label: '% do Total Pago ao Motorista', value: formatPercent(calculated.resultado.percSaldo), sign: 'info', highlight: 'cyan' },
+              ]}
+              description="Soma dos saldos líquidos de frete devidos/pagos na entrega após adiantamento e descontos TAC/PF."
+            />
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <Database className="w-4 h-4 text-white" />
@@ -2471,7 +2615,18 @@ export const FirstResultTab: React.FC<FirstResultTabProps> = ({
           </div>
 
           {/* Card 3: Total Adiantamento e Saldo */}
-          <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-800/60 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-xs">
+          <div className="relative bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-800/60 rounded-2xl p-3 pr-8 flex items-center justify-between gap-2.5 shadow-xs">
+            <CalcInfoTooltip
+              title="Total Adiantamento e Saldo"
+              formula="Total pg Adiantamento + Total pg Saldo"
+              placement="top-right"
+              items={[
+                { label: 'Total pg Adiantamento', value: formatCurrency(calculated.resultado.pgAdiantamento), sign: '+', highlight: 'cyan' },
+                { label: 'Total pg Saldo', value: formatCurrency(calculated.resultado.pgSaldo), sign: '+', highlight: 'indigo' },
+                { label: `Total Líquido (${formatPercent(calculated.resultado.percTotal)} s/ Fat.)`, value: formatCurrency(calculated.resultado.adiantamentoESaldo), sign: '=', highlight: 'emerald' },
+              ]}
+              description="Desembolso total líquido em conta para os motoristas nas viagens faturadas do período."
+            />
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />

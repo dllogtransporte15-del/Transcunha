@@ -1186,6 +1186,7 @@ export enum FinancialTransactionStatus {
   Pago = 'Pago',
   Recebido = 'Recebido',
   Atrasado = 'Atrasado',
+  Parcelado = 'Parcelado',
   Conciliado = 'Conciliado',
   Cancelado = 'Cancelado',
 }
@@ -1325,6 +1326,7 @@ export interface FinancialTransaction {
 
   // Metadados de Impostos e Tributos
   taxType?: TaxType;
+  taxUf?: string;            // UF da guia tributária (ex: 'MG', 'SP', 'GO', 'PR', 'MT', 'BA', 'TO')
   taxCode?: string;          // ex: '111-9', '6912', '5856', '2484', '5993', '1138'
   taxPeriod?: string;        // ex: '02/2026', '30/06/2026', 'setembro/2026'
   taxPrincipalAmount?: number;
@@ -1339,6 +1341,10 @@ export interface FinancialTransaction {
   installmentProtocol?: string;
   installmentCategory?: TaxInstallmentCategory;
   dedupKey?: string;
+
+  // Guia original baixada/agregada a um acordo de parcelamento (evita duplicidade em Atrasado / A Pagar)
+  settledByInstallmentId?: string;
+  settledByInstallmentProtocol?: string;
   
   createdAt: string;
   updatedAt?: string;
