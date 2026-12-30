@@ -329,7 +329,20 @@ class CorporateEmailService {
         }
 
         if (parsed.providerPreset === 'cpanel' || parsed.providerPreset === 'microsoft_365' || !parsed.providerPreset) {
-          return { ...DEFAULT_EMAIL_SERVER_CONFIG, domain: 'transcunhaoficial.com.br' };
+          return {
+            ...DEFAULT_EMAIL_SERVER_CONFIG,
+            googleAuthEmail: parsed.googleAuthEmail,
+            googleAppPassword: parsed.googleAppPassword,
+            googleAppPasswordUpdatedAt: parsed.googleAppPasswordUpdatedAt,
+            googleAppPasswordUpdatedBy: parsed.googleAppPasswordUpdatedBy,
+            googleAdminEmail: parsed.googleAdminEmail,
+            googleServiceAccountEmail: parsed.googleServiceAccountEmail,
+            googleServiceAccountPrivateKey: parsed.googleServiceAccountPrivateKey,
+            googleServiceAccountClientId: parsed.googleServiceAccountClientId,
+            googleAdminUpdatedAt: parsed.googleAdminUpdatedAt,
+            googleAdminUpdatedBy: parsed.googleAdminUpdatedBy,
+            domain: 'transcunhaoficial.com.br',
+          };
         }
         return { ...DEFAULT_EMAIL_SERVER_CONFIG, ...parsed, domain: 'transcunhaoficial.com.br' };
       }
@@ -495,6 +508,27 @@ class CorporateEmailService {
       updatedAt: cfg.googleAdminUpdatedAt,
       updatedBy: cfg.googleAdminUpdatedBy,
     };
+  }
+
+  /**
+   * Garante que as credenciais da Service Account (Google Workspace Admin) salvas na nuvem
+   * foram carregadas caso ainda não estejam no localStorage.
+   */
+  async ensureGoogleAdminCredentialsLoaded(): Promise<{
+    adminEmail: string;
+    clientEmail: string;
+    privateKey: string;
+    clientId: string;
+    isConfigured: boolean;
+    updatedAt?: string;
+    updatedBy?: string;
+  }> {
+    let creds = this.getGoogleAdminCredentials();
+    if (!creds.isConfigured) {
+      await this.syncFromCloud();
+      creds = this.getGoogleAdminCredentials();
+    }
+    return creds;
   }
 
   /**

@@ -471,7 +471,7 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
 
   // Ativar em 1 clique uma conta já listada na tabela diretamente no Google Workspace
   const handleActivateAccountInGoogle = async (account: CorporateEmailAccount) => {
-    const adminCreds = corporateEmailService.getGoogleAdminCredentials();
+    const adminCreds = await corporateEmailService.ensureGoogleAdminCredentialsLoaded();
     if (!adminCreds.isConfigured) {
       showToast('Configure primeiro o Google Workspace Admin API na aba "Servidor & DNS (SMTP / IMAP)".', 'warning', 6000);
       setActiveTab('server');
@@ -540,7 +540,7 @@ export const CorporateEmailPage: React.FC<CorporateEmailPageProps> = ({
 
     // Se selecionou criação real no Google Workspace (Alias ou Caixa Independente)
     if (formProvisionMode === 'alias' || formProvisionMode === 'user') {
-      const adminCreds = corporateEmailService.getGoogleAdminCredentials();
+      const adminCreds = await corporateEmailService.ensureGoogleAdminCredentialsLoaded();
       if (!adminCreds.isConfigured) {
         showToast(
           'Conta salva no sistema! Para ativá-la automaticamente no Google Workspace, conecte a Service Account na aba "Servidor & DNS" e clique em "Ativar no Google".',
