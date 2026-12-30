@@ -259,13 +259,43 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
   }, [user, profilePermissions]);
 
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const getNavHref = (targetId: string): string => {
+    if (!targetId || targetId === 'dashboard') return '/';
+    return targetId.startsWith('/') ? targetId : `/${targetId}`;
+  };
+
+  const isNavTargetActive = (targetId: string): boolean => {
+    if (targetId === 'dashboard') return location.pathname === '/' || location.pathname === '/dashboard';
+    if (targetId.includes('?')) {
+      const [targetPath, targetSearch] = targetId.split('?');
+      return location.pathname === `/${targetPath}` && location.search === `?${targetSearch}`;
+    }
+    return currentPage === targetId;
+  };
+
+  const isModifiedClick = (event: React.MouseEvent<HTMLAnchorElement>): boolean =>
+    event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
+  const handleNavClick = (event: React.MouseEvent<HTMLAnchorElement>, targetId: string) => {
+    if (isModifiedClick(event)) {
+      setOpenDropdown(null);
+      setIsMobileMenuOpen(false);
+      return;
+    }
+    event.preventDefault();
+    handlePageSelect(targetId);
+  };
 
   const handleDropdownToggle = (id: string) => {
     setOpenDropdown(openDropdown === id ? null : id);
   };
   
   const handlePageSelect = (targetId: string) => {
-      if (targetId.startsWith('financial')) {
+      if (targetId === 'dashboard') {
+        navigate('/');
+      } else if (targetId.startsWith('financial')) {
         if (targetId.includes('?')) {
           navigate(`/${targetId}`);
         } else {
@@ -312,7 +342,7 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
           
           {/* Logo e Nome da Empresa + Status Online (Lado Esquerdo) */}
           <div className="flex items-center gap-2.5 lg:gap-3 shrink-0">
-            <a href="#" onClick={(e) => { e.preventDefault(); handlePageSelect('dashboard')}} className="flex items-center py-1">
+            <a href={getNavHref('dashboard')} onClick={(e) => handleNavClick(e, 'dashboard')} className="flex items-center py-1">
                 {companyLogo ? (
                     <img src={companyLogo} alt="Logo" className="h-9 sm:h-11 md:h-12 w-auto object-contain max-w-[140px] sm:max-w-[180px] transition-all filter drop-shadow-[0_2px_10px_rgba(11,102,228,0.3)]" />
                 ) : (
@@ -362,8 +392,8 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                                             {child.label}
                                             <div className="mt-1 normal-case font-normal text-sm space-y-0.5">
                                               {child.children.map(grandChild => (
-                                                <a key={grandChild.id} href="#" onClick={(e) => { e.preventDefault(); handlePageSelect(grandChild.id as Page); }}
-                                                   className={`flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-150 ${currentPage === grandChild.id ? 'text-white bg-blue-600 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800/90 hover:translate-x-1 hover:text-primary dark:hover:text-sky-300'}`}
+                                                <a key={grandChild.id} href={getNavHref(grandChild.id)} onClick={(e) => handleNavClick(e, grandChild.id)}
+                                                   className={`flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-150 ${isNavTargetActive(grandChild.id) ? 'text-white bg-blue-600 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800/90 hover:translate-x-1 hover:text-primary dark:hover:text-sky-300'}`}
                                                 >
                                                    <grandChild.icon className="w-4 h-4" />
                                                    {grandChild.label}
@@ -374,8 +404,8 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                                         )
                                       }
                                       return (
-                                        <a key={child.id} href="#" onClick={(e) => { e.preventDefault(); handlePageSelect(child.id as Page); }}
-                                           className={`flex items-center justify-between px-3.5 py-2 mx-1 rounded-xl text-sm font-medium transition-all duration-150 ${currentPage === child.id ? 'text-white bg-blue-600 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800/90 hover:translate-x-1 hover:text-primary dark:hover:text-sky-300'}`}
+                                        <a key={child.id} href={getNavHref(child.id)} onClick={(e) => handleNavClick(e, child.id)}
+                                           className={`flex items-center justify-between px-3.5 py-2 mx-1 rounded-xl text-sm font-medium transition-all duration-150 ${isNavTargetActive(child.id) ? 'text-white bg-blue-600 shadow-sm' : 'text-slate-700 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800/90 hover:translate-x-1 hover:text-primary dark:hover:text-sky-300'}`}
                                         >
                                            <div className="flex items-center gap-3 min-w-0">
                                              <child.icon className="w-4 h-4 shrink-0 text-blue-500 dark:text-blue-400" />
@@ -395,7 +425,7 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                     )
                 }
                 return (
-                    <a href="#" key={item.id} onClick={(e) => { e.preventDefault(); handlePageSelect(item.id as Page); }}
+                    <a href={getNavHref(item.id)} key={item.id} onClick={(e) => handleNavClick(e, item.id)}
                        className={`px-3 xl:px-4 py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 whitespace-nowrap cursor-pointer ${
                            isActive 
                              ? 'bg-gradient-to-r from-blue-600 via-primary to-blue-700 text-white shadow-md shadow-blue-900/40 scale-[1.02]' 
@@ -573,11 +603,9 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
 
                     {/* Links e Ações Rápidas */}
                     <div className="space-y-0.5">
-                      <button 
-                        onClick={() => {
-                          handleDropdownToggle('user');
-                          setCurrentPage('apresentacao-comercial' as Page);
-                        }} 
+                      <a 
+                        href={getNavHref('apresentacao-comercial')}
+                        onClick={(e) => handleNavClick(e, 'apresentacao-comercial')} 
                         className="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-all cursor-pointer group"
                       >
                           <div className="flex items-center gap-2.5">
@@ -587,7 +615,7 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                             <span>Apresentação Comercial</span>
                           </div>
                           <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">PDF</span>
-                      </button>
+                      </a>
 
                       <a 
                         href="https://transcunhaoficial.com.br"
@@ -721,8 +749,8 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                                               <div className="px-3 text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">{child.label}</div>
                                               <div className="space-y-1">
                                                 {child.children.map(grandchild => (
-                                                    <a key={grandchild.id} href="#" onClick={(e) => { e.preventDefault(); handlePageSelect(grandchild.id as Page); }}
-                                                       className={`flex items-center px-3 py-2 rounded-md text-sm font-medium ${currentPage === grandchild.id ? 'text-primary dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
+                                                    <a key={grandchild.id} href={getNavHref(grandchild.id)} onClick={(e) => handleNavClick(e, grandchild.id)}
+                                                       className={`flex items-center px-3 py-2 rounded-md text-sm font-medium ${isNavTargetActive(grandchild.id) ? 'text-primary dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
                                                     >
                                                         <grandchild.icon className="w-4 h-4 mr-3" />
                                                         {grandchild.label}
@@ -733,8 +761,8 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                                       )
                                   }
                                   return (
-                                      <a key={child.id} href="#" onClick={(e) => { e.preventDefault(); handlePageSelect(child.id as Page); }}
-                                         className={`flex items-center justify-between px-3 py-2 rounded-md text-sm font-medium ${currentPage === child.id ? 'text-primary dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
+                                      <a key={child.id} href={getNavHref(child.id)} onClick={(e) => handleNavClick(e, child.id)}
+                                         className={`flex items-center justify-between px-3 py-2 rounded-md text-sm font-medium ${isNavTargetActive(child.id) ? 'text-primary dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20' : 'text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'}`}
                                       >
                                           <div className="flex items-center">
                                             <child.icon className="w-4 h-4 mr-3 text-blue-500 dark:text-blue-400" />
@@ -754,7 +782,7 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                    )
                 }
                 return (
-                    <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handlePageSelect(item.id as Page); }}
+                    <a key={item.id} href={getNavHref(item.id)} onClick={(e) => handleNavClick(e, item.id)}
                        className={`flex items-center px-3 py-2 rounded-md text-base font-medium ${
                            isActive ? 'text-primary dark:text-blue-400 bg-blue-50 dark:bg-blue-900/50' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'
                        }`}
@@ -776,11 +804,9 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                 </div>
              </div>
              <div className="mt-3 px-2 space-y-1">
-                <button
-                   onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      setCurrentPage('apresentacao-comercial' as Page);
-                   }}
+                <a
+                   href={getNavHref('apresentacao-comercial')}
+                   onClick={(e) => handleNavClick(e, 'apresentacao-comercial')}
                    className="w-full flex items-center justify-between px-3 py-2 rounded-md text-base font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
                 >
                    <div className="flex items-center">
@@ -788,7 +814,7 @@ const TopNavBar: React.FC<TopNavBarProps> = ({
                       Apresentação Comercial
                    </div>
                    <span className="text-xs font-bold uppercase px-2 py-0.5 rounded bg-blue-500/10 text-blue-500 border border-blue-500/20">PDF</span>
-                </button>
+                </a>
                 <a
                    href="https://transcunhaoficial.com.br"
                    target="_blank"

@@ -1068,6 +1068,23 @@ const App: React.FC = () => {
     }
   }, [currentUser]);
 
+  // Compartilha a sessão em memória entre abas abertas (ex.: "Abrir link em novo separador")
+  // sem persistir credenciais no localStorage.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('transcunha_session_sync');
+    channel.onmessage = (event) => {
+      if (event.data?.type === 'REQUEST_SESSION' && currentUser) {
+        channel.postMessage({ type: 'SESSION_RESPONSE', user: currentUser });
+      } else if (event.data?.type === 'LOGOUT') {
+        sessionStorage.removeItem('trancunha_user_email');
+        sessionStorage.removeItem('trancunha_currentUser');
+        setCurrentUser(null);
+      }
+    };
+    return () => channel.close();
+  }, [currentUser]);
+
   // Removido persistência local da rota, agora controlada pela URL
 
   // UI Effects (Branding & Theme)
@@ -1241,14 +1258,44 @@ const App: React.FC = () => {
     console.log('[Auth] Iniciando verificação de sessão...');
 
     try {
-      const savedUserEmail = sessionStorage.getItem('trancunha_user_email');
+      let savedUserEmail = sessionStorage.getItem('trancunha_user_email');
+      let savedUser: User | null = null;
+      try { savedUser = JSON.parse(sessionStorage.getItem('trancunha_currentUser') || 'null'); } catch { savedUser = null; }
+
+      // Se a nova aba não tem sessionStorage (ex.: "Abrir link em novo separador"),
+      // solicita a sessão ativa às demais abas abertas da mesma origem.
+      if (!savedUserEmail && typeof BroadcastChannel !== 'undefined') {
+        const syncedUser = await new Promise<User | null>((resolve) => {
+          let settled = false;
+          const channel = new BroadcastChannel('transcunha_session_sync');
+          const finish = (user: User | null) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            channel.close();
+            resolve(user);
+          };
+          const timer = window.setTimeout(() => finish(null), 200);
+          channel.onmessage = (event) => {
+            if (event.data?.type === 'SESSION_RESPONSE' && event.data?.user?.email) {
+              finish(event.data.user as User);
+            }
+          };
+          channel.postMessage({ type: 'REQUEST_SESSION' });
+        });
+
+        if (syncedUser?.email) {
+          savedUser = syncedUser;
+          savedUserEmail = syncedUser.email;
+          sessionStorage.setItem('trancunha_user_email', syncedUser.email);
+          sessionStorage.setItem('trancunha_currentUser', JSON.stringify(syncedUser));
+        }
+      }
 
       if (savedUserEmail) {
         console.log('[Auth] Recuperando perfil para:', savedUserEmail);
 
         // Verifica se o usuário salvo na sessão já é um motorista
-        let savedUser: User | null = null;
-        try { savedUser = JSON.parse(sessionStorage.getItem('trancunha_currentUser') || 'null'); } catch { savedUser = null; }
         const isMotoristaSession = savedUser?.profile === UserProfile.Motorista;
 
         if (isMotoristaSession) {
@@ -1417,10 +1464,13 @@ const App: React.FC = () => {
     localStorage.removeItem('trancunha_currentUser');
     setCurrentUser(user);
     void operatorAccessService.recordAccessEvent(user, 'login');
-    if (user.profile === UserProfile.Motorista) {
-      setCurrentPage('operational-loads');
-    } else {
-      setCurrentPage('dashboard');
+    const isEntryPath = location.pathname === '/' || location.pathname === '' || location.pathname === '/login' || location.pathname === '/dashboard';
+    if (isEntryPath) {
+      if (user.profile === UserProfile.Motorista) {
+        setCurrentPage('operational-loads');
+      } else {
+        setCurrentPage('dashboard');
+      }
     }
   };
 
@@ -1432,6 +1482,11 @@ const App: React.FC = () => {
     sessionStorage.removeItem('trancunha_currentUser');
     localStorage.removeItem('trancunha_user_email');
     localStorage.removeItem('trancunha_currentUser');
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel('transcunha_session_sync');
+      channel.postMessage({ type: 'LOGOUT' });
+      channel.close();
+    }
     setCurrentUser(null);
     setCurrentPage('dashboard');
   };

@@ -136,10 +136,15 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout, currentPage, setCurre
     const isActive = currentPage === id;
     const marginLeft = isSubItem && !isCollapsed ? 'ml-4' : '';
 
+    const href = id === 'dashboard' ? '/' : `/${id}`;
+
     return (
       <a
-        href="#"
+        href={href}
         onClick={(e) => {
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+            return;
+          }
           e.preventDefault();
           setCurrentPage(id);
         }}
