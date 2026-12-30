@@ -17,6 +17,14 @@ import { createDemoTestContract, createDemoTestCargo, createDemoTestShipment } f
 import { DemoSandboxBar } from './components/DemoSandboxBar';
 import { operatorAccessService, OPERATOR_PRESENCE_CHANNEL, isUserAccessTrackable, getUserAccessCategory } from './services/operatorAccessService';
 import { registrationHistoryService } from './services/registrationHistoryService';
+import {
+  SESSION_SYNC_CHANNEL,
+  writeSessionHandoff,
+  readSessionHandoff,
+  clearSessionHandoff,
+  requestSessionFromOpenTabs,
+  broadcastLogout,
+} from './utils/sessionSync';
 
 // Lazy-loaded Page Imports (Code Splitting for Optimal Performance)
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage'));
@@ -214,11 +222,22 @@ const App: React.FC = () => {
     } catch {}
     const saved = sessionStorage.getItem('trancunha_currentUser');
     try {
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    const handoffUser = readSessionHandoff();
+    if (handoffUser?.email) {
+      try {
+        sessionStorage.setItem('trancunha_currentUser', JSON.stringify(handoffUser));
+        sessionStorage.setItem('trancunha_user_email', handoffUser.email);
+      } catch {}
+      return handoffUser;
     }
+    return null;
   });
+  const currentUserRef = useRef<User | null>(currentUser);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const location = useLocation();
   const navigate = useNavigate();
@@ -1069,20 +1088,42 @@ const App: React.FC = () => {
   }, [currentUser]);
 
   // Compartilha a sessão em memória entre abas abertas (ex.: "Abrir link em novo separador")
-  // sem persistir credenciais no localStorage.
+  // usando handoff temporário (60s) + BroadcastChannel, sem persistência permanente no localStorage.
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel('transcunha_session_sync');
+    const channel = new BroadcastChannel(SESSION_SYNC_CHANNEL);
     channel.onmessage = (event) => {
-      if (event.data?.type === 'REQUEST_SESSION' && currentUser) {
-        channel.postMessage({ type: 'SESSION_RESPONSE', user: currentUser });
+      if (event.data?.type === 'REQUEST_SESSION' && currentUserRef.current) {
+        writeSessionHandoff(currentUserRef.current);
+        channel.postMessage({ type: 'SESSION_RESPONSE', user: currentUserRef.current });
       } else if (event.data?.type === 'LOGOUT') {
+        clearSessionHandoff();
         sessionStorage.removeItem('trancunha_user_email');
         sessionStorage.removeItem('trancunha_currentUser');
         setCurrentUser(null);
       }
     };
     return () => channel.close();
+  }, []);
+
+  // Prepara handoff rápido quando o usuário abre menu de contexto ou clique do meio/Ctrl/Shift
+  // para que "Abrir link em novo separador" entre imediatamente logado na rota selecionada.
+  useEffect(() => {
+    if (!currentUser) return;
+    const handlePrepareHandoff = () => {
+      writeSessionHandoff(currentUser);
+    };
+    const handleMouseDown = (event: MouseEvent) => {
+      if (event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey) {
+        writeSessionHandoff(currentUser);
+      }
+    };
+    window.addEventListener('contextmenu', handlePrepareHandoff, true);
+    window.addEventListener('mousedown', handleMouseDown, true);
+    return () => {
+      window.removeEventListener('contextmenu', handlePrepareHandoff, true);
+      window.removeEventListener('mousedown', handleMouseDown, true);
+    };
   }, [currentUser]);
 
   // Removido persistência local da rota, agora controlada pela URL
@@ -1263,27 +1304,9 @@ const App: React.FC = () => {
       try { savedUser = JSON.parse(sessionStorage.getItem('trancunha_currentUser') || 'null'); } catch { savedUser = null; }
 
       // Se a nova aba não tem sessionStorage (ex.: "Abrir link em novo separador"),
-      // solicita a sessão ativa às demais abas abertas da mesma origem.
-      if (!savedUserEmail && typeof BroadcastChannel !== 'undefined') {
-        const syncedUser = await new Promise<User | null>((resolve) => {
-          let settled = false;
-          const channel = new BroadcastChannel('transcunha_session_sync');
-          const finish = (user: User | null) => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            channel.close();
-            resolve(user);
-          };
-          const timer = window.setTimeout(() => finish(null), 200);
-          channel.onmessage = (event) => {
-            if (event.data?.type === 'SESSION_RESPONSE' && event.data?.user?.email) {
-              finish(event.data.user as User);
-            }
-          };
-          channel.postMessage({ type: 'REQUEST_SESSION' });
-        });
-
+      // tenta handoff temporário e solicita a sessão ativa às demais abas abertas da mesma origem.
+      if (!savedUserEmail) {
+        const syncedUser = await requestSessionFromOpenTabs(1000);
         if (syncedUser?.email) {
           savedUser = syncedUser;
           savedUserEmail = syncedUser.email;
@@ -1482,11 +1505,7 @@ const App: React.FC = () => {
     sessionStorage.removeItem('trancunha_currentUser');
     localStorage.removeItem('trancunha_user_email');
     localStorage.removeItem('trancunha_currentUser');
-    if (typeof BroadcastChannel !== 'undefined') {
-      const channel = new BroadcastChannel('transcunha_session_sync');
-      channel.postMessage({ type: 'LOGOUT' });
-      channel.close();
-    }
+    broadcastLogout();
     setCurrentUser(null);
     setCurrentPage('dashboard');
   };

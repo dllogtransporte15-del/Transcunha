@@ -27,6 +27,45 @@ export interface SystemRelease {
  */
 export const SYSTEM_RELEASES: SystemRelease[] = [
   {
+    id: 'rel_2026_12_29_v2_132_0',
+    version: 'v2.132.0',
+    date: '29/12/2026',
+    title: 'Parcelamentos de Impostos, Deduplicação Fiscal, Relatório de Saldo Projetado, Importação Histórica Atua e Sessão entre Abas',
+    summary: 'Grande pacote de evolução financeira, fiscal, gerencial e de navegação reunindo todos os ajustes desde a v2.131.0: novo controle de Parcelamentos de Impostos e Deduplicador Fiscal no Contas a Pagar, Relatório de Saldo Projetado, Importação Histórica CTRC Atua, Tooltips explicativos de cálculo nos relatórios e módulos financeiros, evolução do Monitor de Acesso e Webmail Corporativo, e sincronização de sessão para abrir links em novas abas já logado.',
+    items: [
+      {
+        category: 'feature',
+        title: 'Contas a Pagar: Controle de Parcelamentos de Impostos e Deduplicação Fiscal',
+        description: 'Novo fluxo completo para gestão de parcelamentos tributários (importação automática por parser dedicado, tela de detalhes das parcelas e estrutura em banco de dados via migration), além de novo modal de Deduplicação de Lançamentos Tributários e melhorias na importação de notas/guias fiscais.'
+      },
+      {
+        category: 'feature',
+        title: 'Relatório de Saldo Projetado e Evolução da Gestão Financeira / Contas a Receber',
+        description: 'Novo modal de Relatório de Saldo Projetado integrado ao Financeiro, melhorias abrangentes em Contas a Receber com sincronização na nuvem, refinamentos no Painel de Gestão Financeira, auditoria e apuração do 1º, 2º e 3º Resultado.'
+      },
+      {
+        category: 'feature',
+        title: 'Importação Histórica CTRC Atua e Reconciliação',
+        description: 'Novo modal e serviço de importação histórica de CTRCs via planilhas Excel da Atua com sincronização dedicada, além de aprimoramentos na Reconciliação Atua, Controle de Embarques e parsers de relatórios.'
+      },
+      {
+        category: 'feature',
+        title: 'Tooltips Explicativos de Cálculo nos Relatórios e Abas Financeiras',
+        description: 'Inclusão do componente informativo (CalcInfoTooltip) em todo o módulo Financeiro e nos relatórios gerenciais (Filial, Cliente, Lucro Real, Embarcador, Estadia, Supervisor, Previsão de Demanda, entre outros), detalhando fórmulas e origem dos números.'
+      },
+      {
+        category: 'improvement',
+        title: 'Monitor de Acesso de Operadores, Webmail Corporativo e Automação WhatsApp',
+        description: 'Painel de Monitor de Acesso de Operadores significativamente ampliado, melhorias na leitura e sincronização de e-mails no Webmail Corporativo (IMAP/API) e ajustes nos disparos automáticos de WhatsApp.'
+      },
+      {
+        category: 'improvement',
+        title: 'Navegação e Sincronização de Sessão entre Abas',
+        description: 'Novo mecanismo de handoff temporário de sessão (60s) combinado com BroadcastChannel (utils/sessionSync.ts), garantindo que ao abrir qualquer menu em nova aba (botão direito, clique do meio ou Ctrl/Shift+clique) o usuário já entre autenticado diretamente na rota selecionada, com logout sincronizado entre abas.'
+      }
+    ]
+  },
+  {
     id: 'rel_2026_12_26_v2_131_0',
     version: 'v2.131.0',
     date: '26/12/2026',
